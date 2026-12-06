@@ -1,0 +1,98 @@
+name: momken-digital-wallet
+
+services:
+  app-postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${APP_POSTGRES_DB:-momken_wallet}
+      POSTGRES_USER: ${APP_POSTGRES_USER:-wallet}
+      POSTGRES_PASSWORD: ${APP_POSTGRES_PASSWORD:?Set APP_POSTGRES_PASSWORD in .env}
+    volumes: [app_postgres_data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${APP_POSTGRES_USER:-wallet} -d ${APP_POSTGRES_DB:-momken_wallet}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  blnk-postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${BLNK_POSTGRES_DB:-blnk}
+      POSTGRES_USER: ${BLNK_POSTGRES_USER:-blnk}
+      POSTGRES_PASSWORD: ${BLNK_POSTGRES_PASSWORD:?Set BLNK_POSTGRES_PASSWORD in .env}
+    volumes: [blnk_postgres_data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${BLNK_POSTGRES_USER:-blnk} -d ${BLNK_POSTGRES_DB:-blnk}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7.2-alpine
+    command: ["sh", "-c", "redis-server --appendonly yes --requirepass \"$$${REDIS_PASSWORD}\""]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+    volumes: [redis_data:/data]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$${REDIS_PASSWORD}\" ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  blnk-server:
+    image: ${BLNK_IMAGE:-ghcr.io/blnkfinance/blnk:0.15.9}
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["blnk migrate up && exec blnk start"]
+    environment:
+      BLNK_PROJECT_NAME: Momken Wallet Ledger
+      BLNK_DATA_SOURCE_DNS: postgres://${BLNK_POSTGRES_USER:-blnk}:${BLNK_POSTGRES_PASSWORD}@blnk-postgres:5432/${BLNK_POSTGRES_DB:-blnk}?sslmode=disable
+      BLNK_REDIS_DNS: redis://:${REDIS_PASSWORD}@redis:6379/0
+      BLNK_SERVER_SECRET_KEY: ${BLNK_SERVER_SECRET_KEY:?Set BLNK_SERVER_SECRET_KEY in .env}
+      BLNK_SERVER_PORT: "5001"
+      BLNK_SERVER_SECURE: "false"
+    depends_on:
+      blnk-postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    ports: ["127.0.0.1:5001:5001"]
+    restart: unless-stopped
+
+  blnk-worker:
+    image: ${BLNK_IMAGE:-ghcr.io/blnkfinance/blnk:0.15.9}
+    entrypoint: ["blnk", "workers"]
+    environment:
+      BLNK_PROJECT_NAME: Momken Wallet Ledger
+      BLNK_DATA_SOURCE_DNS: postgres://${BLNK_POSTGRES_USER:-blnk}:${BLNK_POSTGRES_PASSWORD}@blnk-postgres:5432/${BLNK_POSTGRES_DB:-blnk}?sslmode=disable
+      BLNK_REDIS_DNS: redis://:${REDIS_PASSWORD}@redis:6379/0
+      BLNK_SERVER_SECRET_KEY: ${BLNK_SERVER_SECRET_KEY:?Set BLNK_SERVER_SECRET_KEY in .env}
+    depends_on:
+      blnk-postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      blnk-server: {condition: service_started}
+    restart: unless-stopped
+
+  api:
+    build: {context: ., dockerfile: Dockerfile}
+    environment:
+      HTTP_ADDRESS: ":8080"
+      APP_DATABASE_URL: postgres://${APP_POSTGRES_USER:-wallet}:${APP_POSTGRES_PASSWORD}@app-postgres:5432/${APP_POSTGRES_DB:-momken_wallet}?sslmode=disable
+      REDIS_ADDRESS: redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      REDIS_DB: "1"
+    depends_on:
+      app-postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    ports: ["127.0.0.1:8080:8080"]
+    healthcheck:
+      test: ["CMD", "/wallet-api"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+
+volumes:
+  app_postgres_data:
+  blnk_postgres_data:
+  redis_data:
