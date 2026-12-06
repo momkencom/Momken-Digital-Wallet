@@ -39,6 +39,57 @@ func NewClient(baseURL *url.URL, apiKey string) (*Client, error) {
 	return &Client{sdk: sdk}, nil
 }
 
+func (c *Client) CreateIdentity(userID, email string) (string, error) {
+	if c == nil || c.sdk == nil {
+		return "", fmt.Errorf("%w: Blnk client is not configured", ErrInvalidRequest)
+	}
+	if strings.TrimSpace(userID) == "" || userID != strings.TrimSpace(userID) || strings.TrimSpace(email) == "" || email != strings.TrimSpace(email) {
+		return "", fmt.Errorf("%w: stable user reference and email are required", ErrInvalidRequest)
+	}
+	identity, _, err := c.sdk.Identity.Create(blnkgo.Identity{
+		IdentityType: blnkgo.Individual,
+		EmailAddress: email,
+		Category:     "customer",
+		MetaData:     blnkgo.MetaData{"momken_user_id": userID},
+	})
+	if err != nil {
+		return "", fmt.Errorf("create Blnk identity: %w", err)
+	}
+	if identity == nil || strings.TrimSpace(identity.IdentityId) == "" {
+		return "", fmt.Errorf("create Blnk identity: empty identity ID in response")
+	}
+	return identity.IdentityId, nil
+}
+
+func (c *Client) CreateBalance(ledgerID, identityID, currency string) (string, error) {
+	if c == nil || c.sdk == nil {
+		return "", fmt.Errorf("%w: Blnk client is not configured", ErrInvalidRequest)
+	}
+	if strings.TrimSpace(ledgerID) == "" || ledgerID != strings.TrimSpace(ledgerID) ||
+		strings.TrimSpace(identityID) == "" || identityID != strings.TrimSpace(identityID) ||
+		(currency != "YER" && currency != "SAR" && currency != "USD") {
+		return "", fmt.Errorf("%w: valid ledger, identity, and supported currency are required", ErrInvalidRequest)
+	}
+	balance, _, err := c.sdk.LedgerBalance.Create(blnkgo.CreateLedgerBalanceRequest{
+		LedgerID:   ledgerID,
+		IdentityID: identityID,
+		Currency:   currency,
+	})
+	if err != nil {
+		return "", fmt.Errorf("create Blnk balance: %w", err)
+	}
+	if balance == nil || strings.TrimSpace(balance.BalanceID) == "" {
+		return "", fmt.Errorf("create Blnk balance: empty balance ID in response")
+	}
+	if balance.Currency != currency || balance.LedgerID != ledgerID || balance.IdentityID != identityID {
+		return "", fmt.Errorf("create Blnk balance: response does not match requested ledger, identity, and currency")
+	}
+	if balance.Balance == nil || balance.Balance.Sign() != 0 {
+		return "", fmt.Errorf("create Blnk balance: new wallet balance must be zero")
+	}
+	return balance.BalanceID, nil
+}
+
 func (c *Client) CreateTransaction(input TransactionRequest) (*blnkgo.Transaction, error) {
 	if c == nil || c.sdk == nil {
 		return nil, fmt.Errorf("%w: Blnk client is not configured", ErrInvalidRequest)

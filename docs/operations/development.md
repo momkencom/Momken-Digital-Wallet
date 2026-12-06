@@ -12,17 +12,28 @@
 3. Start the services:
 
 ```sh
-docker compose up --build -d
+docker compose up -d app-postgres blnk-postgres redis blnk-server blnk-worker
 docker compose ps
 ```
 
-Before starting the API, apply the application database migrations in order using your PostgreSQL migration runner or psql:
+After the application database reports healthy, apply the application database migrations in order using your PostgreSQL migration runner or psql:
 
 ```sh
-for migration in migrations/0001_wallet_transfers.sql migrations/0002_identity_wallets.sql migrations/0003_auth_sessions.sql; do
+for migration in migrations/0001_wallet_transfers.sql migrations/0002_identity_wallets.sql migrations/0003_auth_sessions.sql migrations/0004_blnk_wallet_provisioning.sql; do
   docker compose exec -T app-postgres sh -c 'exec psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "$migration"
 done
+docker compose up --build -d api
 ```
+
+Wallet provisioning:
+- Provision the customer's three wallets using `POST /v1/wallets/provision` with `Authorization: Bearer <access_token>`.
+- List the authenticated customer's wallets using `GET /v1/wallets`.
+- Provisioning creates one Blnk individual identity and three linked zero-balance wallets: YER, SAR, and USD. It does not fund wallets.
+- Before enabling provisioning, create the shared customer-wallet ledger in Blnk and create a dedicated scoped API key with only `identities:write` and `balances:write`. Do not use the Blnk master key or the payment-processing key.
+- Set `BLNK_BASE_URL`, `BLNK_CUSTOMER_LEDGER_ID`, and `BLNK_PROVISIONING_API_KEY` together in `.env`. The API container reaches the Blnk service at `http://blnk-server:5001`; do not use the host loopback URL from inside the container.
+- If a create request times out or its result cannot be persisted, the wallet is frozen and marked `unknown`. The API returns HTTP 409 and deliberately does not retry the Blnk create call. Operations must reconcile the stable `momken_user_id` metadata with Blnk before a controlled recovery. This avoids silently creating duplicate identities or balances.
+- Currency precision is not set on Blnk balance creation. It must be explicitly configured and validated at transaction time; this phase does not assume a precision or enable money movement.
+- This development provisioning flow is not production KYC. Before production, require verified contact details, approved KYC/AML policy, consent and privacy review, and an operations-approved reconciliation procedure.
 
 API:
 - Register: `POST /v1/auth/register` with JSON `{"email":"user@example.com","password":"at-least-12-chars"}`

@@ -146,3 +146,98 @@ func TestCreateTransactionRejectsMalformedCurrencyAndBalanceIDs(t *testing.T) {
 		})
 	}
 }
+
+func TestCreateIdentityUsesProvisioningKeyAndStableApplicationReference(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/identities" {
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		if r.Header.Get("X-Blnk-Key") != "provisioning-test-key" {
+			t.Fatal("missing provisioning key")
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if body["identity_type"] != "individual" || body["email_address"] != "customer@example.com" || body["category"] != "customer" {
+			t.Fatalf("unexpected identity payload: %#v", body)
+		}
+		metadata, ok := body["meta_data"].(map[string]any)
+		if !ok || metadata["momken_user_id"] != "user-123" {
+			t.Fatalf("identity must carry stable internal user reference: %#v", body["meta_data"])
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"identity_id":"idt_00000000-0000-4000-8000-000000000001","identity_type":"individual","email_address":"customer@example.com","category":"customer"}`))
+	}))
+	defer server.Close()
+	parsed, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewClient(parsed, "provisioning-test-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := client.CreateIdentity("user-123", "customer@example.com")
+	if err != nil {
+		t.Fatalf("CreateIdentity returned error: %v", err)
+	}
+	if got != "idt_00000000-0000-4000-8000-000000000001" {
+		t.Fatalf("unexpected identity: %q", got)
+	}
+}
+
+func TestCreateBalanceLinksIdentityAndUsesConfiguredLedger(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/balances" {
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		if r.Header.Get("X-Blnk-Key") != "provisioning-test-key" {
+			t.Fatal("missing provisioning key")
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if body["ledger_id"] != "ldg_customer_wallets" || body["identity_id"] != "idt_00000000-0000-4000-8000-000000000001" || body["currency"] != "YER" {
+			t.Fatalf("unexpected balance payload: %#v", body)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"balance_id":"bln_00000000-0000-4000-8000-000000000002","ledger_id":"ldg_customer_wallets","identity_id":"idt_00000000-0000-4000-8000-000000000001","currency":"YER","balance":0}`))
+	}))
+	defer server.Close()
+	parsed, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewClient(parsed, "provisioning-test-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := client.CreateBalance("ldg_customer_wallets", "idt_00000000-0000-4000-8000-000000000001", "YER")
+	if err != nil {
+		t.Fatalf("CreateBalance returned error: %v", err)
+	}
+	if got != "bln_00000000-0000-4000-8000-000000000002" {
+		t.Fatalf("unexpected balance ID: %q", got)
+	}
+}
+
+func TestCreateBalanceRejectsNonZeroOpeningBalance(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"balance_id":"bln_unexpected","ledger_id":"ldg_customer_wallets","identity_id":"idt_00000000-0000-4000-8000-000000000001","currency":"YER","balance":100}`))
+	}))
+	defer server.Close()
+	parsed, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewClient(parsed, "provisioning-test-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.CreateBalance("ldg_customer_wallets", "idt_00000000-0000-4000-8000-000000000001", "YER"); err == nil {
+		t.Fatal("non-zero opening balance must never be accepted as a newly provisioned wallet")
+	}
+}

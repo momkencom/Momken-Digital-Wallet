@@ -1,0 +1,42 @@
+package config
+
+import "testing"
+
+func TestLoadAllowsBlnkProvisioningToRemainDisabled(t *testing.T) {
+	t.Setenv("APP_DATABASE_URL", "postgres://wallet:secret@localhost/wallet?sslmode=disable")
+	t.Setenv("REDIS_DB", "1")
+	t.Setenv("BLNK_BASE_URL", "")
+	t.Setenv("BLNK_CUSTOMER_LEDGER_ID", "")
+	t.Setenv("BLNK_PROVISIONING_API_KEY", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.BlnkProvisioningAPIKey != "" {
+		t.Fatal("provisioning must remain disabled without an explicit scoped key")
+	}
+}
+
+func TestLoadRejectsPartialBlnkProvisioningConfiguration(t *testing.T) {
+	t.Setenv("APP_DATABASE_URL", "postgres://wallet:secret@localhost/wallet?sslmode=disable")
+	t.Setenv("BLNK_BASE_URL", "http://blnk.local:5001")
+	t.Setenv("BLNK_CUSTOMER_LEDGER_ID", "")
+	t.Setenv("BLNK_PROVISIONING_API_KEY", "scoped-key")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected incomplete Blnk provisioning configuration to fail")
+	}
+}
+
+func TestLoadAcceptsCompleteBlnkProvisioningConfiguration(t *testing.T) {
+	t.Setenv("APP_DATABASE_URL", "postgres://wallet:secret@localhost/wallet?sslmode=disable")
+	t.Setenv("BLNK_BASE_URL", "https://blnk.example.test")
+	t.Setenv("BLNK_CUSTOMER_LEDGER_ID", "ldg_customer_wallets")
+	t.Setenv("BLNK_PROVISIONING_API_KEY", "scoped-provisioning-key")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.BlnkBaseURL != "https://blnk.example.test" || cfg.BlnkCustomerLedgerID != "ldg_customer_wallets" || cfg.BlnkProvisioningAPIKey != "scoped-provisioning-key" {
+		t.Fatalf("unexpected config: %+v", cfg)
+	}
+}

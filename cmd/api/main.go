@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
@@ -14,8 +15,10 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/auth"
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/ledger"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/platform/config"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/platform/httpserver"
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/wallets"
 )
 
 func main() {
@@ -33,9 +36,26 @@ func main() {
 	cache := redis.NewClient(&redis.Options{Addr: cfg.RedisAddress, Password: cfg.RedisPassword, DB: cfg.RedisDB})
 	defer cache.Close()
 
+	authService := auth.NewService(auth.NewPostgresStore(db), nil)
+	walletStore := wallets.NewPostgresProvisioningStore(db)
+	var ledgerClient *ledger.Client
+	if cfg.BlnkProvisioningAPIKey != "" {
+		baseURL, parseErr := url.Parse(cfg.BlnkBaseURL)
+		if parseErr != nil {
+			log.Fatalf("parse BLNK_BASE_URL: %v", parseErr)
+		}
+		ledgerClient, err = ledger.NewClient(baseURL, cfg.BlnkProvisioningAPIKey)
+		if err != nil {
+			log.Fatalf("configure Blnk provisioning client: %v", err)
+		}
+	}
+	provisioningService := wallets.NewProvisioningService(walletStore, ledgerClient, cfg.BlnkCustomerLedgerID)
+
 	mux := http.NewServeMux()
 	mux.Handle("/health/", httpserver.NewHealthHandler(db, cache))
-	mux.Handle("/", auth.NewHandler(auth.NewService(auth.NewPostgresStore(db), nil)))
+	mux.Handle("/v1/wallets", wallets.NewProvisioningHandler(authService, provisioningService))
+	mux.Handle("/v1/wallets/", wallets.NewProvisioningHandler(authService, provisioningService))
+	mux.Handle("/v1/auth/", auth.NewHandler(authService))
 	server := &http.Server{Addr: cfg.HTTPAddress, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		log.Printf("API listening on %s", cfg.HTTPAddress)

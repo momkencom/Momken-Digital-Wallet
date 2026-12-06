@@ -1,0 +1,188 @@
+package wallets
+
+import (
+	"context"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type PostgresProvisioningStore struct{ pool *pgxpool.Pool }
+
+func NewPostgresProvisioningStore(pool *pgxpool.Pool) *PostgresProvisioningStore {
+	return &PostgresProvisioningStore{pool: pool}
+}
+
+func (s *PostgresProvisioningStore) IdentityState(ctx context.Context, userID string) (string, string, error) {
+	var identityID, state string
+	err := s.pool.QueryRow(ctx, `SELECT COALESCE(blnk_identity_id,''),blnk_identity_state FROM wallet_users WHERE id=$1 AND status='active'`, userID).Scan(&identityID, &state)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", ErrProvisioningNotAllowed
+	}
+	return identityID, state, err
+}
+
+func (s *PostgresProvisioningStore) ClaimIdentity(ctx context.Context, userID string) (bool, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
+	var claimedID string
+	err = tx.QueryRow(ctx, `UPDATE wallet_users SET blnk_identity_state='creating',updated_at=now()
+		WHERE id=$1 AND status='active' AND blnk_identity_state='not_started' RETURNING id`, userID).Scan(&claimedID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id)
+		VALUES($1,'wallet.identity.provisioning_started','user',$1)`, userID); err != nil {
+		return false, err
+	}
+	return true, tx.Commit(ctx)
+}
+
+func (s *PostgresProvisioningStore) MarkIdentityReady(ctx context.Context, userID, identityID string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var actor string
+	err = tx.QueryRow(ctx, `UPDATE wallet_users SET blnk_identity_id=$2,blnk_identity_state='ready',updated_at=now()
+		WHERE id=$1 AND blnk_identity_state='creating' RETURNING id`, userID, identityID).Scan(&actor)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrProvisioningNeedsReview
+	}
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id)
+		VALUES($1,'wallet.identity.ready','identity',$2)`, actor, identityID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *PostgresProvisioningStore) MarkIdentityUnknown(ctx context.Context, userID string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var actor string
+	err = tx.QueryRow(ctx, `UPDATE wallet_users SET blnk_identity_state='unknown',updated_at=now()
+		WHERE id=$1 AND blnk_identity_state='creating' RETURNING id`, userID).Scan(&actor)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id)
+		VALUES($1,'wallet.identity.unknown','user',$1)`, actor); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *PostgresProvisioningStore) EnsureWallet(ctx context.Context, userID, currency, walletID string) (Wallet, error) {
+	_, err := s.pool.Exec(ctx, `INSERT INTO wallets(id,owner_user_id,blnk_balance_id,currency,status,provisioning_state)
+		VALUES($1,$2,NULL,$3,'frozen','pending') ON CONFLICT(owner_user_id,currency) DO NOTHING`, walletID, userID, currency)
+	if err != nil {
+		return Wallet{}, err
+	}
+	var wallet Wallet
+	err = s.pool.QueryRow(ctx, `SELECT id,currency,status,provisioning_state,COALESCE(blnk_balance_id,'')
+		FROM wallets WHERE owner_user_id=$1 AND currency=$2`, userID, currency).
+		Scan(&wallet.ID, &wallet.Currency, &wallet.Status, &wallet.ProvisioningState, &wallet.BlnkBalanceID)
+	return wallet, err
+}
+
+func (s *PostgresProvisioningStore) ClaimWallet(ctx context.Context, walletID string) (bool, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
+	var actor string
+	err = tx.QueryRow(ctx, `UPDATE wallets SET provisioning_state='creating',updated_at=now()
+		WHERE id=$1 AND provisioning_state='pending' AND status='frozen' RETURNING owner_user_id`, walletID).Scan(&actor)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id)
+		VALUES($1,'wallet.balance.provisioning_started','wallet',$2)`, actor, walletID); err != nil {
+		return false, err
+	}
+	return true, tx.Commit(ctx)
+}
+
+func (s *PostgresProvisioningStore) MarkWalletReady(ctx context.Context, walletID, balanceID string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var actor string
+	err = tx.QueryRow(ctx, `UPDATE wallets SET blnk_balance_id=$2,status='active',provisioning_state='ready',updated_at=now()
+		WHERE id=$1 AND provisioning_state='creating' AND status='frozen' RETURNING owner_user_id`, walletID, balanceID).Scan(&actor)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrProvisioningNeedsReview
+	}
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id)
+		VALUES($1,'wallet.balance.ready','wallet',$2)`, actor, walletID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *PostgresProvisioningStore) MarkWalletUnknown(ctx context.Context, walletID string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var actor string
+	err = tx.QueryRow(ctx, `UPDATE wallets SET status='frozen',provisioning_state='unknown',updated_at=now()
+		WHERE id=$1 AND provisioning_state='creating' RETURNING owner_user_id`, walletID).Scan(&actor)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id)
+		VALUES($1,'wallet.balance.unknown','wallet',$2)`, actor, walletID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *PostgresProvisioningStore) ListWallets(ctx context.Context, userID string) ([]Wallet, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id,currency,status,provisioning_state,COALESCE(blnk_balance_id,'')
+		FROM wallets WHERE owner_user_id=$1
+		ORDER BY CASE currency WHEN 'YER' THEN 1 WHEN 'SAR' THEN 2 WHEN 'USD' THEN 3 ELSE 4 END`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]Wallet, 0, 3)
+	for rows.Next() {
+		var wallet Wallet
+		if err := rows.Scan(&wallet.ID, &wallet.Currency, &wallet.Status, &wallet.ProvisioningState, &wallet.BlnkBalanceID); err != nil {
+			return nil, err
+		}
+		result = append(result, wallet)
+	}
+	return result, rows.Err()
+}

@@ -25,7 +25,9 @@
 
 The `internal/ledger` package wraps the official `github.com/blnkfinance/blnk-go` SDK (v1.7.1, targeting Blnk Core 0.15.9). It supports creating a queued transaction, looking up a transaction by its stable reference, and reading a balance including queued movements when requested.
 
-The wallet HTTP API does not expose money movement yet. Authentication, wallet ownership checks, durable idempotency records, transaction state reconciliation, and webhook signature verification must be implemented before exposing transfer endpoints.
+The wallet HTTP API now supports authenticated customer provisioning of a Blnk identity and linked zero-balance YER, SAR, and USD balances using a separate scoped provisioning key. See [wallet provisioning](wallet-provisioning.md). Ambiguous Blnk create outcomes are frozen for manual reconciliation; provisioning create calls are not automatically retried.
+
+The wallet HTTP API still does not expose money movement. Before exposing transfer endpoints, complete currency precision policy, durable idempotency and transfer state reconciliation, verified webhook signature handling, and production-grade authentication and operational controls.
 
 ## Safety boundary
 
