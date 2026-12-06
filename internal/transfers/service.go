@@ -1,0 +1,192 @@
+package transfers
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"math/big"
+	"strings"
+
+	blnkgo "github.com/blnkfinance/blnk-go"
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/ledger"
+)
+
+var (
+	ErrInvalidTransfer     = errors.New("invalid wallet transfer")
+	ErrUnauthorized        = errors.New("wallet transfer is not authorized")
+	ErrIdempotencyConflict = errors.New("idempotency key was already used with a different request")
+	ErrOutcomeUnknown      = errors.New("ledger outcome is unknown; retry with the same idempotency key")
+)
+
+const (
+	StatusInitiating = "initiating"
+	StatusPending    = "pending"
+	StatusApplied    = "applied"
+	StatusRejected   = "rejected"
+	StatusUnknown    = "unknown"
+)
+
+type Request struct {
+	ActorID             string
+	IdempotencyKey      string
+	SourceWalletID      string
+	DestinationWalletID string
+	Amount              *big.Int
+	Precision           int64
+	Currency            string
+	Description         string
+}
+
+type Transfer struct {
+	ID                   string
+	ActorID              string
+	IdempotencyKey       string
+	RequestFingerprint   string
+	Reference            string
+	SourceWalletID       string
+	DestinationWalletID  string
+	SourceBalanceID      string
+	DestinationBalanceID string
+	Amount               string
+	Precision            int64
+	Currency             string
+	Description          string
+	Status               string
+	BlnkTransactionID    string
+}
+
+type Store interface {
+	Reserve(context.Context, Transfer) (Transfer, bool, error)
+	Update(context.Context, string, string, string) error
+}
+
+type Ledger interface {
+	CreateTransaction(ledger.TransactionRequest) (*blnkgo.Transaction, error)
+	GetTransactionByReference(string) (*blnkgo.Transaction, error)
+}
+
+type Authorizer interface {
+	// ResolveBalances verifies actor ownership/control and returns trusted Blnk IDs.
+	ResolveBalances(context.Context, string, string, string) (string, string, error)
+}
+
+type Service struct {
+	store      Store
+	ledger     Ledger
+	authorizer Authorizer
+}
+
+func NewService(store Store, ledgerClient Ledger, authorizer Authorizer) *Service {
+	return &Service{store: store, ledger: ledgerClient, authorizer: authorizer}
+}
+
+func (s *Service) Transfer(ctx context.Context, req Request) (Transfer, error) {
+	if s == nil || s.store == nil || s.ledger == nil || s.authorizer == nil {
+		return Transfer{}, fmt.Errorf("%w: transfer service is not configured", ErrInvalidTransfer)
+	}
+	if strings.TrimSpace(req.ActorID) == "" || strings.TrimSpace(req.IdempotencyKey) == "" ||
+		req.IdempotencyKey != strings.TrimSpace(req.IdempotencyKey) ||
+		strings.TrimSpace(req.SourceWalletID) == "" || strings.TrimSpace(req.DestinationWalletID) == "" ||
+		req.SourceWalletID == req.DestinationWalletID || req.Amount == nil || req.Amount.Sign() <= 0 ||
+		req.Precision <= 0 || req.Currency != strings.TrimSpace(req.Currency) ||
+		(req.Currency != "YER" && req.Currency != "SAR" && req.Currency != "USD") {
+		return Transfer{}, ErrInvalidTransfer
+	}
+	sourceBalance, destinationBalance, err := s.authorizer.ResolveBalances(ctx, req.ActorID, req.SourceWalletID, req.DestinationWalletID)
+	if err != nil {
+		return Transfer{}, fmt.Errorf("%w: %v", ErrUnauthorized, err)
+	}
+	if strings.TrimSpace(sourceBalance) == "" || strings.TrimSpace(destinationBalance) == "" || sourceBalance == destinationBalance {
+		return Transfer{}, ErrInvalidTransfer
+	}
+
+	fingerprint := fingerprint(req)
+	id, err := randomID()
+	if err != nil {
+		return Transfer{}, fmt.Errorf("generate transfer ID: %w", err)
+	}
+	refID, err := randomID()
+	if err != nil {
+		return Transfer{}, fmt.Errorf("generate ledger reference: %w", err)
+	}
+	candidate := Transfer{
+		ID: id, ActorID: req.ActorID, IdempotencyKey: req.IdempotencyKey,
+		RequestFingerprint: fingerprint, Reference: "wallet_" + refID,
+		SourceWalletID: req.SourceWalletID, DestinationWalletID: req.DestinationWalletID,
+		SourceBalanceID: sourceBalance, DestinationBalanceID: destinationBalance,
+		Amount: req.Amount.String(), Precision: req.Precision, Currency: req.Currency,
+		Description: req.Description, Status: StatusInitiating,
+	}
+	reserved, created, err := s.store.Reserve(ctx, candidate)
+	if err != nil {
+		return Transfer{}, fmt.Errorf("reserve transfer: %w", err)
+	}
+	if reserved.RequestFingerprint != fingerprint {
+		return Transfer{}, ErrIdempotencyConflict
+	}
+	if !created {
+		switch reserved.Status {
+		case StatusPending, StatusApplied, StatusRejected:
+			return reserved, nil
+		case StatusInitiating, StatusUnknown:
+			if txn, lookupErr := s.ledger.GetTransactionByReference(reserved.Reference); lookupErr == nil && txn != nil {
+				return s.persistLedgerResult(ctx, reserved, txn)
+			}
+		default:
+			return reserved, nil
+		}
+	}
+
+	txn, err := s.ledger.CreateTransaction(ledger.TransactionRequest{
+		PreciseAmount: new(big.Int).Set(req.Amount), Precision: reserved.Precision,
+		Currency: reserved.Currency, Reference: reserved.Reference,
+		Source: reserved.SourceBalanceID, Destination: reserved.DestinationBalanceID, Description: reserved.Description,
+	})
+	if err != nil {
+		txn, err = s.ledger.GetTransactionByReference(reserved.Reference)
+		if err != nil || txn == nil {
+			_ = s.store.Update(ctx, reserved.ID, StatusUnknown, "")
+			return Transfer{}, fmt.Errorf("%w: %v", ErrOutcomeUnknown, err)
+		}
+	}
+	if txn == nil {
+		_ = s.store.Update(ctx, reserved.ID, StatusUnknown, "")
+		return Transfer{}, ErrOutcomeUnknown
+	}
+	return s.persistLedgerResult(ctx, reserved, txn)
+}
+
+func (s *Service) persistLedgerResult(ctx context.Context, transfer Transfer, txn *blnkgo.Transaction) (Transfer, error) {
+	status := mapLedgerStatus(string(txn.Status))
+	if err := s.store.Update(ctx, transfer.ID, status, txn.TransactionID); err != nil {
+		return Transfer{}, fmt.Errorf("persist ledger result: %w", err)
+	}
+	transfer.Status, transfer.BlnkTransactionID = status, txn.TransactionID
+	return transfer, nil
+}
+
+func mapLedgerStatus(status string) string {
+	switch strings.ToUpper(status) {
+	case "APPLIED":
+		return StatusApplied
+	case "REJECTED", "VOID":
+		return StatusRejected
+	default:
+		return StatusPending
+	}
+}
+func fingerprint(req Request) string {
+	raw := strings.Join([]string{req.ActorID, req.SourceWalletID, req.DestinationWalletID, req.Amount.String(), fmt.Sprint(req.Precision), req.Currency, req.Description}, "\x00")
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:])
+}
+func randomID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
+}
