@@ -193,3 +193,24 @@ type BalanceSnapshot struct {
 	Precision int
 	Currency  string
 }
+
+// ListTransactions reads a bounded, paginated transaction extract. Complete is
+// true only when Blnk returns a short final page before the caller's hard cap.
+// It never performs ledger writes.
+func (c *Client) ListTransactions(pageSize, maxPages int) ([]blnkgo.Transaction, bool, error) {
+	if c == nil || c.sdk == nil || pageSize < 1 || pageSize > 500 || maxPages < 1 || maxPages > 100 {
+		return nil, false, fmt.Errorf("%w: invalid transaction extract bounds", ErrInvalidRequest)
+	}
+	items := make([]blnkgo.Transaction, 0, pageSize)
+	for page := 0; page < maxPages; page++ {
+		batch, _, err := c.sdk.Transaction.ListWithOptions(&blnkgo.ListOptions{Limit: pageSize, Offset: page * pageSize})
+		if err != nil {
+			return nil, false, fmt.Errorf("list Blnk transactions page %d: %w", page, err)
+		}
+		items = append(items, batch...)
+		if len(batch) < pageSize {
+			return items, true, nil
+		}
+	}
+	return items, false, nil
+}

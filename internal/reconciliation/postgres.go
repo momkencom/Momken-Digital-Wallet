@@ -1,0 +1,34 @@
+package reconciliation
+
+import (
+	"context"
+	"errors"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type PostgresSource struct{ pool *pgxpool.Pool }
+
+func NewPostgresSource(pool *pgxpool.Pool) *PostgresSource { return &PostgresSource{pool: pool} }
+func (s *PostgresSource) ListApplicationRecords(ctx context.Context, limit int) ([]Record, error) {
+	if s == nil || s.pool == nil || limit < 1 || limit > 5000 {
+		return nil, errors.New("invalid reconciliation source request")
+	}
+	rows, err := s.pool.Query(ctx, `SELECT reference,precise_amount::text,amount_precision,currency,source_balance_id,destination_balance_id,status FROM wallet_transfers ORDER BY created_at DESC,id DESC LIMIT $1`, limit+1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]Record, 0, limit)
+	for rows.Next() {
+		var v Record
+		if err := rows.Scan(&v.Reference, &v.Amount, &v.Precision, &v.Currency, &v.Source, &v.Destination, &v.Status); err != nil {
+			return nil, err
+		}
+		items = append(items, v)
+		if len(items) > limit {
+			return nil, errors.New("application reconciliation extract exceeded safety limit")
+		}
+	}
+	return items, rows.Err()
+}

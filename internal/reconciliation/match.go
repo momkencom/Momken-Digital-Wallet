@@ -13,6 +13,7 @@ type Finding string
 const (
 	FindingMissingLedger        Finding = "missing_ledger_transaction"
 	FindingInvalidReference     Finding = "invalid_reference"
+	FindingInvalidAmount        Finding = "invalid_amount"
 	FindingMissingApplication   Finding = "missing_application_record"
 	FindingDuplicateLedger      Finding = "duplicate_ledger_reference"
 	FindingDuplicateApplication Finding = "duplicate_application_reference"
@@ -104,6 +105,9 @@ func Match(application []Record, ledger []LedgerRecord) []Result {
 			continue
 		}
 		a, b := apps[0], ledgers[0]
+		if !validInteger(a.Amount) || !validInteger(b.Amount) {
+			add(ref, FindingInvalidAmount)
+		}
 		if !sameInteger(a.Amount, b.Amount) {
 			add(ref, FindingAmountMismatch)
 		}
@@ -124,6 +128,11 @@ func Match(application []Record, ledger []LedgerRecord) []Result {
 		}
 	}
 	return results
+}
+
+func validInteger(value string) bool {
+	_, ok := new(big.Int).SetString(strings.TrimSpace(value), 10)
+	return ok
 }
 
 func sameInteger(a, b string) bool {
