@@ -35,6 +35,18 @@ func (s *PostgresRunStore) SaveRun(ctx context.Context, run SavedRun) (SavedRun,
 		if err != nil {
 			return SavedRun{}, err
 		}
+		_, err = tx.Exec(ctx, `INSERT INTO wallet_reconciliation_notification_outbox(id,alert_id,recipient_id,channel)
+			SELECT md5($1 || ':' || r.id || ':' || r.channel), $1, r.id, r.channel
+			FROM wallet_reconciliation_notification_recipients r
+			WHERE r.enabled AND CASE r.minimum_severity WHEN 'critical' THEN 3 WHEN 'high' THEN 2 ELSE 1 END <= CASE $2 WHEN 'critical' THEN 3 WHEN 'high' THEN 2 ELSE 1 END
+			ON CONFLICT(alert_id,recipient_id) DO NOTHING`, alert.ID, string(alert.Severity))
+		if err != nil {
+			return SavedRun{}, err
+		}
+		_, err = tx.Exec(ctx, `UPDATE wallet_reconciliation_alerts SET delivery_status='pending' WHERE id=$1 AND EXISTS (SELECT 1 FROM wallet_reconciliation_notification_outbox WHERE alert_id=$1)`, alert.ID)
+		if err != nil {
+			return SavedRun{}, err
+		}
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id) VALUES($1,'reconciliation.run_created','reconciliation_run',$2)`, run.CreatedBy, run.ID)
 	if err != nil {

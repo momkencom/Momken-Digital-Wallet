@@ -2,6 +2,8 @@ package reconciliation
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -19,7 +21,8 @@ type Handler struct {
 	scheduleHistory interface {
 		List(context.Context, int) ([]ScheduleRun, error)
 	}
-	alerts AlertStore
+	alerts        AlertStore
+	notifications NotificationStore
 }
 
 func NewHandler(a *auth.Service, p *PreviewService) http.Handler {
@@ -36,7 +39,12 @@ func NewHandlerWithSchedule(a *auth.Service, p *PreviewService, runs *RunService
 func NewHandlerWithAlerts(a *auth.Service, p *PreviewService, runs *RunService, scheduleHistory interface {
 	List(context.Context, int) ([]ScheduleRun, error)
 }, alerts AlertStore) http.Handler {
-	h := &Handler{auth: a, preview: p, runs: runs, scheduleHistory: scheduleHistory, alerts: alerts}
+	return NewHandlerWithNotifications(a, p, runs, scheduleHistory, alerts, nil)
+}
+func NewHandlerWithNotifications(a *auth.Service, p *PreviewService, runs *RunService, scheduleHistory interface {
+	List(context.Context, int) ([]ScheduleRun, error)
+}, alerts AlertStore, notifications NotificationStore) http.Handler {
+	h := &Handler{auth: a, preview: p, runs: runs, scheduleHistory: scheduleHistory, alerts: alerts, notifications: notifications}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/admin/reconciliation/preview", h.get)
 	mux.HandleFunc("POST /v1/admin/reconciliation/runs", h.createRun)
@@ -47,6 +55,11 @@ func NewHandlerWithAlerts(a *auth.Service, p *PreviewService, runs *RunService, 
 	mux.HandleFunc("GET /v1/admin/reconciliation/alerts", h.listAlerts)
 	mux.HandleFunc("GET /v1/admin/reconciliation/alerts/policies", h.alertPolicies)
 	mux.HandleFunc("POST /v1/admin/reconciliation/alerts/{id}/acknowledge", h.acknowledgeAlert)
+	mux.HandleFunc("GET /v1/admin/reconciliation/notifications/recipients", h.listNotificationRecipients)
+	mux.HandleFunc("POST /v1/admin/reconciliation/notifications/recipients", h.createNotificationRecipient)
+	mux.HandleFunc("POST /v1/admin/reconciliation/notifications/recipients/{id}/disable", h.disableNotificationRecipient)
+	mux.HandleFunc("POST /v1/admin/reconciliation/notifications/recipients/{id}/enable", h.enableNotificationRecipient)
+	mux.HandleFunc("GET /v1/admin/reconciliation/notifications/deliveries", h.listNotificationDeliveries)
 	return mux
 }
 func (h *Handler) admin(w http.ResponseWriter, r *http.Request) (auth.User, bool) {
@@ -266,4 +279,142 @@ func (h *Handler) acknowledgeAlert(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(alert)
+}
+
+func (h *Handler) listNotificationRecipients(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.admin(w, r); !ok {
+		return
+	}
+	if h.notifications == nil {
+		http.Error(w, `{"error":"notification store unavailable"}`, http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	items, err := h.notifications.ListRecipients(ctx)
+	if err != nil {
+		http.Error(w, `{"error":"recipient list unavailable"}`, http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(items)
+}
+func (h *Handler) createNotificationRecipient(w http.ResponseWriter, r *http.Request) {
+	u, ok := h.admin(w, r)
+	if !ok {
+		return
+	}
+	if h.notifications == nil {
+		http.Error(w, `{"error":"notification store unavailable"}`, http.StatusServiceUnavailable)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	var input struct {
+		Channel         DeliveryChannel `json:"channel"`
+		Address         string          `json:"address"`
+		MinimumSeverity AlertSeverity   `json:"minimum_severity"`
+	}
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&input); err != nil {
+		http.Error(w, `{"error":"invalid request"}`, http.StatusBadRequest)
+		return
+	}
+	if err := ValidateNotificationRecipient(string(input.Channel), input.Address); err != nil {
+		http.Error(w, `{"error":"invalid recipient"}`, http.StatusBadRequest)
+		return
+	}
+	if !severityMeetsMinimum(input.MinimumSeverity, input.MinimumSeverity) {
+		http.Error(w, `{"error":"invalid minimum severity"}`, http.StatusBadRequest)
+		return
+	}
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		http.Error(w, `{"error":"request unavailable"}`, http.StatusInternalServerError)
+		return
+	}
+	recipient := NotificationRecipient{ID: hex.EncodeToString(raw[:]), Channel: input.Channel, Address: input.Address, MinimumSeverity: input.MinimumSeverity}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	created, err := h.notifications.CreateRecipient(ctx, recipient, u.ID)
+	if err != nil {
+		http.Error(w, `{"error":"recipient could not be created"}`, http.StatusConflict)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(created)
+}
+func (h *Handler) disableNotificationRecipient(w http.ResponseWriter, r *http.Request) {
+	u, ok := h.admin(w, r)
+	if !ok {
+		return
+	}
+	if h.notifications == nil {
+		http.Error(w, `{"error":"notification store unavailable"}`, http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	err := h.notifications.DisableRecipient(ctx, r.PathValue("id"), u.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		http.Error(w, `{"error":"recipient not found or already disabled"}`, http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		http.Error(w, `{"error":"recipient could not be disabled"}`, http.StatusBadGateway)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+func (h *Handler) listNotificationDeliveries(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.admin(w, r); !ok {
+		return
+	}
+	if h.notifications == nil {
+		http.Error(w, `{"error":"notification store unavailable"}`, http.StatusServiceUnavailable)
+		return
+	}
+	status := strings.TrimSpace(r.URL.Query().Get("status"))
+	switch status {
+	case "", "pending", "processing", "sent", "failed", "dead_letter":
+	default:
+		http.Error(w, `{"error":"invalid delivery status"}`, http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	items, err := h.notifications.ListDeliveries(ctx, status, 100)
+	if err != nil {
+		http.Error(w, `{"error":"delivery history unavailable"}`, http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(items)
+}
+
+func (h *Handler) enableNotificationRecipient(w http.ResponseWriter, r *http.Request) {
+	u, ok := h.admin(w, r)
+	if !ok {
+		return
+	}
+	if h.notifications == nil {
+		http.Error(w, `{"error":"notification store unavailable"}`, http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	err := h.notifications.EnableRecipient(ctx, r.PathValue("id"), u.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		http.Error(w, `{"error":"recipient not found or already enabled"}`, http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		http.Error(w, `{"error":"recipient could not be enabled"}`, http.StatusBadGateway)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

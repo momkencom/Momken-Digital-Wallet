@@ -82,13 +82,14 @@ func main() {
 		reconciliationRuns := reconciliation.NewRunService(reconciliationService, reconciliationRunStore)
 		scheduleStore := reconciliation.NewPostgresScheduleStore(db)
 		alertStore := reconciliation.NewPostgresAlertStore(db)
+		notificationStore := reconciliation.NewPostgresNotificationStore(db)
 		if cfg.ReconciliationSchedulerEnabled {
-			var actorValid, scheduleTableReady, alertsTableReady, findingsDimensionsReady bool
-			if err := db.QueryRow(context.Background(), `SELECT EXISTS(SELECT 1 FROM wallet_users WHERE id=$1 AND role='admin' AND status='active'), to_regclass('wallet_reconciliation_schedule_runs') IS NOT NULL, to_regclass('wallet_reconciliation_alerts') IS NOT NULL, (SELECT count(*)=2 FROM information_schema.columns WHERE table_name='wallet_reconciliation_findings' AND column_name IN ('currency','status'))`, cfg.ReconciliationSchedulerActorID).Scan(&actorValid, &scheduleTableReady, &alertsTableReady, &findingsDimensionsReady); err != nil {
-				log.Fatalf("validate reconciliation scheduler prerequisites (apply migrations 0010 through 0013): %v", err)
+			var actorValid, scheduleTableReady, alertsTableReady, findingsDimensionsReady, notificationTablesReady bool
+			if err := db.QueryRow(context.Background(), `SELECT EXISTS(SELECT 1 FROM wallet_users WHERE id=$1 AND role='admin' AND status='active'), to_regclass('wallet_reconciliation_schedule_runs') IS NOT NULL, to_regclass('wallet_reconciliation_alerts') IS NOT NULL, (SELECT count(*)=2 FROM information_schema.columns WHERE table_name='wallet_reconciliation_findings' AND column_name IN ('currency','status')), to_regclass('wallet_reconciliation_notification_recipients') IS NOT NULL AND to_regclass('wallet_reconciliation_notification_outbox') IS NOT NULL`, cfg.ReconciliationSchedulerActorID).Scan(&actorValid, &scheduleTableReady, &alertsTableReady, &findingsDimensionsReady, &notificationTablesReady); err != nil {
+				log.Fatalf("validate reconciliation scheduler prerequisites (apply migrations 0010 through 0014): %v", err)
 			}
-			if !actorValid || !scheduleTableReady || !alertsTableReady || !findingsDimensionsReady {
-				log.Fatalf("reconciliation scheduler requires an active admin actor and migrations 0010/0011/0012/0013")
+			if !actorValid || !scheduleTableReady || !alertsTableReady || !findingsDimensionsReady || !notificationTablesReady {
+				log.Fatalf("reconciliation scheduler requires an active admin actor and migrations 0010/0011/0012/0013/0014")
 			}
 			scheduler := reconciliation.NewDailyScheduler(scheduleStore, reconciliationRuns, cfg.ReconciliationSchedulerActorID, 15*time.Minute)
 			schedulerCtx, schedulerCancel := context.WithCancel(context.Background())
@@ -99,7 +100,7 @@ func main() {
 				}
 			}()
 		}
-		mux.Handle("/v1/admin/reconciliation/", reconciliation.NewHandlerWithAlerts(authService, reconciliationService, reconciliationRuns, scheduleStore, alertStore))
+		mux.Handle("/v1/admin/reconciliation/", reconciliation.NewHandlerWithNotifications(authService, reconciliationService, reconciliationRuns, scheduleStore, alertStore, notificationStore))
 		mux.Handle("GET /v1/wallets/{id}/statement", statements.NewHandler(authService, statementService))
 		mux.Handle("/v1/admin/transfers/reconciliation", transfers.NewReconciliationHandler(authService, transfers.NewReconciliationService(transferStore, transferLedger)))
 		mux.Handle("/v1/admin/transfers/reconciliation/", transfers.NewReconciliationHandler(authService, transfers.NewReconciliationService(transferStore, transferLedger)))

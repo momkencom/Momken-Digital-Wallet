@@ -120,3 +120,19 @@ scheduler, automated correction, maker-checker approval, or ledger mutation is a
 - No email, WhatsApp, push, webhook, or other external notification is sent. No recipients or delivery credentials have been configured. Delivery state fields reserve room for a later, separately approved delivery integration; they do not represent a sent notification.
 - The policy is currently built into the service and exposed read-only; changing severity requires a reviewed code change. Alerts are operational signals, not proof of fraud or a determination that a transaction is invalid. The underlying reconciliation scope remains limited to wallet transfers and synthetic funding.
 - Apply migrations `0011` and `0013` before creating new reconciliation runs with this version; they are not applied automatically. The scheduler preflight requires migrations `0010` through `0013`.
+
+
+## Notification recipients and transactional outbox (Phase 13H)
+
+Migration `0014_reconciliation_notification_outbox.sql` adds an admin-managed recipient registry, durable delivery outbox, and append-only delivery-attempt history. It is not applied automatically.
+
+Admin endpoints:
+- `GET /v1/admin/reconciliation/notifications/recipients` lists up to 200 configured recipients.
+- `POST /v1/admin/reconciliation/notifications/recipients` accepts `{ "channel": "whatsapp|email|webhook", "address": "...", "minimum_severity": "critical|high|medium" }`.
+- `POST /v1/admin/reconciliation/notifications/recipients/{id}/disable` disables a recipient.
+- `POST /v1/admin/reconciliation/notifications/recipients/{id}/enable` re-enables a recipient.
+- `GET /v1/admin/reconciliation/notifications/deliveries?status=pending` lists up to 100 queued delivery records.
+
+When a reconciliation run creates alerts, matching enabled recipients are selected by minimum severity and a deterministic outbox row is inserted in the same PostgreSQL transaction. Duplicate alert/recipient pairs are prevented by a unique constraint. Recipient changes are audited. Supported address validation requires international digits-only WhatsApp numbers, syntactically valid email addresses, and HTTPS webhook URLs without embedded credentials, query strings, or fragments; literal private/loopback webhook IPs are rejected.
+
+**Delivery is not active in this phase.** Outbox rows remain `pending`; no WhatsApp, email, or webhook requests are sent. The schema records attempts and supports bounded retry scheduling, but the dispatch worker and provider-specific adapters require a separately tested and configured phase. No channel credentials are requested or stored here. Do not interpret a queued record as a delivered notification. Applying migration `0014` is required before reconciliation runs can enqueue notifications; the optional scheduler preflight also checks these tables.
