@@ -108,3 +108,15 @@ scheduler, automated correction, maker-checker approval, or ledger mutation is a
 - Execution is at-least-once across a process crash between saving the reconciliation run and marking the schedule complete; operators should check run history before manually recovering such an ambiguous execution. The daily schedule record itself is unique per UTC date.
 - This worker generates a reconciliation run only. It does not email, WhatsApp, or otherwise distribute reports because recipient preferences and a notification delivery channel have not been configured. No ledger mutations or automated corrections are performed.
 - The generated report remains limited to wallet transfers and synthetic funding; it is not a complete financial-close report. Apply migration 0012 only after the normal deployment approval process.
+
+
+## Reconciliation alerts (Phase 13G)
+
+- Migration `0013_reconciliation_alerts.sql` adds an alert record for each distinct finding when a reconciliation run is persisted. Alert creation is in the same database transaction as the run and finding history.
+- `GET /v1/admin/reconciliation/alerts?severity=critical&state=open` lists up to 100 alerts, ordered by severity and recency. Filters are optional; accepted severities are `critical`, `high`, `medium`; states are `open`, `acknowledged`.
+- `GET /v1/admin/reconciliation/alerts/policies` lists the current built-in finding-to-severity policy. Critical: missing ledger, invalid reference/amount, duplicate references, amount mismatch, currency mismatch. High: precision, source, destination, and status mismatches. Medium: ledger record without an application record.
+- `POST /v1/admin/reconciliation/alerts/{id}/acknowledge` acknowledges an alert as the authenticated administrator and writes `reconciliation.alert_acknowledged` to the security audit log. Repeated acknowledgement is idempotent.
+- All alert endpoints are admin-only. Alert records include only reconciliation references, finding codes, currency, application status, severity and acknowledgement metadata. The default delivery status is `not_configured`.
+- No email, WhatsApp, push, webhook, or other external notification is sent. No recipients or delivery credentials have been configured. Delivery state fields reserve room for a later, separately approved delivery integration; they do not represent a sent notification.
+- The policy is currently built into the service and exposed read-only; changing severity requires a reviewed code change. Alerts are operational signals, not proof of fraud or a determination that a transaction is invalid. The underlying reconciliation scope remains limited to wallet transfers and synthetic funding.
+- Apply migrations `0011` and `0013` before creating new reconciliation runs with this version; they are not applied automatically. The scheduler preflight requires migrations `0010` through `0013`.

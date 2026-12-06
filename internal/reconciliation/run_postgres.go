@@ -30,6 +30,12 @@ func (s *PostgresRunStore) SaveRun(ctx context.Context, run SavedRun) (SavedRun,
 			return SavedRun{}, err
 		}
 	}
+	for _, alert := range BuildAlerts(run) {
+		_, err = tx.Exec(ctx, `INSERT INTO wallet_reconciliation_alerts(id,run_id,reference,finding,currency,application_status,severity,state,delivery_status,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,'open','not_configured',$8) ON CONFLICT(run_id,reference,finding) DO NOTHING`, alert.ID, alert.RunID, alert.Reference, string(alert.Finding), alert.Currency, alert.Status, string(alert.Severity), alert.CreatedAt)
+		if err != nil {
+			return SavedRun{}, err
+		}
+	}
 	_, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id) VALUES($1,'reconciliation.run_created','reconciliation_run',$2)`, run.CreatedBy, run.ID)
 	if err != nil {
 		return SavedRun{}, err
