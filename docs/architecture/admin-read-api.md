@@ -19,3 +19,12 @@ The admin console uses dedicated administrator endpoints rather than customer-ow
 - Does not expose idempotency keys, request fingerprints, Blnk transaction IDs, or balance IDs.
 
 Both endpoints are GET-only and read directly from the application PostgreSQL database. They do not contact the ledger provider, initiate transfers, reconcile transactions, or mutate financial state. Customer-facing `GET /v1/wallets` and `GET /v1/transfers` remain owner-scoped and unchanged.
+
+## Wallet statement
+
+- `GET /v1/admin/wallets/{wallet_id}/statement`
+- Requires an active administrator session.
+- Reads the selected wallet without impersonating its owner; the customer statement route remains owner-scoped.
+- Returns the authoritative current balance from Blnk plus applied movements from the application database.
+- Returns HTTP 503 when the ledger integration is not configured; it does not fall back to an application-only balance.
+- The internal Blnk balance identifier is never included in the response.

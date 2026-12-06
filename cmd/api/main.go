@@ -27,6 +27,19 @@ import (
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/wallets"
 )
 
+func registerAdminReconciliationReadRoutes(mux *http.ServeMux, authService *auth.Service, db *pgxpool.Pool) {
+	scheduleStore := reconciliation.NewPostgresScheduleStore(db)
+	alertStore := reconciliation.NewPostgresAlertStore(db)
+	notificationStore := reconciliation.NewPostgresNotificationStore(db)
+	runStore := reconciliation.NewPostgresRunStore(db)
+	// Database-backed admin read endpoints remain available when Blnk transfer
+	// integration is not configured. Preview/run creation stay unavailable then.
+	runs := reconciliation.NewRunService(nil, runStore)
+	mux.Handle("/v1/admin/reconciliation/", reconciliation.NewHandlerWithNotifications(
+		authService, nil, runs, scheduleStore, alertStore, notificationStore,
+	))
+}
+
 func main() {
 	cfg, err := config.Load()
 	if err != nil {
@@ -64,6 +77,8 @@ func main() {
 	mux.Handle("/v1/wallets/", wallets.NewProvisioningHandler(authService, provisioningService))
 	mux.Handle("/v1/admin/wallets", wallets.NewAdminWalletHandler(authService, walletStore))
 	mux.Handle("/v1/admin/transfers", transfers.NewAdminTransferHandler(authService, transfers.NewPostgresStore(db)))
+	registerAdminReconciliationReadRoutes(mux, authService, db)
+	var statementService *statements.Service
 	if cfg.BlnkTransferAPIKey != "" {
 		transferURL, parseErr := url.Parse(cfg.BlnkBaseURL)
 		if parseErr != nil {
@@ -78,13 +93,12 @@ func main() {
 		transferHandler := transfers.NewHandler(authService, transferService, walletAuthorizer, transferStore)
 		mux.Handle("/v1/transfers", transferHandler)
 		mux.Handle("/v1/transfers/", transferHandler)
-		statementService := statements.NewService(statements.NewPostgresStore(db), statements.NewBlnkLedger(transferLedger))
+		statementService = statements.NewService(statements.NewPostgresStore(db), statements.NewBlnkLedger(transferLedger))
+		mux.Handle("GET /v1/wallets/{id}/statement", statements.NewHandler(authService, statementService))
 		reconciliationService := reconciliation.NewPreviewService(reconciliation.NewPostgresSource(db), reconciliation.NewBlnkSource(transferLedger))
 		reconciliationRunStore := reconciliation.NewPostgresRunStore(db)
 		reconciliationRuns := reconciliation.NewRunService(reconciliationService, reconciliationRunStore)
 		scheduleStore := reconciliation.NewPostgresScheduleStore(db)
-		alertStore := reconciliation.NewPostgresAlertStore(db)
-		notificationStore := reconciliation.NewPostgresNotificationStore(db)
 		if cfg.ReconciliationDeliveryEnabled {
 			var alertsReady, recipientsReady, outboxReady, attemptsReady bool
 			if err := db.QueryRow(context.Background(), `SELECT to_regclass('wallet_reconciliation_alerts') IS NOT NULL, to_regclass('wallet_reconciliation_notification_recipients') IS NOT NULL, to_regclass('wallet_reconciliation_notification_outbox') IS NOT NULL, to_regclass('wallet_reconciliation_notification_attempts') IS NOT NULL`).Scan(&alertsReady, &recipientsReady, &outboxReady, &attemptsReady); err != nil {
@@ -141,11 +155,10 @@ func main() {
 				}
 			}()
 		}
-		mux.Handle("/v1/admin/reconciliation/", reconciliation.NewHandlerWithNotifications(authService, reconciliationService, reconciliationRuns, scheduleStore, alertStore, notificationStore))
-		mux.Handle("GET /v1/wallets/{id}/statement", statements.NewHandler(authService, statementService))
 		mux.Handle("/v1/admin/transfers/reconciliation", transfers.NewReconciliationHandler(authService, transfers.NewReconciliationService(transferStore, transferLedger)))
 		mux.Handle("/v1/admin/transfers/reconciliation/", transfers.NewReconciliationHandler(authService, transfers.NewReconciliationService(transferStore, transferLedger)))
 	}
+	mux.Handle("GET /v1/admin/wallets/{id}/statement", statements.NewAdminHandler(authService, statementService))
 	var phoneSender phoneverification.Sender
 	if cfg.WAMomkenAPIKey != "" {
 		phoneSender, err = phoneverification.NewWAClient(cfg.WAMomkenBaseURL, cfg.WAMomkenAPIKey)

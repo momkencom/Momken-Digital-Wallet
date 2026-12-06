@@ -13,14 +13,21 @@ import (
 )
 
 type Handler struct {
-	auth    *auth.Service
-	service *Service
+	auth      *auth.Service
+	service   *Service
+	adminOnly bool
 }
 
 func NewHandler(a *auth.Service, s *Service) http.Handler {
 	h := &Handler{auth: a, service: s}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/wallets/{id}/statement", h.statement)
+	return mux
+}
+func NewAdminHandler(a *auth.Service, s *Service) http.Handler {
+	h := &Handler{auth: a, service: s, adminOnly: true}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/admin/wallets/{id}/statement", h.statement)
 	return mux
 }
 func (h *Handler) statement(w http.ResponseWriter, r *http.Request) {
@@ -30,13 +37,21 @@ func (h *Handler) statement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token := parts[1]
-	if h.auth == nil || h.service == nil {
-		write(w, http.StatusServiceUnavailable, map[string]string{"error": "statement unavailable"})
+	if h.auth == nil {
+		write(w, http.StatusServiceUnavailable, map[string]string{"error": "statement authentication unavailable"})
 		return
 	}
 	user, err := h.auth.Authenticate(r.Context(), token)
 	if err != nil {
 		write(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		return
+	}
+	if h.adminOnly && user.Role != "admin" {
+		write(w, http.StatusForbidden, map[string]string{"error": "administrator role required"})
+		return
+	}
+	if h.service == nil {
+		write(w, http.StatusServiceUnavailable, map[string]string{"error": "statement unavailable"})
 		return
 	}
 	q := Query{Limit: 50}
@@ -72,7 +87,12 @@ func (h *Handler) statement(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusBadRequest, map[string]string{"error": "invalid statement query"})
 		return
 	}
-	result, err := h.service.Statement(r.Context(), user.ID, r.PathValue("id"), q)
+	var result Statement
+	if h.adminOnly {
+		result, err = h.service.AdminStatement(r.Context(), r.PathValue("id"), q)
+	} else {
+		result, err = h.service.Statement(r.Context(), user.ID, r.PathValue("id"), q)
+	}
 	if errors.Is(err, ErrWalletNotFound) {
 		write(w, http.StatusNotFound, map[string]string{"error": "wallet not found"})
 		return

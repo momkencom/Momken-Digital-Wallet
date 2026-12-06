@@ -126,6 +126,10 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.admin(w, r); !ok {
 		return
 	}
+	if h.preview == nil {
+		http.Error(w, `{"error":"ledger-backed reconciliation preview unavailable"}`, http.StatusServiceUnavailable)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 35*time.Second)
 	defer cancel()
 	result, err := h.preview.Preview(ctx)

@@ -107,3 +107,38 @@ func TestStatementHandlerExportsCSVWithBalanceSnapshotAndMovements(t *testing.T)
 		t.Fatalf("unexpected CSV response: %d %s %s", response.Code, response.Header().Get("Content-Type"), response.Body.String())
 	}
 }
+
+func TestAdminStatementHandlerRequiresAdministratorRole(t *testing.T) {
+	authDB := &statementAuthStore{}
+	service := auth.NewService(authDB, nil)
+	login, err := service.Register(context.Background(), "statement-customer@example.com", "long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewAdminHandler(service, nil)
+	request := httptest.NewRequest(http.MethodGet, "/v1/admin/wallets/wallet-1/statement", nil)
+	request.Header.Set("Authorization", "Bearer "+login.Token)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("non-admin must receive 403, got %d: %s", response.Code, response.Body.String())
+	}
+}
+
+func TestAdminStatementHandlerFailsClosedWhenLedgerIntegrationIsUnavailable(t *testing.T) {
+	authDB := &statementAuthStore{}
+	service := auth.NewService(authDB, nil)
+	login, err := service.Register(context.Background(), "statement-admin@example.com", "long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	authDB.user.Role = "admin"
+	handler := NewAdminHandler(service, nil)
+	request := httptest.NewRequest(http.MethodGet, "/v1/admin/wallets/wallet-1/statement", nil)
+	request.Header.Set("Authorization", "Bearer "+login.Token)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("admin statement without ledger must return 503, got %d: %s", response.Code, response.Body.String())
+	}
+}

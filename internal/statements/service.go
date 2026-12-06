@@ -45,6 +45,10 @@ type Store interface {
 	ResolveWallet(context.Context, string, string) (string, string, error)
 	ListEntries(context.Context, string, string, int, int, time.Time, time.Time) ([]Entry, error)
 }
+type AdminStore interface {
+	ResolveWalletForAdmin(context.Context, string) (string, string, error)
+	ListAdminEntries(context.Context, string, int, int, time.Time, time.Time) ([]Entry, error)
+}
 type Ledger interface {
 	GetBalance(string) (*Balance, error)
 }
@@ -54,18 +58,14 @@ type Service struct {
 }
 
 func NewService(store Store, ledger Ledger) *Service { return &Service{store: store, ledger: ledger} }
-func (s *Service) Statement(ctx context.Context, actorID, walletID string, q Query) (Statement, error) {
-	if s == nil || s.store == nil || s.ledger == nil || strings.TrimSpace(actorID) == "" || strings.TrimSpace(walletID) == "" || q.Limit < 1 || q.Limit > 100 || q.Offset < 0 || (!q.From.IsZero() && !q.To.IsZero() && q.From.After(q.To)) {
-		return Statement{}, errors.New("invalid statement request")
-	}
-	balanceID, currency, err := s.store.ResolveWallet(ctx, actorID, walletID)
-	if err != nil {
-		return Statement{}, ErrWalletNotFound
-	}
+func validQuery(walletID string, q Query) bool {
+	return strings.TrimSpace(walletID) != "" && q.Limit >= 1 && q.Limit <= 100 && q.Offset >= 0 && (q.From.IsZero() || q.To.IsZero() || !q.From.After(q.To))
+}
+func statementResult(ctx context.Context, ledger Ledger, walletID, balanceID, currency string, q Query, list func(context.Context) ([]Entry, error)) (Statement, error) {
 	if strings.TrimSpace(balanceID) == "" || currency == "" {
 		return Statement{}, ErrWalletNotFound
 	}
-	ledgerBalance, err := s.ledger.GetBalance(balanceID)
+	ledgerBalance, err := ledger.GetBalance(balanceID)
 	if err != nil {
 		return Statement{}, fmt.Errorf("read authoritative ledger balance: %w", err)
 	}
@@ -76,11 +76,39 @@ func (s *Service) Statement(ctx context.Context, actorID, walletID string, q Que
 	if !ok {
 		return Statement{}, errors.New("ledger returned an invalid precise balance")
 	}
-	entries, err := s.store.ListEntries(ctx, actorID, walletID, q.Limit, q.Offset, q.From, q.To)
+	entries, err := list(ctx)
 	if err != nil {
 		return Statement{}, err
 	}
 	return Statement{WalletID: walletID, Currency: currency, Balance: Balance{Amount: amount.String(), Precision: ledgerBalance.Precision, Currency: currency}, Entries: entries, Limit: q.Limit, Offset: q.Offset, Source: "applied_internal_wallet_transfers"}, nil
+}
+func (s *Service) Statement(ctx context.Context, actorID, walletID string, q Query) (Statement, error) {
+	if s == nil || s.store == nil || s.ledger == nil || strings.TrimSpace(actorID) == "" || !validQuery(walletID, q) {
+		return Statement{}, errors.New("invalid statement request")
+	}
+	balanceID, currency, err := s.store.ResolveWallet(ctx, actorID, walletID)
+	if err != nil {
+		return Statement{}, ErrWalletNotFound
+	}
+	return statementResult(ctx, s.ledger, walletID, balanceID, currency, q, func(ctx context.Context) ([]Entry, error) {
+		return s.store.ListEntries(ctx, actorID, walletID, q.Limit, q.Offset, q.From, q.To)
+	})
+}
+func (s *Service) AdminStatement(ctx context.Context, walletID string, q Query) (Statement, error) {
+	if s == nil || s.store == nil || s.ledger == nil || !validQuery(walletID, q) {
+		return Statement{}, errors.New("invalid admin statement request")
+	}
+	store, ok := s.store.(AdminStore)
+	if !ok {
+		return Statement{}, errors.New("admin statement store unavailable")
+	}
+	balanceID, currency, err := store.ResolveWalletForAdmin(ctx, walletID)
+	if err != nil {
+		return Statement{}, ErrWalletNotFound
+	}
+	return statementResult(ctx, s.ledger, walletID, balanceID, currency, q, func(ctx context.Context) ([]Entry, error) {
+		return store.ListAdminEntries(ctx, walletID, q.Limit, q.Offset, q.From, q.To)
+	})
 }
 
 type LedgerClient interface {

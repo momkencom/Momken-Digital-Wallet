@@ -47,3 +47,35 @@ func nullableDate(v time.Time) any {
 	}
 	return v
 }
+
+// ResolveWalletForAdmin is intentionally exposed only through the admin-only
+// statement handler. It never returns the ledger balance ID to the caller.
+func (s *PostgresStore) ResolveWalletForAdmin(ctx context.Context, wallet string) (string, string, error) {
+	var balanceID, currency string
+	err := s.pool.QueryRow(ctx, `SELECT blnk_balance_id,currency FROM wallets WHERE id=$1 AND status='active' AND provisioning_state='ready' AND blnk_balance_id IS NOT NULL`, wallet).Scan(&balanceID, &currency)
+	if err != nil {
+		return "", "", err
+	}
+	return balanceID, currency, nil
+}
+
+func (s *PostgresStore) ListAdminEntries(ctx context.Context, wallet string, limit, offset int, from, to time.Time) ([]Entry, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id,direction,precise_amount,amount_precision,currency,description,status,created_at FROM (
+ SELECT id,'debit'::text AS direction,precise_amount::text AS precise_amount,amount_precision::int AS amount_precision,currency,description,status,created_at FROM wallet_transfers WHERE source_wallet_id=$1 AND status='applied'
+ UNION ALL
+ SELECT id,'credit'::text AS direction,precise_amount::text AS precise_amount,amount_precision::int AS amount_precision,currency,description,status,created_at FROM wallet_transfers WHERE destination_wallet_id=$1 AND status='applied'
+ ) movements WHERE ($2::timestamptz IS NULL OR created_at >= $2) AND ($3::timestamptz IS NULL OR created_at <= $3) ORDER BY created_at DESC,id DESC,direction ASC LIMIT $4 OFFSET $5`, wallet, nullableDate(from), nullableDate(to), limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]Entry, 0, limit)
+	for rows.Next() {
+		var entry Entry
+		if err := rows.Scan(&entry.ID, &entry.Direction, &entry.Amount, &entry.Precision, &entry.Currency, &entry.Description, &entry.Status, &entry.CreatedAt); err != nil {
+			return nil, err
+		}
+		result = append(result, entry)
+	}
+	return result, rows.Err()
+}
