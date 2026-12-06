@@ -53,3 +53,18 @@ func TestPreviewMatchesExtractsWithoutMutatingSource(t *testing.T) {
 		t.Fatal("preview mutated source records")
 	}
 }
+
+func TestPreviewSuppressesBothMissingSidesWhenLedgerExtractIsPartial(t *testing.T) {
+	app := []Record{{Reference: "wallet_a", Amount: "100", Precision: 2, Currency: "YER", Source: "s", Destination: "d", Status: "applied"}}
+	ledger := []LedgerRecord{{Reference: "wallet_b", Amount: "200", Precision: 2, Currency: "YER", Source: "s", Destination: "d", Status: "APPLIED"}}
+	svc := NewPreviewService(fakeSource{records: app}, fakeLedger{records: ledger, complete: false})
+	preview, err := svc.Preview(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, finding := range preview.Findings {
+		if finding.Finding == FindingMissingLedger || finding.Finding == FindingMissingApplication {
+			t.Fatalf("partial extract produced unsupported missing-side conclusion: %#v", finding)
+		}
+	}
+}

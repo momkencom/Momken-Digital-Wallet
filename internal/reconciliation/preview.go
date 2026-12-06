@@ -37,7 +37,7 @@ func (s *PreviewService) Preview(ctx context.Context) (Preview, error) {
 	if err != nil {
 		return Preview{}, ErrPreviewUnavailable
 	}
-	ledger, complete, err := s.ledger.ListLedgerRecords(ctx, 100, 3)
+	ledger, complete, err := s.ledger.ListLedgerRecords(ctx, 100, 50)
 	if err != nil {
 		return Preview{}, ErrPreviewUnavailable
 	}
@@ -45,18 +45,18 @@ func (s *PreviewService) Preview(ctx context.Context) (Preview, error) {
 	if !complete {
 		filtered := findings[:0]
 		for _, finding := range findings {
-			if finding.Finding != FindingMissingLedger {
+			if finding.Finding != FindingMissingLedger && finding.Finding != FindingMissingApplication {
 				filtered = append(filtered, finding)
 			}
 		}
 		findings = filtered
 	}
-	return Preview{Complete: false, ApplicationRecordCount: len(app), LedgerRecordCount: len(ledger), Findings: findings, Scope: "wallet_transfers_only", CompletenessNote: completenessNote(complete)}, nil
+	return Preview{Complete: false, ApplicationRecordCount: len(app), LedgerRecordCount: len(ledger), Findings: findings, Scope: "wallet_transfers_and_synthetic_funding", CompletenessNote: completenessNote(complete)}, nil
 }
 
 func completenessNote(ledgerExtractComplete bool) string {
 	if !ledgerExtractComplete {
-		return "Blnk extract reached its safety page limit; results are partial. This preview also covers wallet transfers only and is not a complete ledger reconciliation or financial-close report."
+		return "Blnk extract reached its safety page limit; results are partial. This preview covers internal wallet transfers and synthetic funding only and is not a complete ledger reconciliation or financial-close report."
 	}
-	return "Blnk extract completed within the safety page limit. Application scope is internal wallet transfers only; this is not a complete ledger reconciliation or financial-close report."
+	return "Blnk extract completed within the safety page limit. Application scope is internal wallet transfers and synthetic funding; this is not a complete ledger reconciliation or financial-close report."
 }

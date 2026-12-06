@@ -1,6 +1,9 @@
 package reconciliation
 
-import "testing"
+import (
+	"bytes"
+	"testing"
+)
 
 func TestMatchDetectsMissingLedgerTransaction(t *testing.T) {
 	result := Match([]Record{{Reference: "wallet-transfer-1", Amount: "1250", Precision: 2, Currency: "YER", Source: "src", Destination: "dst", Status: "applied"}}, nil)
@@ -56,5 +59,25 @@ func TestMatchReportsPrecisionMismatch(t *testing.T) {
 	result := Match([]Record{a}, []LedgerRecord{b})
 	if len(result) != 1 || result[0].Finding != FindingPrecisionMismatch {
 		t.Fatalf("expected precision mismatch, got %#v", result)
+	}
+}
+
+func TestMatchFindingsAreDeterministicallySorted(t *testing.T) {
+	app := []Record{{Reference: "z", Amount: "10", Precision: 2, Currency: "YER", Source: "s", Destination: "d", Status: "applied"}, {Reference: "a", Amount: "10", Precision: 2, Currency: "YER", Source: "s", Destination: "d", Status: "applied"}}
+	got := Match(app, nil)
+	if len(got) != 2 || got[0].Reference != "a" || got[1].Reference != "z" {
+		t.Fatalf("findings not sorted: %#v", got)
+	}
+}
+
+func TestWriteCSVContainsOnlyReferenceAndFinding(t *testing.T) {
+	var out bytes.Buffer
+	preview := Preview{Findings: []Result{{Reference: "synthetic_abc", Finding: FindingAmountMismatch}}}
+	if err := WriteCSV(&out, preview); err != nil {
+		t.Fatal(err)
+	}
+	want := "reference,finding\nsynthetic_abc,amount_mismatch\n"
+	if out.String() != want {
+		t.Fatalf("unexpected CSV: %q", out.String())
 	}
 }

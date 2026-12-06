@@ -14,7 +14,11 @@ func (s *PostgresSource) ListApplicationRecords(ctx context.Context, limit int) 
 	if s == nil || s.pool == nil || limit < 1 || limit > 5000 {
 		return nil, errors.New("invalid reconciliation source request")
 	}
-	rows, err := s.pool.Query(ctx, `SELECT reference,precise_amount::text,amount_precision,currency,source_balance_id,destination_balance_id,status FROM wallet_transfers ORDER BY created_at DESC,id DESC LIMIT $1`, limit+1)
+	rows, err := s.pool.Query(ctx, `SELECT reference,precise_amount,amount_precision,currency,source_balance_id,destination_balance_id,status FROM (
+		SELECT reference,precise_amount::text AS precise_amount,amount_precision,currency,source_balance_id,destination_balance_id,status,created_at,id FROM wallet_transfers
+		UNION ALL
+		SELECT reference,precise_amount::text AS precise_amount,amount_precision,currency,source_balance_id,destination_balance_id,status,created_at,id FROM wallet_synthetic_fundings
+	) AS posting_records ORDER BY created_at DESC,id DESC LIMIT $1`, limit+1)
 	if err != nil {
 		return nil, err
 	}

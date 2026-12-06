@@ -53,3 +53,21 @@ When the Blnk page cap is reached, it suppresses `missing_ledger_transaction`
 conclusions because the extract may not contain the matching older ledger row. The
 preview remains explicitly incomplete in every case; a production-grade full-history
 run needs a persisted cursor/window and a coordinated timestamp boundary.
+
+
+## Phase 13C: expanded operational preview
+
+The application extract now unions `wallet_transfers` and
+`wallet_synthetic_fundings`; the Blnk extract includes `wallet_` and `synthetic_`
+references. Both sides retain exact integer amounts, currency, precision, source,
+destination, and status. The admin preview supports JSON and a privacy-minimized CSV
+(`?format=csv`) containing only reference and finding code. The CSV intentionally
+omits wallet IDs, customer identifiers, balances, and internal Blnk transaction IDs.
+
+The preview remains explicitly incomplete. The bounded Blnk transaction scan is not
+a coordinated historical window, and other postings (fees, reversals, external
+payments, adjustments) are not yet covered. On a partial Blnk scan, missing-on-either-
+side findings are suppressed. No per-currency balance certification, persistent run
+history, scheduled daily job, maker-checker approval, or corrective posting is enabled
+in this phase; those require complete source coverage, an approved schema migration,
+and a separate operational approval.

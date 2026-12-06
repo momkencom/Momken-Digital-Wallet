@@ -43,7 +43,15 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"reconciliation preview unavailable"}`, http.StatusBadGateway)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.Query().Get("format") == "csv" {
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("Content-Disposition", `attachment; filename="momken-reconciliation-preview.csv"`)
+		if err := WriteCSV(w, result); err != nil {
+			return
+		}
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(result)
 }

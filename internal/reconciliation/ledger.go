@@ -24,7 +24,7 @@ func (s *BlnkSource) ListLedgerRecords(_ context.Context, pageSize, maxPages int
 	}
 	items := make([]LedgerRecord, 0, len(transactions))
 	for _, txn := range transactions {
-		if !strings.HasPrefix(txn.Reference, "wallet_") {
+		if !strings.HasPrefix(txn.Reference, "wallet_") && !strings.HasPrefix(txn.Reference, "synthetic_") {
 			continue
 		}
 		amount := ""
