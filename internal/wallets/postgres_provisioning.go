@@ -186,3 +186,25 @@ func (s *PostgresProvisioningStore) ListWallets(ctx context.Context, userID stri
 	}
 	return result, rows.Err()
 }
+
+// ListAdminWallets returns a bounded, read-only administrative wallet index.
+func (s *PostgresProvisioningStore) ListAdminWallets(ctx context.Context, limit int) ([]AdminWallet, error) {
+	if limit < 1 || limit > 100 {
+		return nil, errors.New("invalid admin wallet list limit")
+	}
+	rows, err := s.pool.Query(ctx, `SELECT id,owner_user_id,currency,status,provisioning_state,created_at,updated_at
+		FROM wallets ORDER BY created_at DESC,id DESC LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]AdminWallet, 0, limit)
+	for rows.Next() {
+		var item AdminWallet
+		if err := rows.Scan(&item.ID, &item.OwnerUserID, &item.Currency, &item.Status, &item.ProvisioningState, &item.CreatedAt, &item.UpdatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}

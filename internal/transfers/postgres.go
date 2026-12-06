@@ -174,3 +174,25 @@ func (s *PostgresStore) GetReconciliation(ctx context.Context, id string) (Trans
 func (s *PostgresStore) SaveReconciled(ctx context.Context, item Transfer) error {
 	return s.Update(ctx, item.ID, item.Status, item.BlnkTransactionID)
 }
+
+// ListAdminTransfers returns a bounded, read-only operational transfer index.
+func (s *PostgresStore) ListAdminTransfers(ctx context.Context, limit int) ([]AdminTransfer, error) {
+	if limit < 1 || limit > 100 {
+		return nil, errors.New("invalid admin transfer list limit")
+	}
+	rows, err := s.pool.Query(ctx, `SELECT id,actor_id,reference,source_wallet_id,destination_wallet_id,precise_amount::text,amount_precision,currency,description,status,created_at
+		FROM wallet_transfers ORDER BY created_at DESC,id DESC LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]AdminTransfer, 0, limit)
+	for rows.Next() {
+		var item AdminTransfer
+		if err := rows.Scan(&item.ID, &item.ActorID, &item.Reference, &item.SourceWalletID, &item.DestinationWalletID, &item.Amount, &item.Precision, &item.Currency, &item.Description, &item.Status, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}

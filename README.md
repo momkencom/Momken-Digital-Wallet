@@ -25,3 +25,7 @@ See `docs/architecture/overview.md` and `docs/operations/development.md` for the
 ## Phase 05
 
 Authentication and wallet ownership foundations are implemented in Go. See `docs/architecture/wallet-transfers.md` for trust boundaries and `docs/operations/development.md` for migration and API instructions. Authentication does not enable real-money movement.
+
+## Administrator read APIs
+
+The admin portal uses dedicated role-protected, read-only indexes for wallets and transfers. See [administrator read API contract](docs/architecture/admin-read-api.md). Customer endpoints remain owner-scoped; the admin console must not reuse them to enumerate customer records.

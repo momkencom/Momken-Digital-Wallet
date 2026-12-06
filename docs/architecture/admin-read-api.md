@@ -1,0 +1,21 @@
+# Administrator read-only wallet and transfer indexes
+
+The admin console uses dedicated administrator endpoints rather than customer-owned resource APIs.
+
+## Wallet index
+
+- `GET /v1/admin/wallets?limit=50`
+- Requires an active authenticated user with role `admin`.
+- `limit` is optional and bounded to 1–100 (default 50).
+- Returns wallet ID, owner user ID, currency, status, provisioning state, and timestamps.
+- Does not return Blnk balance IDs, balances, credentials, or customer contact details.
+
+## Transfer index
+
+- `GET /v1/admin/transfers?limit=50`
+- Requires an active authenticated user with role `admin`.
+- `limit` is optional and bounded to 1–100 (default 50).
+- Returns transfer ID, actor ID, reference, source/destination wallet IDs, amount in integer minor units, currency precision, currency, description, status, and creation time.
+- Does not expose idempotency keys, request fingerprints, Blnk transaction IDs, or balance IDs.
+
+Both endpoints are GET-only and read directly from the application PostgreSQL database. They do not contact the ledger provider, initiate transfers, reconcile transactions, or mutate financial state. Customer-facing `GET /v1/wallets` and `GET /v1/transfers` remain owner-scoped and unchanged.
