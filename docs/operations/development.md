@@ -62,6 +62,8 @@ docker compose down -v
 - Create the first administrator only through the one-time bootstrap command after migrations, while `wallet_users` is empty:
 
 ```sh
+set -a; . ./.env; set +a
+export APP_DATABASE_URL="postgres://${APP_POSTGRES_USER:-wallet}:${APP_POSTGRES_PASSWORD}@127.0.0.1:5433/${APP_POSTGRES_DB:-momken_wallet}?sslmode=disable"
 read -rp "Admin email: " AUTH_BOOTSTRAP_EMAIL
 read -rsp "Admin password: " AUTH_BOOTSTRAP_PASSWORD; echo
 export AUTH_BOOTSTRAP_EMAIL AUTH_BOOTSTRAP_PASSWORD
