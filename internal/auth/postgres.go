@@ -1,0 +1,90 @@
+package auth
+
+import (
+	"context"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type PostgresStore struct{ pool *pgxpool.Pool }
+
+func NewPostgresStore(pool *pgxpool.Pool) *PostgresStore { return &PostgresStore{pool: pool} }
+func (s *PostgresStore) CreateUserWithSession(ctx context.Context, u User, session Session) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	_, err = tx.Exec(ctx, `INSERT INTO wallet_users(id,email,password_hash,role,status,created_at) VALUES($1,$2,$3,$4,$5,$6)`, u.ID, u.Email, u.PasswordHash, u.Role, u.Status, u.CreatedAt)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "wallet_users_email_lower_unique" {
+		return ErrEmailAlreadyRegistered
+	}
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_auth_sessions(token_hash,user_id,expires_at) VALUES($1,$2,$3)`, session.TokenHash, session.UserID, session.ExpiresAt); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id) VALUES($1,'auth.register','user',$1)`, u.ID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+func (s *PostgresStore) UserByEmail(ctx context.Context, email string) (User, error) {
+	return scanUser(s.pool.QueryRow(ctx, `SELECT id,email,password_hash,role,status,created_at FROM wallet_users WHERE lower(email)=$1`, email))
+}
+func (s *PostgresStore) UserByID(ctx context.Context, id string) (User, error) {
+	return scanUser(s.pool.QueryRow(ctx, `SELECT id,email,password_hash,role,status,created_at FROM wallet_users WHERE id=$1`, id))
+}
+func scanUser(row pgx.Row) (User, error) {
+	var u User
+	err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Role, &u.Status, &u.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return User{}, ErrInvalidCredentials
+	}
+	return u, err
+}
+func (s *PostgresStore) CreateSessionWithAudit(ctx context.Context, session Session, action, targetID string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_auth_sessions(token_hash,user_id,expires_at) VALUES($1,$2,$3)`, session.TokenHash, session.UserID, session.ExpiresAt); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id) VALUES($1,$2,'user',$3)`, session.UserID, action, targetID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+func (s *PostgresStore) SessionByTokenHash(ctx context.Context, hash string) (Session, error) {
+	var out Session
+	err := s.pool.QueryRow(ctx, `SELECT token_hash,user_id,expires_at FROM wallet_auth_sessions WHERE token_hash=$1 AND revoked_at IS NULL`, hash).Scan(&out.TokenHash, &out.UserID, &out.ExpiresAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Session{}, ErrUnauthenticated
+	}
+	return out, err
+}
+func (s *PostgresStore) RevokeSessionWithAudit(ctx context.Context, hash, userID string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `UPDATE wallet_auth_sessions SET revoked_at=now() WHERE token_hash=$1 AND user_id=$2 AND revoked_at IS NULL`, hash, userID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrUnauthenticated
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id) VALUES($1,'auth.logout','session',$2)`, userID, hash[:16]); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}

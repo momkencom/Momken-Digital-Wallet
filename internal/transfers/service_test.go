@@ -51,11 +51,18 @@ func (l *fakeLedger) GetTransactionByReference(string) (*blnkgo.Transaction, err
 
 type fakeAuthorizer struct {
 	source, destination string
+	currency            string
 	err                 error
 }
 
-func (a fakeAuthorizer) ResolveBalances(context.Context, string, string, string) (string, string, error) {
-	return a.source, a.destination, a.err
+func (a fakeAuthorizer) ResolveBalances(_ context.Context, _ string, _ string, _ string, currency string) (string, string, error) {
+	if a.err != nil {
+		return "", "", a.err
+	}
+	if a.currency != "" && a.currency != currency {
+		return "", "", ErrUnauthorized
+	}
+	return a.source, a.destination, nil
 }
 
 func validRequest() Request {
@@ -187,5 +194,18 @@ func TestTransferResumesInitiatingRecordUsingOriginalReference(t *testing.T) {
 	}
 	if ledgerClient.created != 1 {
 		t.Fatalf("expected one idempotent retry, got %d", ledgerClient.created)
+	}
+}
+
+func TestTransferRejectsCurrencyMismatchBeforeLedgerPost(t *testing.T) {
+	store := &fakeStore{}
+	ledgerClient := &fakeLedger{}
+	service := NewService(store, ledgerClient, fakeAuthorizer{source: "bln-a", destination: "bln-b", currency: "SAR"})
+	_, err := service.Transfer(context.Background(), validRequest())
+	if !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("expected currency authorization denial, got %v", err)
+	}
+	if store.exists || ledgerClient.created != 0 {
+		t.Fatal("currency mismatch must not reserve or post a ledger transaction")
 	}
 }

@@ -70,7 +70,7 @@ type Ledger interface {
 
 type Authorizer interface {
 	// ResolveBalances verifies actor ownership/control and returns trusted Blnk IDs.
-	ResolveBalances(context.Context, string, string, string) (string, string, error)
+	ResolveBalances(context.Context, string, string, string, string) (string, string, error)
 }
 
 type Service struct {
@@ -95,7 +95,7 @@ func (s *Service) Transfer(ctx context.Context, req Request) (Transfer, error) {
 		(req.Currency != "YER" && req.Currency != "SAR" && req.Currency != "USD") {
 		return Transfer{}, ErrInvalidTransfer
 	}
-	sourceBalance, destinationBalance, err := s.authorizer.ResolveBalances(ctx, req.ActorID, req.SourceWalletID, req.DestinationWalletID)
+	sourceBalance, destinationBalance, err := s.authorizer.ResolveBalances(ctx, req.ActorID, req.SourceWalletID, req.DestinationWalletID, req.Currency)
 	if err != nil {
 		return Transfer{}, fmt.Errorf("%w: %v", ErrUnauthorized, err)
 	}

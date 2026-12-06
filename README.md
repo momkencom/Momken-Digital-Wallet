@@ -21,3 +21,7 @@ A modular digital wallet platform for the Yemen market.
 ## Phase 01
 
 See `docs/architecture/overview.md` and `docs/operations/development.md` for the initial architecture and local development setup.
+
+## Phase 05
+
+Authentication and wallet ownership foundations are implemented in Go. See `docs/architecture/wallet-transfers.md` for trust boundaries and `docs/operations/development.md` for migration and API instructions. Authentication does not enable real-money movement.

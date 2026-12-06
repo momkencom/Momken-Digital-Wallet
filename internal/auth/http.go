@@ -1,0 +1,127 @@
+package auth
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+)
+
+type contextKey string
+
+const userContextKey contextKey = "authenticated_user"
+
+func UserFromContext(ctx context.Context) (User, bool) {
+	u, ok := ctx.Value(userContextKey).(User)
+	return u, ok
+}
+
+type Handler struct{ service *Service }
+
+func NewHandler(service *Service) http.Handler {
+	h := &Handler{service: service}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/auth/register", h.register)
+	mux.HandleFunc("POST /v1/auth/login", h.login)
+	mux.HandleFunc("GET /v1/auth/me", h.me)
+	mux.HandleFunc("POST /v1/auth/logout", h.logout)
+	return mux
+}
+func (h *Handler) register(w http.ResponseWriter, r *http.Request) {
+	var req credentials
+	if !decodeCredentials(w, r, &req) {
+		return
+	}
+	result, err := h.service.Register(r.Context(), req.Email, req.Password)
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	writeAuthJSON(w, http.StatusCreated, result)
+}
+func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
+	var req credentials
+	if !decodeCredentials(w, r, &req) {
+		return
+	}
+	result, err := h.service.Login(r.Context(), req.Email, req.Password)
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	writeAuthJSON(w, http.StatusOK, result)
+}
+func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
+	user, err := h.currentUser(r)
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	writeAuthJSON(w, http.StatusOK, map[string]User{"user": user})
+}
+func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
+	token, ok := bearerToken(r)
+	if !ok {
+		writeAuthError(w, ErrUnauthenticated)
+		return
+	}
+	if err := h.service.Logout(r.Context(), token); err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+func (h *Handler) currentUser(r *http.Request) (User, error) {
+	token, ok := bearerToken(r)
+	if !ok {
+		return User{}, ErrUnauthenticated
+	}
+	return h.service.Authenticate(r.Context(), token)
+}
+func bearerToken(r *http.Request) (string, bool) {
+	parts := strings.Fields(r.Header.Get("Authorization"))
+	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") || parts[1] == "" {
+		return "", false
+	}
+	return parts[1], true
+}
+
+type credentials struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
+func decodeCredentials(w http.ResponseWriter, r *http.Request, dst *credentials) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(dst); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return false
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+func writeAuthError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, ErrInvalidInput):
+		writeAuthJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
+	case errors.Is(err, ErrInvalidCredentials), errors.Is(err, ErrUnauthenticated):
+		writeAuthJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid credentials"})
+	case errors.Is(err, ErrEmailAlreadyRegistered):
+		writeAuthJSON(w, http.StatusConflict, map[string]string{"error": "account already exists"})
+	default:
+		writeAuthJSON(w, http.StatusInternalServerError, map[string]string{"error": "request could not be completed"})
+	}
+}
+func writeAuthJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}

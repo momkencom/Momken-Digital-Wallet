@@ -1,0 +1,239 @@
+package auth
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/mail"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/argon2"
+)
+
+var (
+	ErrEmailAlreadyRegistered = errors.New("email already registered")
+	ErrInvalidCredentials     = errors.New("invalid email or password")
+	ErrUnauthenticated        = errors.New("authentication required")
+	ErrInvalidInput           = errors.New("invalid authentication input")
+)
+
+const (
+	sessionTTL       = 12 * time.Hour
+	argonMemory      = 19 * 1024
+	argonIterations  = 2
+	argonParallelism = 1
+	argonSaltLength  = 16
+	argonKeyLength   = 32
+)
+
+type User struct {
+	ID           string    `json:"id"`
+	Email        string    `json:"email"`
+	Role         string    `json:"role"`
+	Status       string    `json:"status"`
+	PasswordHash string    `json:"-"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+type Session struct {
+	TokenHash string
+	UserID    string
+	ExpiresAt time.Time
+}
+type Store interface {
+	CreateUserWithSession(context.Context, User, Session) error
+	UserByEmail(context.Context, string) (User, error)
+	UserByID(context.Context, string) (User, error)
+	CreateSessionWithAudit(context.Context, Session, string, string) error
+	SessionByTokenHash(context.Context, string) (Session, error)
+	RevokeSessionWithAudit(context.Context, string, string) error
+}
+type Clock interface{ Now() time.Time }
+type systemClock struct{}
+
+func (systemClock) Now() time.Time { return time.Now().UTC() }
+
+type Result struct {
+	User      User      `json:"user"`
+	Token     string    `json:"access_token"`
+	TokenType string    `json:"token_type"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+type Service struct {
+	store Store
+	clock Clock
+}
+
+func NewService(store Store, clock Clock) *Service {
+	if clock == nil {
+		clock = systemClock{}
+	}
+	return &Service{store: store, clock: clock}
+}
+
+func (s *Service) Register(ctx context.Context, email, password string) (Result, error) {
+	if s == nil || s.store == nil {
+		return Result{}, errors.New("authentication service is not configured")
+	}
+	email, err := normalizeEmail(email)
+	if err != nil || len(password) < 12 || len(password) > 128 {
+		return Result{}, ErrInvalidInput
+	}
+	hash, err := HashPassword(password)
+	if err != nil {
+		return Result{}, fmt.Errorf("hash password: %w", err)
+	}
+	id, err := randomToken(18)
+	if err != nil {
+		return Result{}, err
+	}
+	token, err := randomToken(32)
+	if err != nil {
+		return Result{}, err
+	}
+	expires := s.clock.Now().Add(sessionTTL)
+	user := User{ID: id, Email: email, Role: "customer", Status: "active", PasswordHash: hash, CreatedAt: s.clock.Now()}
+	session := Session{TokenHash: hashToken(token), UserID: id, ExpiresAt: expires}
+	if err := s.store.CreateUserWithSession(ctx, user, session); err != nil {
+		return Result{}, err
+	}
+	user.PasswordHash = ""
+	return Result{User: user, Token: token, TokenType: "Bearer", ExpiresAt: expires}, nil
+}
+func (s *Service) Login(ctx context.Context, email, password string) (Result, error) {
+	if s == nil || s.store == nil {
+		return Result{}, errors.New("authentication service is not configured")
+	}
+	email, err := normalizeEmail(email)
+	if err != nil || len(password) == 0 || len(password) > 128 {
+		return Result{}, ErrInvalidCredentials
+	}
+	user, err := s.store.UserByEmail(ctx, email)
+	if err != nil {
+		if errors.Is(err, ErrInvalidCredentials) {
+			_ = argon2.IDKey([]byte(password), []byte("momken-wallet-dummy-salt"), argonIterations, argonMemory, argonParallelism, argonKeyLength)
+			return Result{}, ErrInvalidCredentials
+		}
+		return Result{}, fmt.Errorf("load account for authentication: %w", err)
+	}
+	if user.Status != "active" {
+		return Result{}, ErrInvalidCredentials
+	}
+	valid, err := VerifyPassword(user.PasswordHash, password)
+	if err != nil || !valid {
+		return Result{}, ErrInvalidCredentials
+	}
+	token, err := randomToken(32)
+	if err != nil {
+		return Result{}, err
+	}
+	expires := s.clock.Now().Add(sessionTTL)
+	session := Session{TokenHash: hashToken(token), UserID: user.ID, ExpiresAt: expires}
+	if err := s.store.CreateSessionWithAudit(ctx, session, "auth.login", user.ID); err != nil {
+		return Result{}, fmt.Errorf("persist login session: %w", err)
+	}
+	user.PasswordHash = ""
+	return Result{User: user, Token: token, TokenType: "Bearer", ExpiresAt: expires}, nil
+}
+func (s *Service) Authenticate(ctx context.Context, token string) (User, error) {
+	if s == nil || s.store == nil || token == "" || len(token) > 256 {
+		return User{}, ErrUnauthenticated
+	}
+	session, err := s.store.SessionByTokenHash(ctx, hashToken(token))
+	if err != nil || !s.clock.Now().Before(session.ExpiresAt) {
+		return User{}, ErrUnauthenticated
+	}
+	user, err := s.store.UserByID(ctx, session.UserID)
+	if err != nil || user.Status != "active" {
+		return User{}, ErrUnauthenticated
+	}
+	user.PasswordHash = ""
+	return user, nil
+}
+func (s *Service) Logout(ctx context.Context, token string) error {
+	if s == nil || s.store == nil || token == "" || len(token) > 256 {
+		return ErrUnauthenticated
+	}
+	hash := hashToken(token)
+	session, err := s.store.SessionByTokenHash(ctx, hash)
+	if err != nil {
+		return ErrUnauthenticated
+	}
+	return s.store.RevokeSessionWithAudit(ctx, hash, session.UserID)
+}
+func normalizeEmail(value string) (string, error) {
+	value = strings.TrimSpace(strings.ToLower(value))
+	parsed, err := mail.ParseAddress(value)
+	if err != nil || parsed.Address != value || len(value) > 254 {
+		return "", ErrInvalidInput
+	}
+	return value, nil
+}
+func randomToken(n int) (string, error) {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+func hashToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+func HashPassword(password string) (string, error) {
+	if len(password) < 12 || len(password) > 128 {
+		return "", ErrInvalidInput
+	}
+	salt := make([]byte, argonSaltLength)
+	if _, err := rand.Read(salt); err != nil {
+		return "", err
+	}
+	key := argon2.IDKey([]byte(password), salt, argonIterations, argonMemory, argonParallelism, argonKeyLength)
+	return fmt.Sprintf("$argon2id$v=19$m=%d,t=%d,p=%d$%s$%s", argonMemory, argonIterations, argonParallelism, base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(key)), nil
+}
+func VerifyPassword(encoded, password string) (bool, error) {
+	parts := strings.Split(encoded, "$")
+	if len(parts) != 6 || parts[1] != "argon2id" || parts[2] != "v=19" {
+		return false, errors.New("invalid password hash format")
+	}
+	var memory, iterations, parallelism uint64
+	for _, field := range strings.Split(parts[3], ",") {
+		kv := strings.SplitN(field, "=", 2)
+		if len(kv) != 2 {
+			return false, errors.New("invalid argon2 parameters")
+		}
+		value, err := strconv.ParseUint(kv[1], 10, 32)
+		if err != nil {
+			return false, err
+		}
+		switch kv[0] {
+		case "m":
+			memory = value
+		case "t":
+			iterations = value
+		case "p":
+			parallelism = value
+		default:
+			return false, errors.New("unknown argon2 parameter")
+		}
+	}
+	if memory < 8*1024 || memory > 128*1024 || iterations < 1 || iterations > 6 || parallelism < 1 || parallelism > 4 {
+		return false, errors.New("argon2 parameters outside accepted bounds")
+	}
+	salt, err := base64.RawStdEncoding.DecodeString(parts[4])
+	if err != nil || len(salt) < 8 || len(salt) > 64 {
+		return false, errors.New("invalid password salt")
+	}
+	expected, err := base64.RawStdEncoding.DecodeString(parts[5])
+	if err != nil || len(expected) < 16 || len(expected) > 64 {
+		return false, errors.New("invalid password digest")
+	}
+	actual := argon2.IDKey([]byte(password), salt, uint32(iterations), uint32(memory), uint8(parallelism), uint32(len(expected)))
+	return subtle.ConstantTimeCompare(actual, expected) == 1, nil
+}
