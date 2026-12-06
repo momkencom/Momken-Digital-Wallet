@@ -1,0 +1,107 @@
+package statements
+
+import (
+	"encoding/csv"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/auth"
+)
+
+type Handler struct {
+	auth    *auth.Service
+	service *Service
+}
+
+func NewHandler(a *auth.Service, s *Service) http.Handler {
+	h := &Handler{auth: a, service: s}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/wallets/{id}/statement", h.statement)
+	return mux
+}
+func (h *Handler) statement(w http.ResponseWriter, r *http.Request) {
+	parts := strings.Fields(r.Header.Get("Authorization"))
+	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
+		write(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		return
+	}
+	token := parts[1]
+	if h.auth == nil || h.service == nil {
+		write(w, http.StatusServiceUnavailable, map[string]string{"error": "statement unavailable"})
+		return
+	}
+	user, err := h.auth.Authenticate(r.Context(), token)
+	if err != nil {
+		write(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		return
+	}
+	q := Query{Limit: 50}
+	if v := r.URL.Query().Get("limit"); v != "" {
+		q.Limit, err = strconv.Atoi(v)
+		if err != nil {
+			write(w, http.StatusBadRequest, map[string]string{"error": "invalid limit"})
+			return
+		}
+	}
+	if v := r.URL.Query().Get("offset"); v != "" {
+		q.Offset, err = strconv.Atoi(v)
+		if err != nil {
+			write(w, http.StatusBadRequest, map[string]string{"error": "invalid offset"})
+			return
+		}
+	}
+	if v := r.URL.Query().Get("from"); v != "" {
+		q.From, err = time.Parse(time.RFC3339, v)
+		if err != nil {
+			write(w, http.StatusBadRequest, map[string]string{"error": "invalid from date"})
+			return
+		}
+	}
+	if v := r.URL.Query().Get("to"); v != "" {
+		q.To, err = time.Parse(time.RFC3339, v)
+		if err != nil {
+			write(w, http.StatusBadRequest, map[string]string{"error": "invalid to date"})
+			return
+		}
+	}
+	if q.Limit < 1 || q.Limit > 100 || q.Offset < 0 || q.Offset > 100000 || (!q.From.IsZero() && !q.To.IsZero() && q.From.After(q.To)) {
+		write(w, http.StatusBadRequest, map[string]string{"error": "invalid statement query"})
+		return
+	}
+	result, err := h.service.Statement(r.Context(), user.ID, r.PathValue("id"), q)
+	if errors.Is(err, ErrWalletNotFound) {
+		write(w, http.StatusNotFound, map[string]string{"error": "wallet not found"})
+		return
+	}
+	if err != nil {
+		write(w, http.StatusBadGateway, map[string]string{"error": "statement unavailable"})
+		return
+	}
+	if format := r.URL.Query().Get("format"); format == "csv" {
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("Content-Disposition", "attachment; filename=wallet-statement.csv")
+		w.Header().Set("Cache-Control", "no-store")
+		writer := csv.NewWriter(w)
+		_ = writer.Write([]string{"record_type", "id", "direction", "precise_amount", "precision", "currency", "description", "status", "created_at"})
+		_ = writer.Write([]string{"balance_snapshot", "", "snapshot", result.Balance.Amount, strconv.Itoa(result.Balance.Precision), result.Balance.Currency, "current posted balance", "current", ""})
+		for _, entry := range result.Entries {
+			_ = writer.Write([]string{"movement", entry.ID, entry.Direction, entry.Amount, strconv.Itoa(entry.Precision), entry.Currency, entry.Description, entry.Status, entry.CreatedAt.UTC().Format(time.RFC3339Nano)})
+		}
+		writer.Flush()
+		return
+	} else if format != "" && format != "json" {
+		write(w, http.StatusBadRequest, map[string]string{"error": "unsupported statement format"})
+		return
+	}
+	write(w, http.StatusOK, result)
+}
+func write(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}

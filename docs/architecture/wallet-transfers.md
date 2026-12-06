@@ -78,3 +78,11 @@ When the transfer ledger key is configured, admins can inspect unresolved transf
 - Both endpoints require an authenticated `admin` role. Ledger references, transaction IDs, balances, and customer identifiers are not returned.
 
 This is a bounded status reconciliation control, not a complete settlement/financial reconciliation report. It does not prove that both sides of a transfer balance across the ledger, nor does it authorize manual corrective postings. No database migration is required.
+
+## Wallet statements and balance reporting (Phase 12)
+
+`GET /v1/wallets/{id}/statement?limit=50&offset=0&from=<RFC3339>&to=<RFC3339>` returns a wallet owner's statement page; add `format=csv` for a CSV export containing a clearly labelled current-balance snapshot and the returned movement page. The query is owner-scoped; only completed (`applied`) internal wallet transfers are included, with debit/credit direction and exact integer amount plus historical precision. Date bounds are inclusive. Limits are 1–100 and offsets are bounded.
+
+The current balance is read directly from the authoritative Blnk balance snapshot (posted balance; queued amounts are excluded). Opening/closing balances are not derived from the paginated movement list. `entries_source` identifies the limited movement source as `applied_internal_wallet_transfers`.
+
+**Accounting limitation:** this is not yet a complete bank-style statement or trial balance. It excludes non-transfer ledger postings such as funding, fees, reversals, adjustments, and external provider movements. Do not use this movement list to calculate the authoritative balance or for financial close. Full statements require a ledger transaction feed/filter with stable pagination and reconciliation of every posting type.

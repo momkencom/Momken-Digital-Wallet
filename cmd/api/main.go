@@ -20,6 +20,7 @@ import (
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/phoneverification"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/platform/config"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/platform/httpserver"
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/statements"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/syntheticfunding"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/transfers"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/wallets"
@@ -74,6 +75,8 @@ func main() {
 		transferHandler := transfers.NewHandler(authService, transferService, walletAuthorizer, transferStore)
 		mux.Handle("/v1/transfers", transferHandler)
 		mux.Handle("/v1/transfers/", transferHandler)
+		statementService := statements.NewService(statements.NewPostgresStore(db), statements.NewBlnkLedger(transferLedger))
+		mux.Handle("GET /v1/wallets/{id}/statement", statements.NewHandler(authService, statementService))
 		mux.Handle("/v1/admin/transfers/reconciliation", transfers.NewReconciliationHandler(authService, transfers.NewReconciliationService(transferStore, transferLedger)))
 		mux.Handle("/v1/admin/transfers/reconciliation/", transfers.NewReconciliationHandler(authService, transfers.NewReconciliationService(transferStore, transferLedger)))
 	}

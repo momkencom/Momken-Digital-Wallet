@@ -175,3 +175,21 @@ func (c *Client) GetBalance(balanceID string, withQueued bool) (*blnkgo.LedgerBa
 	}
 	return balance, nil
 }
+
+// GetBalanceSnapshot reads the authoritative Blnk balance in exact integer units.
+func (c *Client) GetBalanceSnapshot(balanceID string) (*BalanceSnapshot, error) {
+	balance, err := c.GetBalance(balanceID, false)
+	if err != nil {
+		return nil, err
+	}
+	if balance == nil || balance.Balance == nil || balance.Precision <= 0 || balance.Currency == "" {
+		return nil, fmt.Errorf("get Blnk balance: incomplete balance response")
+	}
+	return &BalanceSnapshot{Amount: balance.Balance.String(), Precision: balance.Precision, Currency: balance.Currency}, nil
+}
+
+type BalanceSnapshot struct {
+	Amount    string
+	Precision int
+	Currency  string
+}

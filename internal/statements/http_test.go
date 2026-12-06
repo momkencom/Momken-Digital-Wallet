@@ -1,0 +1,109 @@
+package statements
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/auth"
+)
+
+func TestStatementHandlerRequiresAuthentication(t *testing.T) {
+	h := NewHandler(auth.NewService(nil, nil), nil)
+	r := httptest.NewRequest(http.MethodGet, "/v1/wallets/w1/statement", nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401, got %d", w.Code)
+	}
+}
+func TestStatementHandlerRejectsInvalidPagination(t *testing.T) {
+	store := &fakeStore{balanceID: "b1", currency: "YER"}
+	svc := NewService(store, &fakeLedger{balance: &Balance{Amount: "0", Precision: 2, Currency: "YER"}})
+	authStore := &statementAuthStore{}
+	a := auth.NewService(authStore, nil)
+	login, err := a.Register(context.Background(), "stmt@example.com", "long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := NewHandler(a, svc)
+	for _, path := range []string{"/v1/wallets/w1/statement?limit=0", "/v1/wallets/w1/statement?limit=101", "/v1/wallets/w1/statement?offset=-1", "/v1/wallets/w1/statement?from=2026-12-07T00:00:00Z&to=2026-12-06T00:00:00Z"} {
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.Header.Set("Authorization", "Bearer "+login.Token)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("%s expected 400 got %d %s", path, w.Code, w.Body.String())
+		}
+	}
+}
+
+type statementAuthStore struct {
+	user    auth.User
+	session auth.Session
+}
+
+func (s *statementAuthStore) CreateUserWithSession(_ context.Context, u auth.User, ss auth.Session) (auth.User, error) {
+	s.user = u
+	s.session = ss
+	return u, nil
+}
+func (s *statementAuthStore) UserByEmail(context.Context, string) (auth.User, error) {
+	return s.user, nil
+}
+func (s *statementAuthStore) UserByID(context.Context, string) (auth.User, error) { return s.user, nil }
+func (s *statementAuthStore) CreateSessionWithAudit(_ context.Context, ss auth.Session, _, _ string) error {
+	s.session = ss
+	return nil
+}
+func (s *statementAuthStore) SessionByTokenHash(context.Context, string) (auth.Session, error) {
+	return s.session, nil
+}
+func (s *statementAuthStore) RevokeSessionWithAudit(context.Context, string, string) error {
+	return nil
+}
+
+func TestStatementHandlerReturnsOwnedWalletStatementWithoutLedgerIdentifiers(t *testing.T) {
+	authDB := &statementAuthStore{}
+	a := auth.NewService(authDB, nil)
+	login, err := a.Register(context.Background(), "statement-owner@example.com", "long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &fakeStore{balanceID: "private-blnk-balance", currency: "SAR", entries: []Entry{{ID: "tr_public", Direction: "debit", Amount: "12500", Precision: 2, Currency: "SAR", Status: "applied"}}}
+	service := NewService(store, &fakeLedger{balance: &Balance{Amount: "7500", Precision: 2, Currency: "SAR"}})
+	handler := NewHandler(a, service)
+	req := httptest.NewRequest(http.MethodGet, "/v1/wallets/wallet-owner/statement?limit=10&offset=0", nil)
+	req.Header.Set("Authorization", "Bearer "+login.Token)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, req)
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", response.Code, response.Body.String())
+	}
+	if store.actor != login.User.ID || store.wallet != "wallet-owner" {
+		t.Fatalf("statement was not scoped to authenticated owner: %+v", store)
+	}
+	if strings.Contains(response.Body.String(), "private-blnk-balance") || strings.Contains(response.Body.String(), "blnk_balance_id") {
+		t.Fatal("response leaked internal ledger identifiers")
+	}
+}
+
+func TestStatementHandlerExportsCSVWithBalanceSnapshotAndMovements(t *testing.T) {
+	authDB := &statementAuthStore{}
+	a := auth.NewService(authDB, nil)
+	login, err := a.Register(context.Background(), "statement-csv@example.com", "long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &fakeStore{balanceID: "internal", currency: "USD", entries: []Entry{{ID: "tr_csv", Direction: "credit", Amount: "250", Precision: 2, Currency: "USD", Status: "applied"}}}
+	handler := NewHandler(a, NewService(store, &fakeLedger{balance: &Balance{Amount: "250", Precision: 2, Currency: "USD"}}))
+	req := httptest.NewRequest(http.MethodGet, "/v1/wallets/wallet-csv/statement?format=csv", nil)
+	req.Header.Set("Authorization", "Bearer "+login.Token)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, req)
+	if response.Code != http.StatusOK || !strings.Contains(response.Header().Get("Content-Type"), "text/csv") || !strings.Contains(response.Body.String(), "balance_snapshot") || !strings.Contains(response.Body.String(), "tr_csv") {
+		t.Fatalf("unexpected CSV response: %d %s %s", response.Code, response.Header().Get("Content-Type"), response.Body.String())
+	}
+}
