@@ -35,27 +35,27 @@ type Request struct {
 	SourceWalletID      string
 	DestinationWalletID string
 	Amount              *big.Int
-	Precision           int64
 	Currency            string
 	Description         string
 }
 
 type Transfer struct {
-	ID                   string
-	ActorID              string
-	IdempotencyKey       string
-	RequestFingerprint   string
-	Reference            string
-	SourceWalletID       string
-	DestinationWalletID  string
-	SourceBalanceID      string
-	DestinationBalanceID string
-	Amount               string
-	Precision            int64
-	Currency             string
-	Description          string
-	Status               string
-	BlnkTransactionID    string
+	ID                    string
+	ActorID               string
+	IdempotencyKey        string
+	RequestFingerprint    string
+	Reference             string
+	SourceWalletID        string
+	DestinationWalletID   string
+	SourceBalanceID       string
+	DestinationBalanceID  string
+	Amount                string
+	Precision             int64
+	CurrencyPolicyVersion int64
+	Currency              string
+	Description           string
+	Status                string
+	BlnkTransactionID     string
 }
 
 type Store interface {
@@ -68,6 +68,19 @@ type Ledger interface {
 	GetTransactionByReference(string) (*blnkgo.Transaction, error)
 }
 
+type Policy struct {
+	Version      int64
+	Currency     string
+	Precision    int64
+	MinAmount    *big.Int
+	MaxAmount    *big.Int
+	RoundingMode string
+}
+
+type PolicyProvider interface {
+	ActivePolicy(context.Context, string) (Policy, error)
+}
+
 type Authorizer interface {
 	// ResolveBalances verifies actor ownership/control and returns trusted Blnk IDs.
 	ResolveBalances(context.Context, string, string, string, string) (string, string, error)
@@ -77,22 +90,27 @@ type Service struct {
 	store      Store
 	ledger     Ledger
 	authorizer Authorizer
+	policies   PolicyProvider
 }
 
-func NewService(store Store, ledgerClient Ledger, authorizer Authorizer) *Service {
-	return &Service{store: store, ledger: ledgerClient, authorizer: authorizer}
+func NewService(store Store, ledgerClient Ledger, authorizer Authorizer, policies PolicyProvider) *Service {
+	return &Service{store: store, ledger: ledgerClient, authorizer: authorizer, policies: policies}
 }
 
 func (s *Service) Transfer(ctx context.Context, req Request) (Transfer, error) {
-	if s == nil || s.store == nil || s.ledger == nil || s.authorizer == nil {
+	if s == nil || s.store == nil || s.ledger == nil || s.authorizer == nil || s.policies == nil {
 		return Transfer{}, fmt.Errorf("%w: transfer service is not configured", ErrInvalidTransfer)
 	}
 	if strings.TrimSpace(req.ActorID) == "" || strings.TrimSpace(req.IdempotencyKey) == "" ||
 		req.IdempotencyKey != strings.TrimSpace(req.IdempotencyKey) ||
 		strings.TrimSpace(req.SourceWalletID) == "" || strings.TrimSpace(req.DestinationWalletID) == "" ||
 		req.SourceWalletID == req.DestinationWalletID || req.Amount == nil || req.Amount.Sign() <= 0 ||
-		req.Precision <= 0 || req.Currency != strings.TrimSpace(req.Currency) ||
+		req.Currency != strings.TrimSpace(req.Currency) ||
 		(req.Currency != "YER" && req.Currency != "SAR" && req.Currency != "USD") {
+		return Transfer{}, ErrInvalidTransfer
+	}
+	policy, err := s.policies.ActivePolicy(ctx, req.Currency)
+	if err != nil || policy.Version <= 0 || policy.Currency != req.Currency || policy.Precision <= 0 || policy.RoundingMode != "reject" || policy.MinAmount == nil || policy.MaxAmount == nil || policy.MinAmount.Sign() <= 0 || policy.MaxAmount.Cmp(policy.MinAmount) < 0 || req.Amount.Cmp(policy.MinAmount) < 0 || req.Amount.Cmp(policy.MaxAmount) > 0 {
 		return Transfer{}, ErrInvalidTransfer
 	}
 	sourceBalance, destinationBalance, err := s.authorizer.ResolveBalances(ctx, req.ActorID, req.SourceWalletID, req.DestinationWalletID, req.Currency)
@@ -117,7 +135,7 @@ func (s *Service) Transfer(ctx context.Context, req Request) (Transfer, error) {
 		RequestFingerprint: fingerprint, Reference: "wallet_" + refID,
 		SourceWalletID: req.SourceWalletID, DestinationWalletID: req.DestinationWalletID,
 		SourceBalanceID: sourceBalance, DestinationBalanceID: destinationBalance,
-		Amount: req.Amount.String(), Precision: req.Precision, Currency: req.Currency,
+		Amount: req.Amount.String(), Precision: policy.Precision, CurrencyPolicyVersion: policy.Version, Currency: req.Currency,
 		Description: req.Description, Status: StatusInitiating,
 	}
 	reserved, created, err := s.store.Reserve(ctx, candidate)
@@ -179,7 +197,7 @@ func mapLedgerStatus(status string) string {
 	}
 }
 func fingerprint(req Request) string {
-	raw := strings.Join([]string{req.ActorID, req.SourceWalletID, req.DestinationWalletID, req.Amount.String(), fmt.Sprint(req.Precision), req.Currency, req.Description}, "\x00")
+	raw := strings.Join([]string{req.ActorID, req.SourceWalletID, req.DestinationWalletID, req.Amount.String(), req.Currency, req.Description}, "\x00")
 	sum := sha256.Sum256([]byte(raw))
 	return hex.EncodeToString(sum[:])
 }

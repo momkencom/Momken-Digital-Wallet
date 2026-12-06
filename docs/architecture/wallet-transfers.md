@@ -35,3 +35,8 @@ All development and automated test amounts are synthetic.
 ## Remaining production controls
 
 The authentication endpoints are a foundation, not a complete production security program. Add abuse throttling and lockout policy, verified email recovery, MFA/step-up authorization for sensitive operations, operator provisioning and approval controls, session/device management, key rotation, and security monitoring before real customer funds are enabled. Wallet creation and Blnk balance provisioning are not exposed as public endpoints. Real-money use remains disabled pending qualified legal, compliance, security, licensing, and provider approvals.
+
+
+## Phase 07 currency policy
+
+Transfers now resolve precision and amount bounds from a versioned server-side currency policy. The request no longer supplies precision. A missing, unapproved, ineffective, malformed, or out-of-bounds policy rejects the transfer before wallet authorization or ledger posting. Policy version is stored with the transfer and participates in idempotency fingerprinting. See `currency-policies.md`.

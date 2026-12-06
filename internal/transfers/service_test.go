@@ -65,14 +65,27 @@ func (a fakeAuthorizer) ResolveBalances(_ context.Context, _ string, _ string, _
 	return a.source, a.destination, nil
 }
 
+type fakePolicies struct {
+	policy Policy
+	err    error
+}
+
+func (p fakePolicies) ActivePolicy(context.Context, string) (Policy, error) { return p.policy, p.err }
+func testPolicy() fakePolicies {
+	return fakePolicies{policy: Policy{Version: 1, Currency: "YER", Precision: 100, MinAmount: big.NewInt(1), MaxAmount: big.NewInt(100000000), RoundingMode: "reject"}}
+}
+func newTestService(store Store, ledgerClient Ledger, authorizer Authorizer) *Service {
+	return NewService(store, ledgerClient, authorizer, testPolicy())
+}
+
 func validRequest() Request {
-	return Request{ActorID: "actor-1", IdempotencyKey: "request-1", SourceWalletID: "wallet-a", DestinationWalletID: "wallet-b", Amount: big.NewInt(2500), Precision: 100, Currency: "YER"}
+	return Request{ActorID: "actor-1", IdempotencyKey: "request-1", SourceWalletID: "wallet-a", DestinationWalletID: "wallet-b", Amount: big.NewInt(2500), Currency: "YER"}
 }
 
 func TestTransferCreatesQueuedLedgerTransactionAndPersistsPending(t *testing.T) {
 	store := &fakeStore{}
 	ledgerClient := &fakeLedger{}
-	service := NewService(store, ledgerClient, fakeAuthorizer{source: "bln-a", destination: "bln-b"})
+	service := newTestService(store, ledgerClient, fakeAuthorizer{source: "bln-a", destination: "bln-b"})
 	got, err := service.Transfer(context.Background(), validRequest())
 	if err != nil {
 		t.Fatal(err)
@@ -93,7 +106,7 @@ func TestTransferCreatesQueuedLedgerTransactionAndPersistsPending(t *testing.T) 
 
 func TestTransferRejectsIdempotencyKeyReuseWithDifferentPayload(t *testing.T) {
 	store := &fakeStore{exists: true, transfer: Transfer{ID: "transfer-1", ActorID: "actor-1", IdempotencyKey: "request-1", RequestFingerprint: "different", Status: StatusPending, Reference: "ref-existing"}}
-	service := NewService(store, &fakeLedger{}, fakeAuthorizer{source: "bln-a", destination: "bln-b"})
+	service := newTestService(store, &fakeLedger{}, fakeAuthorizer{source: "bln-a", destination: "bln-b"})
 	_, err := service.Transfer(context.Background(), validRequest())
 	if !errors.Is(err, ErrIdempotencyConflict) {
 		t.Fatalf("expected idempotency conflict, got %v", err)
@@ -102,7 +115,7 @@ func TestTransferRejectsIdempotencyKeyReuseWithDifferentPayload(t *testing.T) {
 
 func TestTransferRequiresWalletOwnershipAuthorization(t *testing.T) {
 	store := &fakeStore{}
-	service := NewService(store, &fakeLedger{}, fakeAuthorizer{err: ErrUnauthorized})
+	service := newTestService(store, &fakeLedger{}, fakeAuthorizer{err: ErrUnauthorized})
 	_, err := service.Transfer(context.Background(), validRequest())
 	if !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("expected authorization error, got %v", err)
@@ -115,7 +128,7 @@ func TestTransferRequiresWalletOwnershipAuthorization(t *testing.T) {
 func TestTransferRejectsSameWallet(t *testing.T) {
 	req := validRequest()
 	req.DestinationWalletID = req.SourceWalletID
-	service := NewService(&fakeStore{}, &fakeLedger{}, fakeAuthorizer{source: "bln-a", destination: "bln-a"})
+	service := newTestService(&fakeStore{}, &fakeLedger{}, fakeAuthorizer{source: "bln-a", destination: "bln-a"})
 	_, err := service.Transfer(context.Background(), req)
 	if !errors.Is(err, ErrInvalidTransfer) {
 		t.Fatalf("expected invalid transfer, got %v", err)
@@ -125,7 +138,7 @@ func TestTransferRejectsSameWallet(t *testing.T) {
 func TestTransferRejectsUnsupportedCurrency(t *testing.T) {
 	req := validRequest()
 	req.Currency = "EUR"
-	service := NewService(&fakeStore{}, &fakeLedger{}, fakeAuthorizer{source: "bln-a", destination: "bln-b"})
+	service := newTestService(&fakeStore{}, &fakeLedger{}, fakeAuthorizer{source: "bln-a", destination: "bln-b"})
 	if _, err := service.Transfer(context.Background(), req); !errors.Is(err, ErrInvalidTransfer) {
 		t.Fatalf("expected unsupported currency to be rejected, got %v", err)
 	}
@@ -134,7 +147,7 @@ func TestTransferRejectsUnsupportedCurrency(t *testing.T) {
 func TestTransferDoesNotTreatQueuedAsCompleted(t *testing.T) {
 	store := &fakeStore{}
 	ledgerClient := &fakeLedger{}
-	service := NewService(store, ledgerClient, fakeAuthorizer{source: "bln-a", destination: "bln-b"})
+	service := newTestService(store, ledgerClient, fakeAuthorizer{source: "bln-a", destination: "bln-b"})
 	got, err := service.Transfer(context.Background(), validRequest())
 	if err != nil {
 		t.Fatal(err)
@@ -150,7 +163,7 @@ func TestTransferRecoversWhenCreateResponseIsLost(t *testing.T) {
 		createErr: errors.New("connection reset after request write"),
 		lookup:    &blnkgo.Transaction{TransactionID: "txn_recovered", ParentTransaction: blnkgo.ParentTransaction{Status: "APPLIED"}},
 	}
-	service := NewService(store, ledgerClient, fakeAuthorizer{source: "bln-a", destination: "bln-b"})
+	service := newTestService(store, ledgerClient, fakeAuthorizer{source: "bln-a", destination: "bln-b"})
 	got, err := service.Transfer(context.Background(), validRequest())
 	if err != nil {
 		t.Fatal(err)
@@ -167,7 +180,7 @@ func TestTransferReplaysPendingIdempotencyKeyWithoutPostingAgain(t *testing.T) {
 	existing := Transfer{ID: "transfer-1", ActorID: "actor-1", IdempotencyKey: "request-1", RequestFingerprint: fingerprint(validRequest()), Reference: "wallet_ref", Status: StatusPending}
 	store := &fakeStore{exists: true, transfer: existing}
 	ledgerClient := &fakeLedger{}
-	service := NewService(store, ledgerClient, fakeAuthorizer{source: "bln-a", destination: "bln-b"})
+	service := newTestService(store, ledgerClient, fakeAuthorizer{source: "bln-a", destination: "bln-b"})
 	got, err := service.Transfer(context.Background(), validRequest())
 	if err != nil {
 		t.Fatal(err)
@@ -184,7 +197,7 @@ func TestTransferResumesInitiatingRecordUsingOriginalReference(t *testing.T) {
 	existing := Transfer{ID: "transfer-1", ActorID: "actor-1", IdempotencyKey: "request-1", RequestFingerprint: fingerprint(validRequest()), Reference: "wallet_original", Status: StatusInitiating, SourceBalanceID: "bln-a", DestinationBalanceID: "bln-b"}
 	store := &fakeStore{exists: true, transfer: existing}
 	ledgerClient := &fakeLedger{}
-	service := NewService(store, ledgerClient, fakeAuthorizer{source: "bln-a", destination: "bln-b"})
+	service := newTestService(store, ledgerClient, fakeAuthorizer{source: "bln-a", destination: "bln-b"})
 	got, err := service.Transfer(context.Background(), validRequest())
 	if err != nil {
 		t.Fatal(err)
@@ -200,12 +213,42 @@ func TestTransferResumesInitiatingRecordUsingOriginalReference(t *testing.T) {
 func TestTransferRejectsCurrencyMismatchBeforeLedgerPost(t *testing.T) {
 	store := &fakeStore{}
 	ledgerClient := &fakeLedger{}
-	service := NewService(store, ledgerClient, fakeAuthorizer{source: "bln-a", destination: "bln-b", currency: "SAR"})
+	service := newTestService(store, ledgerClient, fakeAuthorizer{source: "bln-a", destination: "bln-b", currency: "SAR"})
 	_, err := service.Transfer(context.Background(), validRequest())
 	if !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("expected currency authorization denial, got %v", err)
 	}
 	if store.exists || ledgerClient.created != 0 {
 		t.Fatal("currency mismatch must not reserve or post a ledger transaction")
+	}
+}
+
+func TestTransferUsesServerApprovedCurrencyPrecision(t *testing.T) {
+	store := &fakeStore{}
+	client := &fakeLedger{}
+	service := NewService(store, client, fakeAuthorizer{source: "bln-a", destination: "bln-b"}, fakePolicies{policy: Policy{Version: 7, Currency: "YER", Precision: 3, MinAmount: big.NewInt(1), MaxAmount: big.NewInt(99999), RoundingMode: "reject"}})
+	got, err := service.Transfer(context.Background(), validRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Precision != 3 || got.CurrencyPolicyVersion != 7 {
+		t.Fatalf("policy not persisted: %+v", got)
+	}
+}
+func TestTransferRejectsCurrencyWithoutApprovedPolicy(t *testing.T) {
+	store := &fakeStore{}
+	client := &fakeLedger{}
+	service := NewService(store, client, fakeAuthorizer{source: "bln-a", destination: "bln-b"}, fakePolicies{err: errors.New("no approved policy")})
+	if _, err := service.Transfer(context.Background(), validRequest()); !errors.Is(err, ErrInvalidTransfer) {
+		t.Fatalf("expected policy rejection, got %v", err)
+	}
+	if store.exists || client.created != 0 {
+		t.Fatal("missing policy must reject before reserving or posting")
+	}
+}
+func TestTransferRejectsAmountOutsideApprovedPolicyBounds(t *testing.T) {
+	service := NewService(&fakeStore{}, &fakeLedger{}, fakeAuthorizer{source: "bln-a", destination: "bln-b"}, fakePolicies{policy: Policy{Version: 2, Currency: "YER", Precision: 2, MinAmount: big.NewInt(10), MaxAmount: big.NewInt(100), RoundingMode: "reject"}})
+	if _, err := service.Transfer(context.Background(), validRequest()); !errors.Is(err, ErrInvalidTransfer) {
+		t.Fatalf("expected amount bounds rejection, got %v", err)
 	}
 }
