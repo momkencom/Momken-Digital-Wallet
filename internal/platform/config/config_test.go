@@ -112,3 +112,62 @@ func TestLoadAcceptsDisabledSchedulerWithoutActor(t *testing.T) {
 		t.Fatal("scheduler must default to disabled")
 	}
 }
+
+func TestLoadDeliveryWorkerDefaultsDisabled(t *testing.T) {
+	t.Setenv("APP_DATABASE_URL", "postgres://wallet:secret@localhost/wallet?sslmode=disable")
+	t.Setenv("RECONCILIATION_DELIVERY_ENABLED", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ReconciliationDeliveryEnabled {
+		t.Fatal("delivery worker must default to disabled")
+	}
+}
+func TestLoadRejectsDeliveryWithoutProvider(t *testing.T) {
+	t.Setenv("APP_DATABASE_URL", "postgres://wallet:secret@localhost/wallet?sslmode=disable")
+	t.Setenv("RECONCILIATION_DELIVERY_ENABLED", "true")
+	t.Setenv("WA_MOMKEN_API_KEY", "")
+	t.Setenv("PHONE_OTP_HASH_SECRET", "")
+	t.Setenv("SMTP_HOST", "")
+	t.Setenv("SMTP_USERNAME", "")
+	t.Setenv("SMTP_PASSWORD", "")
+	t.Setenv("SMTP_FROM", "")
+	t.Setenv("WEBHOOK_HMAC_SECRET", "")
+	if _, err := Load(); err == nil {
+		t.Fatal("enabled delivery must require at least one provider")
+	}
+}
+func TestLoadAcceptsDeliveryWorkerWithWhatsAppProvider(t *testing.T) {
+	t.Setenv("APP_DATABASE_URL", "postgres://wallet:secret@localhost/wallet?sslmode=disable")
+	t.Setenv("RECONCILIATION_DELIVERY_ENABLED", "true")
+	t.Setenv("WA_MOMKEN_API_KEY", "wa-test-key")
+	t.Setenv("PHONE_OTP_HASH_SECRET", "0123456789abcdef0123456789abcdef")
+	t.Setenv("BLNK_BASE_URL", "https://blnk.example.test")
+	t.Setenv("BLNK_CUSTOMER_LEDGER_ID", "ledger")
+	t.Setenv("BLNK_TRANSFER_API_KEY", "transfer-key")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.ReconciliationDeliveryEnabled || cfg.ReconciliationDeliveryWorkers < 1 || cfg.ReconciliationDeliveryMaxAttempts < 1 {
+		t.Fatalf("unexpected delivery config: %+v", cfg)
+	}
+}
+func TestLoadRejectsPartialSMTPConfiguration(t *testing.T) {
+	t.Setenv("APP_DATABASE_URL", "postgres://wallet:secret@localhost/wallet?sslmode=disable")
+	t.Setenv("SMTP_HOST", "smtp.example.com")
+	t.Setenv("SMTP_USERNAME", "user")
+	t.Setenv("SMTP_PASSWORD", "")
+	t.Setenv("SMTP_FROM", "alerts@example.com")
+	if _, err := Load(); err == nil {
+		t.Fatal("partial SMTP configuration must be rejected")
+	}
+}
+func TestLoadRejectsShortWebhookSecret(t *testing.T) {
+	t.Setenv("APP_DATABASE_URL", "postgres://wallet:secret@localhost/wallet?sslmode=disable")
+	t.Setenv("WEBHOOK_HMAC_SECRET", "too-short")
+	if _, err := Load(); err == nil {
+		t.Fatal("short webhook secret must be rejected")
+	}
+}

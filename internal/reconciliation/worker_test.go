@@ -64,3 +64,19 @@ func TestDeliveryWorkerNoWork(t *testing.T) {
 		t.Fatalf("worked=%v err=%v", worked, err)
 	}
 }
+
+func TestDeliveryWorkerRunStopsOnCancellation(t *testing.T) {
+	q := &fakeDeliveryQueue{}
+	w := DeliveryWorker{Queue: q, Sender: fakeDeliverySender{}, Lease: time.Minute, MaxAttempts: 5}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := w.Run(ctx, 2, 100*time.Millisecond, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+func TestDeliveryWorkerRunRejectsUnsafeConcurrency(t *testing.T) {
+	w := DeliveryWorker{Queue: &fakeDeliveryQueue{}, Sender: fakeDeliverySender{}}
+	if err := w.Run(context.Background(), 17, time.Second, nil); err == nil {
+		t.Fatal("expected concurrency validation")
+	}
+}

@@ -9,26 +9,35 @@ import (
 )
 
 type Config struct {
-	HTTPAddress                    string
-	AppDatabaseURL                 string
-	RedisAddress                   string
-	RedisPassword                  string
-	RedisDB                        int
-	BlnkBaseURL                    string
-	BlnkCustomerLedgerID           string
-	BlnkProvisioningAPIKey         string
-	BlnkTransferAPIKey             string
-	WAMomkenBaseURL                string
-	WAMomkenAPIKey                 string
-	PhoneOTPHashSecret             string
-	AppEnvironment                 string
-	SyntheticFundingEnabled        bool
-	ReconciliationSchedulerEnabled bool
-	ReconciliationSchedulerTime    string
-	ReconciliationSchedulerActorID string
-	BlnkSyntheticFundingAPIKey     string
-	BlnkSyntheticLedgerID          string
-	BlnkSyntheticSourceBalances    map[string]string
+	HTTPAddress                       string
+	AppDatabaseURL                    string
+	RedisAddress                      string
+	RedisPassword                     string
+	RedisDB                           int
+	BlnkBaseURL                       string
+	BlnkCustomerLedgerID              string
+	BlnkProvisioningAPIKey            string
+	BlnkTransferAPIKey                string
+	WAMomkenBaseURL                   string
+	WAMomkenAPIKey                    string
+	PhoneOTPHashSecret                string
+	AppEnvironment                    string
+	SyntheticFundingEnabled           bool
+	ReconciliationSchedulerEnabled    bool
+	ReconciliationSchedulerTime       string
+	ReconciliationSchedulerActorID    string
+	BlnkSyntheticFundingAPIKey        string
+	BlnkSyntheticLedgerID             string
+	BlnkSyntheticSourceBalances       map[string]string
+	ReconciliationDeliveryEnabled     bool
+	ReconciliationDeliveryWorkers     int
+	ReconciliationDeliveryMaxAttempts int
+	SMTPHost                          string
+	SMTPPort                          int
+	SMTPUsername                      string
+	SMTPPassword                      string
+	SMTPFrom                          string
+	WebhookHMACSecret                 string
 }
 
 func Load() (Config, error) {
@@ -39,6 +48,22 @@ func Load() (Config, error) {
 	syntheticEnabled, err := strconv.ParseBool(env("SYNTHETIC_FUNDING_ENABLED", "false"))
 	if err != nil {
 		return Config{}, fmt.Errorf("SYNTHETIC_FUNDING_ENABLED must be a boolean")
+	}
+	deliveryEnabled, err := strconv.ParseBool(env("RECONCILIATION_DELIVERY_ENABLED", "false"))
+	if err != nil {
+		return Config{}, fmt.Errorf("RECONCILIATION_DELIVERY_ENABLED must be a boolean")
+	}
+	deliveryWorkers, err := strconv.Atoi(env("RECONCILIATION_DELIVERY_WORKERS", "2"))
+	if err != nil || deliveryWorkers < 1 || deliveryWorkers > 16 {
+		return Config{}, fmt.Errorf("RECONCILIATION_DELIVERY_WORKERS must be between 1 and 16")
+	}
+	deliveryAttempts, err := strconv.Atoi(env("RECONCILIATION_DELIVERY_MAX_ATTEMPTS", "5"))
+	if err != nil || deliveryAttempts < 1 || deliveryAttempts > 20 {
+		return Config{}, fmt.Errorf("RECONCILIATION_DELIVERY_MAX_ATTEMPTS must be between 1 and 20")
+	}
+	smtpPort, err := strconv.Atoi(env("SMTP_PORT", "587"))
+	if err != nil || smtpPort < 1 || smtpPort > 65535 {
+		return Config{}, fmt.Errorf("SMTP_PORT must be between 1 and 65535")
 	}
 	schedulerEnabled, err := strconv.ParseBool(env("RECONCILIATION_SCHEDULER_ENABLED", "false"))
 	if err != nil {
@@ -69,6 +94,8 @@ func Load() (Config, error) {
 		BlnkSyntheticFundingAPIKey:     os.Getenv("BLNK_SYNTHETIC_FUNDING_API_KEY"),
 		BlnkSyntheticLedgerID:          os.Getenv("BLNK_SYNTHETIC_LEDGER_ID"),
 		BlnkSyntheticSourceBalances:    map[string]string{"YER": os.Getenv("BLNK_SYNTHETIC_SOURCE_YER"), "SAR": os.Getenv("BLNK_SYNTHETIC_SOURCE_SAR"), "USD": os.Getenv("BLNK_SYNTHETIC_SOURCE_USD")},
+		ReconciliationDeliveryEnabled:  deliveryEnabled, ReconciliationDeliveryWorkers: deliveryWorkers, ReconciliationDeliveryMaxAttempts: deliveryAttempts,
+		SMTPHost: strings.TrimSpace(os.Getenv("SMTP_HOST")), SMTPPort: smtpPort, SMTPUsername: os.Getenv("SMTP_USERNAME"), SMTPPassword: os.Getenv("SMTP_PASSWORD"), SMTPFrom: strings.TrimSpace(os.Getenv("SMTP_FROM")), WebhookHMACSecret: os.Getenv("WEBHOOK_HMAC_SECRET"),
 	}
 	if cfg.ReconciliationSchedulerEnabled {
 		if cfg.ReconciliationSchedulerActorID == "" {
@@ -77,6 +104,19 @@ func Load() (Config, error) {
 		if cfg.BlnkTransferAPIKey == "" {
 			return Config{}, fmt.Errorf("daily reconciliation scheduler requires BLNK_TRANSFER_API_KEY")
 		}
+	}
+	smtpAny := cfg.SMTPHost != "" || cfg.SMTPUsername != "" || cfg.SMTPPassword != "" || cfg.SMTPFrom != ""
+	if smtpAny && (cfg.SMTPHost == "" || cfg.SMTPUsername == "" || cfg.SMTPPassword == "" || cfg.SMTPFrom == "") {
+		return Config{}, fmt.Errorf("SMTP_HOST, SMTP_USERNAME, SMTP_PASSWORD, and SMTP_FROM must be configured together")
+	}
+	if cfg.WebhookHMACSecret != "" && len(cfg.WebhookHMACSecret) < 32 {
+		return Config{}, fmt.Errorf("WEBHOOK_HMAC_SECRET must contain at least 32 characters")
+	}
+	if cfg.ReconciliationDeliveryEnabled && cfg.WAMomkenAPIKey == "" && !smtpAny && cfg.WebhookHMACSecret == "" {
+		return Config{}, fmt.Errorf("reconciliation delivery requires at least one configured provider")
+	}
+	if cfg.ReconciliationDeliveryEnabled && cfg.BlnkTransferAPIKey == "" {
+		return Config{}, fmt.Errorf("reconciliation delivery requires BLNK_TRANSFER_API_KEY")
 	}
 	if cfg.AppDatabaseURL == "" {
 		return Config{}, fmt.Errorf("APP_DATABASE_URL is required")

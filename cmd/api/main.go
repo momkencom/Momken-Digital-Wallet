@@ -83,6 +83,45 @@ func main() {
 		scheduleStore := reconciliation.NewPostgresScheduleStore(db)
 		alertStore := reconciliation.NewPostgresAlertStore(db)
 		notificationStore := reconciliation.NewPostgresNotificationStore(db)
+		if cfg.ReconciliationDeliveryEnabled {
+			var alertsReady, recipientsReady, outboxReady, attemptsReady bool
+			if err := db.QueryRow(context.Background(), `SELECT to_regclass('wallet_reconciliation_alerts') IS NOT NULL, to_regclass('wallet_reconciliation_notification_recipients') IS NOT NULL, to_regclass('wallet_reconciliation_notification_outbox') IS NOT NULL, to_regclass('wallet_reconciliation_notification_attempts') IS NOT NULL`).Scan(&alertsReady, &recipientsReady, &outboxReady, &attemptsReady); err != nil {
+				log.Fatalf("validate notification delivery prerequisites (apply migrations 0010 through 0014): %v", err)
+			}
+			if !alertsReady || !recipientsReady || !outboxReady || !attemptsReady {
+				log.Fatalf("notification delivery requires migrations 0010 through 0014")
+			}
+			var whatsappSender reconciliation.NotificationSender
+			if cfg.WAMomkenAPIKey != "" {
+				whatsappSender, err = reconciliation.NewWhatsAppNotificationSender(cfg.WAMomkenBaseURL, cfg.WAMomkenAPIKey, nil)
+				if err != nil {
+					log.Fatalf("configure reconciliation WhatsApp provider: %v", err)
+				}
+			}
+			var emailSender reconciliation.NotificationSender
+			if cfg.SMTPHost != "" {
+				emailSender, err = reconciliation.NewSMTPNotificationSender(reconciliation.SMTPConfig{Host: cfg.SMTPHost, Port: cfg.SMTPPort, Username: cfg.SMTPUsername, Password: cfg.SMTPPassword, From: cfg.SMTPFrom})
+				if err != nil {
+					log.Fatalf("configure reconciliation SMTP provider: %v", err)
+				}
+			}
+			var webhookSender reconciliation.NotificationSender
+			if cfg.WebhookHMACSecret != "" {
+				webhookSender, err = reconciliation.NewWebhookNotificationSender(cfg.WebhookHMACSecret, nil)
+				if err != nil {
+					log.Fatalf("configure reconciliation webhook provider: %v", err)
+				}
+			}
+			worker := reconciliation.DeliveryWorker{Queue: reconciliation.NewPostgresDeliveryQueue(db), Sender: reconciliation.CompositeNotificationSender{WhatsApp: whatsappSender, Email: emailSender, Webhook: webhookSender}, Lease: 2 * time.Minute, MaxAttempts: cfg.ReconciliationDeliveryMaxAttempts}
+			workerCtx, workerCancel := context.WithCancel(context.Background())
+			defer workerCancel()
+			go func() {
+				if err := worker.Run(workerCtx, cfg.ReconciliationDeliveryWorkers, 2*time.Second, func(err error) { log.Printf("reconciliation notification worker error: %v", err) }); err != nil {
+					log.Printf("reconciliation notification worker stopped: %v", err)
+				}
+			}()
+			log.Printf("reconciliation notification delivery worker enabled (workers=%d)", cfg.ReconciliationDeliveryWorkers)
+		}
 		if cfg.ReconciliationSchedulerEnabled {
 			var actorValid, scheduleTableReady, alertsTableReady, findingsDimensionsReady, notificationTablesReady bool
 			if err := db.QueryRow(context.Background(), `SELECT EXISTS(SELECT 1 FROM wallet_users WHERE id=$1 AND role='admin' AND status='active'), to_regclass('wallet_reconciliation_schedule_runs') IS NOT NULL, to_regclass('wallet_reconciliation_alerts') IS NOT NULL, (SELECT count(*)=2 FROM information_schema.columns WHERE table_name='wallet_reconciliation_findings' AND column_name IN ('currency','status')), to_regclass('wallet_reconciliation_notification_recipients') IS NOT NULL AND to_regclass('wallet_reconciliation_notification_outbox') IS NOT NULL`, cfg.ReconciliationSchedulerActorID).Scan(&actorValid, &scheduleTableReady, &alertsTableReady, &findingsDimensionsReady, &notificationTablesReady); err != nil {

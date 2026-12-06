@@ -154,3 +154,18 @@ Provider adapters are now available behind a channel dispatcher:
 HTTP 429/5xx and transient transport errors are retryable; invalid configuration, rejected recipient requests, unsafe webhook destinations, and other non-2xx responses are permanent. Network failure after request transmission is inherently ambiguous and may be retried; receivers should deduplicate using the delivery ID. SMTP has no universal provider idempotency guarantee.
 
 **Adapters are not wired into the API or worker in this phase.** No credentials were read or configured, no external requests were sent, and no delivery worker was enabled. Runtime configuration, secret-store integration, worker lifecycle/metrics, and explicit operational enablement remain a separate phase. Migration `0014` remains unapplied.
+
+### Phase 13I3 — opt-in worker runtime and provider configuration
+
+The API can now host the bounded notification dispatch pool when explicitly enabled. Configuration:
+
+- `RECONCILIATION_DELIVERY_ENABLED=false` (default; must be explicitly set to `true`)
+- `RECONCILIATION_DELIVERY_WORKERS=2` (1–16)
+- `RECONCILIATION_DELIVERY_MAX_ATTEMPTS=5` (1–20)
+- WhatsApp uses the existing `WA_MOMKEN_BASE_URL` and `WA_MOMKEN_API_KEY` configuration (and its existing OTP-secret pairing validation).
+- Optional SMTP requires `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD`, and `SMTP_FROM` together; `SMTP_PORT` defaults to 587.
+- Optional webhooks require `WEBHOOK_HMAC_SECRET` of at least 32 characters.
+
+Enabling dispatch requires a dedicated `BLNK_TRANSFER_API_KEY` because reconciliation routes and alert creation are only mounted with that integration, plus migrations 0010–0014 including the attempts table. Startup fails closed if these prerequisites or provider configuration are missing. Worker count and retry attempts are bounded; polling is every two seconds; shutdown is context-aware. Worker errors are logged without logging recipient addresses, message bodies, or credentials.
+
+The worker remains disabled by default in `.env.example`. This change does not apply migrations, change live environment variables, restart services, or send any external messages. Operators must first apply migrations 0010–0014 in the correct environment, configure provider secrets in its secret store, validate recipients and provider contracts, then explicitly enable delivery. There is not yet a dedicated metrics endpoint or a per-attempt admin API; delivery status remains available through the existing admin deliveries endpoint, with immutable attempt rows retained for operational investigation.

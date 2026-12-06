@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -169,4 +170,45 @@ func (q *PostgresDeliveryQueue) Fail(ctx context.Context, j DeliveryJob, cause e
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// Run starts a bounded pool of delivery workers. It exits after ctx is cancelled.
+func (w DeliveryWorker) Run(ctx context.Context, concurrency int, pollInterval time.Duration, onError func(error)) error {
+	if w.Queue == nil || w.Sender == nil {
+		return errors.New("notification delivery worker is not configured")
+	}
+	if concurrency < 1 || concurrency > 16 {
+		return errors.New("delivery concurrency must be between 1 and 16")
+	}
+	if pollInterval < 100*time.Millisecond || pollInterval > time.Minute {
+		return errors.New("delivery poll interval must be between 100ms and 1m")
+	}
+	var workers sync.WaitGroup
+	for i := 0; i < concurrency; i++ {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			timer := time.NewTimer(0)
+			defer timer.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-timer.C:
+				}
+				worked, err := w.RunOne(ctx)
+				if err != nil && onError != nil && !errors.Is(err, context.Canceled) {
+					onError(err)
+				}
+				wait := pollInterval
+				if worked && err == nil {
+					wait = 10 * time.Millisecond
+				}
+				timer.Reset(wait)
+			}
+		}()
+	}
+	<-ctx.Done()
+	workers.Wait()
+	return nil
 }
