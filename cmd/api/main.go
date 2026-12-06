@@ -15,6 +15,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/auth"
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/currencypolicies"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/ledger"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/platform/config"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/platform/httpserver"
@@ -58,6 +59,8 @@ func main() {
 	mux.Handle("/v1/wallets", wallets.NewProvisioningHandler(authService, provisioningService))
 	mux.Handle("/v1/wallets/", wallets.NewProvisioningHandler(authService, provisioningService))
 	mux.Handle("/v1/auth/", auth.NewHandler(authService))
+	mux.Handle("/v1/admin/currency-policies", currencypolicies.NewHandler(authService, currencypolicies.NewService(currencypolicies.NewPostgresStore(db), nil)))
+	mux.Handle("/v1/admin/currency-policies/", currencypolicies.NewHandler(authService, currencypolicies.NewService(currencypolicies.NewPostgresStore(db), nil)))
 	if cfg.SyntheticFundingEnabled {
 		fundingURL, parseErr := url.Parse(cfg.BlnkBaseURL)
 		if parseErr != nil {
