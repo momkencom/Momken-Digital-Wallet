@@ -2,12 +2,15 @@ package transfers
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
 	"math/big"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/auth"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/recipients"
@@ -17,16 +20,32 @@ type RecipientResolver interface {
 	ResolveRecipientWallet(ctx context.Context, identifier recipients.Identifier, currency string) (string, error)
 }
 
+type PageCursor struct {
+	CreatedAt time.Time `json:"created_at"`
+	ID        string    `json:"id"`
+}
+
+type HistoryStore interface {
+	ListByActor(context.Context, string, int, *PageCursor) ([]Transfer, error)
+	GetByActor(context.Context, string, string) (Transfer, bool, error)
+}
+
 type Handler struct {
 	auth       *auth.Service
 	service    *Service
 	recipients RecipientResolver
+	history    HistoryStore
 }
 
-func NewHandler(authService *auth.Service, service *Service, resolver RecipientResolver) http.Handler {
+func NewHandler(authService *auth.Service, service *Service, resolver RecipientResolver, history ...HistoryStore) http.Handler {
 	h := &Handler{auth: authService, service: service, recipients: resolver}
+	if len(history) > 0 {
+		h.history = history[0]
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/transfers", h.create)
+	mux.HandleFunc("GET /v1/transfers", h.list)
+	mux.HandleFunc("GET /v1/transfers/{id}", h.get)
 	return mux
 }
 
@@ -39,11 +58,12 @@ type createTransferRequest struct {
 }
 
 type transferResponse struct {
-	ID          string `json:"id"`
-	Amount      string `json:"amount"`
-	Currency    string `json:"currency"`
-	Status      string `json:"status"`
-	Description string `json:"description,omitempty"`
+	ID          string     `json:"id"`
+	Amount      string     `json:"amount"`
+	Currency    string     `json:"currency"`
+	Status      string     `json:"status"`
+	Description string     `json:"description,omitempty"`
+	CreatedAt   *time.Time `json:"created_at,omitempty"`
 }
 
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
@@ -117,7 +137,116 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	writeTransferJSON(w, statusCode, transferResponse{ID: result.ID, Amount: result.Amount, Currency: result.Currency, Status: result.Status, Description: result.Description})
 }
 
+func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
+	if h.history == nil {
+		writeTransferJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "transfer history unavailable"})
+		return
+	}
+	user, ok := h.currentUser(w, r)
+	if !ok {
+		return
+	}
+	for key, values := range r.URL.Query() {
+		if (key != "limit" && key != "cursor") || len(values) != 1 {
+			writeTransferJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid query parameters"})
+			return
+		}
+	}
+	limit := 20
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 || parsed > 100 {
+			writeTransferJSON(w, http.StatusBadRequest, map[string]string{"error": "limit must be between 1 and 100"})
+			return
+		}
+		limit = parsed
+	}
+	var cursor *PageCursor
+	if raw := r.URL.Query().Get("cursor"); raw != "" {
+		decoded, err := decodePageCursor(raw)
+		if err != nil {
+			writeTransferJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid cursor"})
+			return
+		}
+		cursor = &decoded
+	}
+	rows, err := h.history.ListByActor(r.Context(), user.ID, limit+1, cursor)
+	if err != nil {
+		writeTransferJSON(w, http.StatusInternalServerError, map[string]string{"error": "transfer history could not be loaded"})
+		return
+	}
+	next := ""
+	if len(rows) > limit {
+		rows = rows[:limit]
+		last := rows[len(rows)-1]
+		next = encodePageCursor(PageCursor{CreatedAt: last.CreatedAt, ID: last.ID})
+	}
+	items := make([]transferResponse, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, publicTransfer(row))
+	}
+	writeTransferJSON(w, http.StatusOK, map[string]any{"transfers": items, "next_cursor": next})
+}
+
+func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
+	if h.history == nil {
+		writeTransferJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "transfer history unavailable"})
+		return
+	}
+	user, ok := h.currentUser(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	if id == "" || len(id) > 128 {
+		writeTransferJSON(w, http.StatusNotFound, map[string]string{"error": "transfer not found"})
+		return
+	}
+	row, found, err := h.history.GetByActor(r.Context(), user.ID, id)
+	if err != nil {
+		writeTransferJSON(w, http.StatusInternalServerError, map[string]string{"error": "transfer could not be loaded"})
+		return
+	}
+	if !found {
+		writeTransferJSON(w, http.StatusNotFound, map[string]string{"error": "transfer not found"})
+		return
+	}
+	writeTransferJSON(w, http.StatusOK, publicTransfer(row))
+}
+
+func publicTransfer(row Transfer) transferResponse {
+	createdAt := row.CreatedAt
+	return transferResponse{ID: row.ID, Amount: row.Amount, Currency: row.Currency, Status: row.Status, Description: row.Description, CreatedAt: &createdAt}
+}
+
+func encodePageCursor(cursor PageCursor) string {
+	data, _ := json.Marshal(cursor)
+	return base64.RawURLEncoding.EncodeToString(data)
+}
+
+func decodePageCursor(raw string) (PageCursor, error) {
+	var cursor PageCursor
+	data, err := base64.RawURLEncoding.DecodeString(raw)
+	if err != nil {
+		return cursor, err
+	}
+	if len(data) > 512 {
+		return cursor, errors.New("cursor too large")
+	}
+	if err := json.Unmarshal(data, &cursor); err != nil {
+		return cursor, err
+	}
+	if cursor.ID == "" || len(cursor.ID) > 128 || cursor.CreatedAt.IsZero() {
+		return cursor, errors.New("invalid cursor fields")
+	}
+	return cursor, nil
+}
+
 func (h *Handler) currentUser(w http.ResponseWriter, r *http.Request) (auth.User, bool) {
+	if h.auth == nil {
+		writeTransferJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "transfers unavailable"})
+		return auth.User{}, false
+	}
 	parts := strings.Fields(r.Header.Get("Authorization"))
 	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
 		writeTransferJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})

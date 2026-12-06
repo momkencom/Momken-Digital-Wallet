@@ -55,3 +55,15 @@ The transfer route is registered only when `BLNK_TRANSFER_API_KEY` is configured
 Apply `migrations/0008_recipient_identifiers.sql` and `migrations/0009_phone_otp_challenges.sql` after migrations 0001–0007. The API does not auto-apply migrations. No development-host migration, Blnk service, wallet funding, or real transfer was executed as part of implementation. Automated tests use fakes and HTTP test servers.
 
 Real-money transfers remain disabled until currency policies are formally approved, phone verification/KYC/AML controls and operational reconciliation are deployed, Blnk key scopes are confirmed, and legal/regulatory and provider approvals are complete.
+
+## Customer transfer history (Phase 10)
+
+Authenticated users can read only transfer records where `wallet_transfers.actor_id` matches their authenticated user ID:
+
+- `GET /v1/transfers?limit=20` returns up to 100 newest transfers (default 20).
+- `GET /v1/transfers?limit=20&cursor=<opaque>` continues the stable descending `(created_at, id)` order.
+- `GET /v1/transfers/{id}` returns one transfer owned by the authenticated actor. A transfer belonging to another actor is indistinguishable from a missing transfer (`404`).
+
+Responses expose the application transfer ID, precise amount string, currency, status, optional description, and creation timestamp. They do not expose actor IDs, wallet IDs, Blnk balance IDs, Blnk transaction IDs, ledger references, or idempotency keys. The history endpoint reads application workflow state only; it does not present that state as a live Blnk balance or independently reconcile an `unknown` transaction. Operational reconciliation remains a separate control-plane workflow.
+
+Pagination cursors are opaque base64url-encoded `(created_at, id)` positions. Clients should treat them as opaque and request the next page only when `next_cursor` is non-empty. No schema migration is required; the feature uses the existing `wallet_transfers.created_at` index/order fields.

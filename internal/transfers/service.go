@@ -55,6 +55,7 @@ type Transfer struct {
 	CurrencyPolicyVersion int64
 	Currency              string
 	Description           string
+	CreatedAt             time.Time
 	Status                string
 	BlnkTransactionID     string
 }

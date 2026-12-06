@@ -69,8 +69,11 @@ func main() {
 		if clientErr != nil {
 			log.Fatalf("configure transfer ledger client: %v", clientErr)
 		}
-		transferService := transfers.NewService(transfers.NewPostgresStore(db), transferLedger, walletAuthorizer, transfers.NewPostgresPolicyProvider(db))
-		mux.Handle("/v1/transfers", transfers.NewHandler(authService, transferService, walletAuthorizer))
+		transferStore := transfers.NewPostgresStore(db)
+		transferService := transfers.NewService(transferStore, transferLedger, walletAuthorizer, transfers.NewPostgresPolicyProvider(db))
+		transferHandler := transfers.NewHandler(authService, transferService, walletAuthorizer, transferStore)
+		mux.Handle("/v1/transfers", transferHandler)
+		mux.Handle("/v1/transfers/", transferHandler)
 	}
 	var phoneSender phoneverification.Sender
 	if cfg.WAMomkenAPIKey != "" {

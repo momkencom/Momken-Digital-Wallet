@@ -3,6 +3,7 @@ package transfers
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -80,4 +81,62 @@ func (s *PostgresStore) Update(ctx context.Context, id, status, txnID string) er
 		}
 	}
 	return tx.Commit(ctx)
+}
+
+func (s *PostgresStore) ListByActor(ctx context.Context, actorID string, limit int, cursor *PageCursor) ([]Transfer, error) {
+	if limit < 1 || limit > 101 {
+		return nil, errors.New("invalid transfer history limit")
+	}
+	var before time.Time
+	var beforeID string
+	if cursor != nil {
+		before, beforeID = cursor.CreatedAt, cursor.ID
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, precise_amount::text, currency, description, status, created_at
+		FROM wallet_transfers
+		WHERE actor_id=$1 AND ($2::timestamptz IS NULL OR (created_at,id) < ($2,$3))
+		ORDER BY created_at DESC, id DESC LIMIT $4
+	`, actorID, nullableTime(cursor, before), nullableString(cursor, beforeID), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]Transfer, 0, limit)
+	for rows.Next() {
+		var item Transfer
+		if err := rows.Scan(&item.ID, &item.Amount, &item.Currency, &item.Description, &item.Status, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		result = append(result, item)
+	}
+	return result, rows.Err()
+}
+
+func (s *PostgresStore) GetByActor(ctx context.Context, actorID, id string) (Transfer, bool, error) {
+	var item Transfer
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, precise_amount::text, currency, description, status, created_at
+		FROM wallet_transfers WHERE actor_id=$1 AND id=$2
+	`, actorID, id).Scan(&item.ID, &item.Amount, &item.Currency, &item.Description, &item.Status, &item.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Transfer{}, false, nil
+	}
+	if err != nil {
+		return Transfer{}, false, err
+	}
+	return item, true, nil
+}
+
+func nullableTime(cursor *PageCursor, value time.Time) any {
+	if cursor == nil {
+		return nil
+	}
+	return value
+}
+func nullableString(cursor *PageCursor, value string) any {
+	if cursor == nil {
+		return nil
+	}
+	return value
 }
