@@ -142,3 +142,15 @@ When a reconciliation run creates alerts, matching enabled recipients are select
 The notification outbox now has a tested dispatch-worker core and PostgreSQL queue implementation. Workers claim one due row at a time with `FOR UPDATE SKIP LOCKED`, lease it, increment its attempt number, and fence completion/failure updates using the exact lease timestamp so a worker whose lease was superseded cannot overwrite a newer worker's result. Accepted sends become `sent`; explicitly retryable provider failures use bounded exponential backoff; permanent failures and exhausted retries become `dead_letter`. Every outcome is appended to the immutable attempts table.
 
 This phase does **not** enable a background worker or send any notifications. Provider adapters (Momken WhatsApp, SMTP email, and SSRF-safe signed webhooks), runtime configuration, and operational enablement remain separate work. A crash after a provider accepts a request but before the database records acceptance can still cause a retry; provider-side idempotency is required to reduce duplicate delivery, and network delivery is not exactly-once. Migration `0014` remains unapplied.
+
+### Phase 13I2 — notification provider adapters
+
+Provider adapters are now available behind a channel dispatcher:
+
+- **Momken WhatsApp:** HTTPS `POST /v1/messages`, tenant bearer key, `reconciliation_alert` channel, bounded response parsing, and accepted-message ID verification.
+- **SMTP email:** authenticated SMTP with mandatory STARTTLS (TLS 1.2+ by default), validated sender/recipient addresses, and bounded connection/deadline handling.
+- **Webhook:** HTTPS only, HMAC-SHA256 `X-Momken-Signature`, delivery ID as `Idempotency-Key`, redirects disabled, DNS resolution checks, and connection-time IP pinning with rejection of private, local, shared, documentation, benchmarking, and special-purpose ranges.
+
+HTTP 429/5xx and transient transport errors are retryable; invalid configuration, rejected recipient requests, unsafe webhook destinations, and other non-2xx responses are permanent. Network failure after request transmission is inherently ambiguous and may be retried; receivers should deduplicate using the delivery ID. SMTP has no universal provider idempotency guarantee.
+
+**Adapters are not wired into the API or worker in this phase.** No credentials were read or configured, no external requests were sent, and no delivery worker was enabled. Runtime configuration, secret-store integration, worker lifecycle/metrics, and explicit operational enablement remain a separate phase. Migration `0014` remains unapplied.
