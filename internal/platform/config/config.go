@@ -17,6 +17,9 @@ type Config struct {
 	BlnkCustomerLedgerID        string
 	BlnkProvisioningAPIKey      string
 	BlnkTransferAPIKey          string
+	WAMomkenBaseURL             string
+	WAMomkenAPIKey              string
+	PhoneOTPHashSecret          string
 	AppEnvironment              string
 	SyntheticFundingEnabled     bool
 	BlnkSyntheticFundingAPIKey  string
@@ -43,6 +46,9 @@ func Load() (Config, error) {
 		BlnkCustomerLedgerID:        os.Getenv("BLNK_CUSTOMER_LEDGER_ID"),
 		BlnkProvisioningAPIKey:      os.Getenv("BLNK_PROVISIONING_API_KEY"),
 		BlnkTransferAPIKey:          os.Getenv("BLNK_TRANSFER_API_KEY"),
+		WAMomkenBaseURL:             env("WA_MOMKEN_BASE_URL", "https://wa.momken.com"),
+		WAMomkenAPIKey:              os.Getenv("WA_MOMKEN_API_KEY"),
+		PhoneOTPHashSecret:          os.Getenv("PHONE_OTP_HASH_SECRET"),
 		AppEnvironment:              env("APP_ENV", "production"),
 		SyntheticFundingEnabled:     syntheticEnabled,
 		BlnkSyntheticFundingAPIKey:  os.Getenv("BLNK_SYNTHETIC_FUNDING_API_KEY"),
@@ -60,6 +66,12 @@ func Load() (Config, error) {
 	}
 	if cfg.BlnkTransferAPIKey != "" && (cfg.BlnkTransferAPIKey == cfg.BlnkProvisioningAPIKey || cfg.BlnkTransferAPIKey == cfg.BlnkSyntheticFundingAPIKey) {
 		return Config{}, fmt.Errorf("wallet transfers require a dedicated Blnk API key")
+	}
+	if (cfg.WAMomkenAPIKey == "") != (cfg.PhoneOTPHashSecret == "") {
+		return Config{}, fmt.Errorf("WA_MOMKEN_API_KEY and PHONE_OTP_HASH_SECRET must be configured together")
+	}
+	if cfg.WAMomkenAPIKey != "" && len(cfg.PhoneOTPHashSecret) < 32 {
+		return Config{}, fmt.Errorf("PHONE_OTP_HASH_SECRET must contain at least 32 characters")
 	}
 	if cfg.AppEnvironment != "development" && cfg.AppEnvironment != "test" && cfg.AppEnvironment != "production" {
 		return Config{}, fmt.Errorf("APP_ENV must be development, test, or production")

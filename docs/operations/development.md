@@ -19,7 +19,7 @@ docker compose ps
 After the application database reports healthy, apply the application database migrations in order using your PostgreSQL migration runner or psql:
 
 ```sh
-for migration in migrations/0001_wallet_transfers.sql migrations/0002_identity_wallets.sql migrations/0003_auth_sessions.sql migrations/0004_blnk_wallet_provisioning.sql migrations/0005_currency_policies.sql migrations/0006_synthetic_funding.sql migrations/0007_currency_policy_governance.sql migrations/0008_recipient_identifiers.sql; do
+for migration in migrations/0001_wallet_transfers.sql migrations/0002_identity_wallets.sql migrations/0003_auth_sessions.sql migrations/0004_blnk_wallet_provisioning.sql migrations/0005_currency_policies.sql migrations/0006_synthetic_funding.sql migrations/0007_currency_policy_governance.sql migrations/0008_recipient_identifiers.sql migrations/0009_phone_otp_challenges.sql; do
   docker compose exec -T app-postgres sh -c 'exec psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "$migration"
 done
 docker compose up --build -d api
@@ -85,13 +85,13 @@ unset AUTH_BOOTSTRAP_PASSWORD
 The bootstrap command refuses to run once any user exists. Do not expose its password through source files or committed environment files.
 - Registration, login, and logout audit events are committed in the same PostgreSQL transaction as their associated user/session change.
 - Wallet transfer authorization resolves Blnk balance IDs server-side. The sender must own the source wallet; the recipient may be another active customer with a ready wallet in the same currency. The transfer route is disabled unless a dedicated `BLNK_TRANSFER_API_KEY` is configured.
-- Apply migrations 0001–0008 in order before starting the API. The API does not automatically migrate the database. Registration returns the server-assigned 12-digit Momken account number; it is also returned by login and `/v1/auth/me`.
+- Apply migrations 0001–0009 in order before starting the API. The API does not automatically migrate the database. Registration returns the server-assigned 12-digit Momken account number; it is also returned by login and `/v1/auth/me`.
 
 ## Internal transfers and recipient lookup
 
 - `POST /v1/transfers` requires a bearer session and `Idempotency-Key`. The `destination` field accepts a Yemen 9-digit mobile number, a 12-digit Momken account number, or an explicit `wlt_...` wallet ID.
 - Amount is a positive integer string in precise minor units; approved currency policy supplies precision and limits. The caller never supplies Blnk balance IDs or precision.
-- Mobile input is normalized to `+9677XXXXXXXX`. Lookup is permitted only after the mobile number has been verified and `phone_verified_at` is populated by a trusted verification workflow. This release does not include OTP delivery/verification; unverified mobile values fail closed.
+- Mobile input is normalized to `+9677XXXXXXXX`. Lookup is permitted only after the user completes the Momken WhatsApp OTP flow and `phone_verified_at` is populated; unverified mobile values fail closed.
 - Blnk inflight transactions reserve the sender's funds before the synchronous commit. If the outcome is uncertain, Momken stores `unknown`, returns the durable transfer ID, and does not create a second transaction. Operations must reconcile against Blnk.
 - Configure a dedicated Blnk transaction API key in `BLNK_TRANSFER_API_KEY`; do not reuse provisioning or synthetic-funding credentials. No key is configured in the example environment by default.
 
@@ -105,3 +105,12 @@ All development transactions must be synthetic. Never use customer funds, produc
 Synthetic funding is disabled by default. To enable it in an isolated development deployment, set `APP_ENV=development`, `SYNTHETIC_FUNDING_ENABLED=true`, and configure a dedicated `BLNK_SYNTHETIC_FUNDING_API_KEY` scoped only for transaction writes and balance reads. Configure `BLNK_SYNTHETIC_LEDGER_ID` to the same development ledger used by customer wallets and set one dedicated source balance ID for each of YER, SAR and USD. Each source must be a Blnk General Ledger balance with an `@` indicator and metadata `synthetic_source=true`, `environment=development`; it must already hold synthetic test funds. The funding path verifies both source and destination balances against Blnk and always posts with overdraft disabled. Never enable this flag in production.
 
 Apply application migrations in order through `0006_synthetic_funding.sql` before enabling the endpoint. The endpoint is admin-only and requires a currently approved currency policy. Do not create or seed any real-money balance as part of development setup.
+
+
+## Phone verification via Momken WhatsApp
+
+- Configure `WA_MOMKEN_BASE_URL=https://wa.momken.com`, a tenant business API key in `WA_MOMKEN_API_KEY` with `messages:send`, and a separate random `PHONE_OTP_HASH_SECRET` (32+ characters).
+- Do not use the Momken WhatsApp admin key or ChatGPT connector credentials in the wallet backend. Generate a tenant business API key in the Momken WhatsApp control plane and keep it in the dev secret store.
+- `POST /v1/auth/phone/otp` and `POST /v1/auth/phone/verify` require the wallet user's bearer session. Codes expire after five minutes, allow five attempts, and are rate-limited per user and phone.
+- The adapter calls `POST https://wa.momken.com/v1/messages` with `channel=device_pairing`. HTTP 202 means accepted by the gateway, not delivered. A disconnected tenant device causes OTP delivery to fail closed.
+- Apply migrations 0008 and 0009 before enabling the flow. Never log or return OTP values.

@@ -17,6 +17,7 @@ import (
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/auth"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/currencypolicies"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/ledger"
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/phoneverification"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/platform/config"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/platform/httpserver"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/syntheticfunding"
@@ -71,6 +72,15 @@ func main() {
 		transferService := transfers.NewService(transfers.NewPostgresStore(db), transferLedger, walletAuthorizer, transfers.NewPostgresPolicyProvider(db))
 		mux.Handle("/v1/transfers", transfers.NewHandler(authService, transferService, walletAuthorizer))
 	}
+	var phoneSender phoneverification.Sender
+	if cfg.WAMomkenAPIKey != "" {
+		phoneSender, err = phoneverification.NewWAClient(cfg.WAMomkenBaseURL, cfg.WAMomkenAPIKey)
+		if err != nil {
+			log.Fatalf("configure Momken WhatsApp provider: %v", err)
+		}
+	}
+	phoneService := phoneverification.NewService(phoneverification.NewPostgresStore(db), phoneSender, []byte(cfg.PhoneOTPHashSecret), nil)
+	mux.Handle("/v1/auth/phone/", phoneverification.NewHandler(authService, phoneService))
 	mux.Handle("/v1/auth/", auth.NewHandler(authService))
 	mux.Handle("/v1/admin/currency-policies", currencypolicies.NewHandler(authService, currencypolicies.NewService(currencypolicies.NewPostgresStore(db), nil)))
 	mux.Handle("/v1/admin/currency-policies/", currencypolicies.NewHandler(authService, currencypolicies.NewService(currencypolicies.NewPostgresStore(db), nil)))

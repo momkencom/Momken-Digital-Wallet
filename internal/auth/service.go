@@ -34,13 +34,15 @@ const (
 )
 
 type User struct {
-	ID            string    `json:"id"`
-	Email         string    `json:"email"`
-	Role          string    `json:"role"`
-	Status        string    `json:"status"`
-	AccountNumber string    `json:"account_number,omitempty"`
-	PasswordHash  string    `json:"-"`
-	CreatedAt     time.Time `json:"created_at"`
+	ID              string     `json:"id"`
+	Email           string     `json:"email"`
+	Role            string     `json:"role"`
+	Status          string     `json:"status"`
+	AccountNumber   string     `json:"account_number,omitempty"`
+	PhoneE164       string     `json:"phone_e164,omitempty"`
+	PhoneVerifiedAt *time.Time `json:"phone_verified_at,omitempty"`
+	PasswordHash    string     `json:"-"`
+	CreatedAt       time.Time  `json:"created_at"`
 }
 type Session struct {
 	TokenHash string

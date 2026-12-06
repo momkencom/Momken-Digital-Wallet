@@ -1,0 +1,57 @@
+# Phone verification with Momken WhatsApp
+
+## Provider and API contract
+
+The development and initial production provider is the first-party Momken WhatsApp service at `https://wa.momken.com`. Do not use Meta Cloud API or another messaging provider as a fallback.
+
+The wallet backend calls the business tenant endpoint:
+
+- `POST https://wa.momken.com/v1/messages`
+- `Authorization: Bearer momken_live_...`
+- JSON body: `{ "to": "9677XXXXXXXX", "message": "...", "channel": "device_pairing" }`
+- Required business API-key scope: `messages:send`
+
+The provider's HTTP `202` response means accepted by the WhatsApp gateway, not delivered or read. The wallet records `accepted` rather than claiming delivery. A network/response ambiguity is recorded as `unknown`; the user can still verify if the message arrives. Definite provider failures mark the challenge failed.
+
+The service uses the business's own linked WhatsApp device. It does not call Meta Cloud API. A tenant-specific business key must be generated in the Momken WhatsApp control plane and stored as `WA_MOMKEN_API_KEY`; do not use an administrator token or the ChatGPT connector session as an application credential.
+
+## OTP lifecycle
+
+The customer must be authenticated to the wallet before attaching or changing a phone number.
+
+1. `POST /v1/auth/phone/otp` with `{ "phone": "712345678" }` requests a code.
+2. The backend normalizes supported Yemen mobile input to `+9677XXXXXXXX` and sends to `9677XXXXXXXX` through Momken WhatsApp.
+3. A cryptographically random six-digit code expires after five minutes.
+4. The database stores only an HMAC-SHA256 digest using `PHONE_OTP_HASH_SECRET` (minimum 32 characters). The raw code is never returned, persisted, or logged.
+5. `POST /v1/auth/phone/verify` with `{ "phone": "712345678", "code": "123456" }` consumes the challenge once and writes `phone_e164` and `phone_verified_at` to the authenticated user.
+6. `/v1/auth/me`, registration, and login user objects expose the verified phone fields after migration 0008 has been applied.
+
+Controls:
+
+- Five-minute code expiry and five attempts per challenge.
+- 60-second resend cooldown for the same user and phone.
+- Maximum ten OTP requests per wallet user per day and five per phone number per day.
+- A phone number already verified by another wallet user cannot be claimed.
+- Invalid, expired, consumed, and exhausted challenges fail closed.
+- OTP challenges are deleted after 30 days during subsequent request processing.
+- Audit events record request and successful verification without recording the OTP.
+
+## Configuration
+
+```dotenv
+WA_MOMKEN_BASE_URL=https://wa.momken.com
+WA_MOMKEN_API_KEY=momken_live_...
+PHONE_OTP_HASH_SECRET=<at-least-32-random-characters>
+```
+
+Keep both secrets in the development/production secret store; never commit them or place them in Flutter/web clients. The API starts with OTP delivery disabled when both values are absent. Configuring only one is rejected at startup.
+
+Apply migrations `0008_recipient_identifiers.sql` and `0009_phone_otp_challenges.sql` before enabling OTP routes. The API does not auto-run migrations.
+
+## Operational prerequisites and limitations
+
+- The Momken WhatsApp business API key must include `messages:send` and belong to the intended business account.
+- The business's per-tenant WhatsApp device must be paired and connected. A disconnected device returns unavailable; no alternate provider is used.
+- Obtain user opt-in for WhatsApp verification messages and honor opt-outs.
+- A `202 accepted` response is not a delivery receipt. Delivery/read receipts are not required for code verification; only the submitted code proves possession of the number.
+- No real OTP was sent during automated tests. The adapter is verified with a local HTTPS test server.

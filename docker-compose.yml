@@ -101,6 +101,9 @@ services:
       BLNK_CUSTOMER_LEDGER_ID: ${BLNK_CUSTOMER_LEDGER_ID:-}
       BLNK_PROVISIONING_API_KEY: ${BLNK_PROVISIONING_API_KEY:-}
       BLNK_TRANSFER_API_KEY: ${BLNK_TRANSFER_API_KEY:-}
+      WA_MOMKEN_BASE_URL: ${WA_MOMKEN_BASE_URL:-https://wa.momken.com}
+      WA_MOMKEN_API_KEY: ${WA_MOMKEN_API_KEY:-}
+      PHONE_OTP_HASH_SECRET: ${PHONE_OTP_HASH_SECRET:-}
     depends_on:
       app-postgres: {condition: service_healthy}
       redis: {condition: service_healthy}

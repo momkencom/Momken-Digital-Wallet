@@ -1,0 +1,142 @@
+package phoneverification
+
+import (
+	"context"
+	"crypto/subtle"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type PostgresStore struct{ pool *pgxpool.Pool }
+
+func NewPostgresStore(pool *pgxpool.Pool) *PostgresStore { return &PostgresStore{pool: pool} }
+
+func (s *PostgresStore) CreateChallenge(ctx context.Context, c Challenge) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "user:"+c.UserID); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "phone:"+c.Phone); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `DELETE FROM wallet_phone_otp_challenges WHERE created_at < $1 - interval '30 days'`, c.CreatedAt); err != nil {
+		return err
+	}
+	var dailyUser, dailyPhone int
+	if err = tx.QueryRow(ctx, `SELECT count(*) FROM wallet_phone_otp_challenges WHERE user_id=$1 AND created_at>$2 - interval '24 hours'`, c.UserID, c.CreatedAt).Scan(&dailyUser); err != nil {
+		return err
+	}
+	if err = tx.QueryRow(ctx, `SELECT count(*) FROM wallet_phone_otp_challenges WHERE phone_e164=$1 AND created_at>$2 - interval '24 hours'`, c.Phone, c.CreatedAt).Scan(&dailyPhone); err != nil {
+		return err
+	}
+	if dailyUser >= 10 || dailyPhone >= 5 {
+		return ErrRateLimited
+	}
+	var recent bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM wallet_phone_otp_challenges WHERE user_id=$1 AND phone_e164=$2 AND created_at > $3 - interval '60 seconds')`, c.UserID, c.Phone, c.CreatedAt).Scan(&recent); err != nil {
+		return err
+	}
+	if recent {
+		return ErrRateLimited
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO wallet_phone_otp_challenges(id,user_id,phone_e164,code_hash,status,created_at,expires_at)
+		VALUES($1,$2,$3,$4,$5,$6,$7)`, c.ID, c.UserID, c.Phone, c.CodeHash, c.Status, c.CreatedAt, c.ExpiresAt)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id,correlation_id)
+		VALUES($1,'auth.phone.otp.requested','phone_otp_challenge',$2,$2)`, c.UserID, c.ID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *PostgresStore) MarkAccepted(ctx context.Context, id, messageID string) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE wallet_phone_otp_challenges SET status='accepted',provider_message_id=$2,updated_at=now() WHERE id=$1 AND status='sending'`, id, messageID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return pgx.ErrNoRows
+	}
+	return nil
+}
+func (s *PostgresStore) MarkFailed(ctx context.Context, id string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE wallet_phone_otp_challenges SET status='failed',updated_at=now() WHERE id=$1 AND status='sending'`, id)
+	return err
+}
+
+func (s *PostgresStore) MarkUnknown(ctx context.Context, id, messageID string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE wallet_phone_otp_challenges SET status='unknown',provider_message_id=COALESCE(NULLIF($2,''),provider_message_id),updated_at=now() WHERE id=$1 AND status='sending'`, id, messageID)
+	return err
+}
+
+func (s *PostgresStore) VerifyChallenge(ctx context.Context, userID, phone, codeHash string, now time.Time) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var id, storedHash, currentStatus string
+	var attempts int
+	err = tx.QueryRow(ctx, `SELECT id,code_hash,attempts,status FROM wallet_phone_otp_challenges
+		WHERE user_id=$1 AND phone_e164=$2 AND status IN ('accepted','unknown','sending') AND consumed_at IS NULL AND expires_at>$3 AND attempts<5
+		ORDER BY created_at DESC LIMIT 1 FOR UPDATE`, userID, phone, now).Scan(&id, &storedHash, &attempts, &currentStatus)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrInvalidCode
+	}
+	if err != nil {
+		return err
+	}
+	if subtle.ConstantTimeCompare([]byte(storedHash), []byte(codeHash)) != 1 {
+		attempts++
+		status := currentStatus
+		if attempts >= 5 {
+			status = "locked"
+		}
+		if _, err = tx.Exec(ctx, `UPDATE wallet_phone_otp_challenges SET attempts=$2,status=$3,updated_at=now() WHERE id=$1`, id, attempts, status); err != nil {
+			return err
+		}
+		if err = tx.Commit(ctx); err != nil {
+			return err
+		}
+		return ErrInvalidCode
+	}
+	if _, err = tx.Exec(ctx, `UPDATE wallet_phone_otp_challenges SET attempts=attempts+1,consumed_at=$2,status='verified',updated_at=now() WHERE id=$1`, id, now); err != nil {
+		return err
+	}
+	var alreadyUsed bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM wallet_users WHERE phone_e164=$1 AND id<>$2)`, phone, userID).Scan(&alreadyUsed); err != nil {
+		return err
+	}
+	if alreadyUsed {
+		if _, err = tx.Exec(ctx, `UPDATE wallet_phone_otp_challenges SET status='locked',consumed_at=$2,updated_at=now() WHERE id=$1`, id, now); err != nil {
+			return err
+		}
+		if err = tx.Commit(ctx); err != nil {
+			return err
+		}
+		return ErrPhoneAlreadyInUse
+	}
+	_, err = tx.Exec(ctx, `UPDATE wallet_users SET phone_e164=$2,phone_verified_at=$3 WHERE id=$1`, userID, phone, now)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return ErrPhoneAlreadyInUse
+	}
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id,correlation_id)
+		VALUES($1,'auth.phone.verified','user',$1,$2)`, userID, id); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}

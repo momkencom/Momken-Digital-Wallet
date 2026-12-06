@@ -67,3 +67,26 @@ func TestLoadAcceptsDedicatedTransferKey(t *testing.T) {
 		t.Fatalf("unexpected transfer key config: %q", cfg.BlnkTransferAPIKey)
 	}
 }
+
+func TestLoadRejectsIncompleteWAMomkenOTPConfiguration(t *testing.T) {
+	t.Setenv("APP_DATABASE_URL", "postgres://wallet:secret@localhost/wallet?sslmode=disable")
+	t.Setenv("WA_MOMKEN_API_KEY", "momken_live_test")
+	t.Setenv("PHONE_OTP_HASH_SECRET", "")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected missing OTP HMAC secret to be rejected")
+	}
+}
+
+func TestLoadAcceptsWAMomkenOTPConfiguration(t *testing.T) {
+	t.Setenv("APP_DATABASE_URL", "postgres://wallet:secret@localhost/wallet?sslmode=disable")
+	t.Setenv("WA_MOMKEN_BASE_URL", "https://wa.momken.com")
+	t.Setenv("WA_MOMKEN_API_KEY", "momken_live_test")
+	t.Setenv("PHONE_OTP_HASH_SECRET", "0123456789abcdef0123456789abcdef")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.WAMomkenBaseURL != "https://wa.momken.com" || cfg.WAMomkenAPIKey != "momken_live_test" {
+		t.Fatalf("unexpected WhatsApp config: %+v", cfg)
+	}
+}

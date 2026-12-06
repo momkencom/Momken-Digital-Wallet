@@ -18,7 +18,7 @@ ALTER TABLE wallet_users
     DROP CONSTRAINT IF EXISTS wallet_users_phone_e164_format_check;
 ALTER TABLE wallet_users
     ADD CONSTRAINT wallet_users_phone_e164_format_check
-    CHECK (phone_e164 IS NULL OR phone_e164 ~ '^\+9677[0-9]{8}$');
+    CHECK (phone_e164 IS NULL OR phone_e164 ~ '^[+]9677[0-9]{8}$');
 ALTER TABLE wallet_users
     DROP CONSTRAINT IF EXISTS wallet_users_account_number_format_check;
 ALTER TABLE wallet_users
