@@ -71,3 +71,22 @@ side findings are suppressed. No per-currency balance certification, persistent 
 history, scheduled daily job, maker-checker approval, or corrective posting is enabled
 in this phase; those require complete source coverage, an approved schema migration,
 and a separate operational approval.
+
+## Phase 13D: persisted run history
+
+Administrators can persist a read-only preview as an immutable reconciliation run:
+
+- `POST /v1/admin/reconciliation/runs` creates a run and its findings atomically.
+- `GET /v1/admin/reconciliation/runs` returns the latest 50 runs with findings.
+- Each run records the initiating administrator, UTC creation time, source counts,
+  scope, completeness note, and finding references/codes.
+- The run creation is also recorded in `wallet_security_audit` in the same database
+  transaction. Database triggers reject updates and deletes to run and finding rows.
+- Migration `0010_reconciliation_runs.sql` must be reviewed and applied through the
+  approved deployment/migration process before these endpoints can persist or list
+  runs. It has deliberately not been applied by this implementation phase.
+
+Runs remain incomplete by design. The current extraction is bounded and covers only
+wallet transfers and synthetic funding. This history is not a financial close, a
+currency balance certification, or authorization to correct ledger records. No
+scheduler, automated correction, maker-checker approval, or ledger mutation is added.

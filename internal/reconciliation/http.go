@@ -13,27 +13,79 @@ import (
 type Handler struct {
 	auth    *auth.Service
 	preview *PreviewService
+	runs    *RunService
 }
 
 func NewHandler(a *auth.Service, p *PreviewService) http.Handler {
-	h := &Handler{auth: a, preview: p}
+	return NewHandlerWithRuns(a, p, nil)
+}
+func NewHandlerWithRuns(a *auth.Service, p *PreviewService, runs *RunService) http.Handler {
+	h := &Handler{auth: a, preview: p, runs: runs}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/admin/reconciliation/preview", h.get)
+	mux.HandleFunc("POST /v1/admin/reconciliation/runs", h.createRun)
+	mux.HandleFunc("GET /v1/admin/reconciliation/runs", h.listRuns)
 	return mux
 }
-func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) admin(w http.ResponseWriter, r *http.Request) (auth.User, bool) {
 	parts := strings.Fields(r.Header.Get("Authorization"))
 	if h.auth == nil || len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
 		http.Error(w, `{"error":"authentication required"}`, http.StatusUnauthorized)
-		return
+		return auth.User{}, false
 	}
 	u, err := h.auth.Authenticate(r.Context(), parts[1])
 	if err != nil {
 		http.Error(w, `{"error":"authentication required"}`, http.StatusUnauthorized)
-		return
+		return auth.User{}, false
 	}
 	if u.Role != "admin" {
 		http.Error(w, `{"error":"administrator role required"}`, http.StatusForbidden)
+		return auth.User{}, false
+	}
+	return u, true
+}
+func (h *Handler) createRun(w http.ResponseWriter, r *http.Request) {
+	u, ok := h.admin(w, r)
+	if !ok {
+		return
+	}
+	if h.runs == nil {
+		http.Error(w, `{"error":"run history unavailable"}`, http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 35*time.Second)
+	defer cancel()
+	run, err := h.runs.Create(ctx, u.ID)
+	if err != nil {
+		http.Error(w, `{"error":"reconciliation run unavailable"}`, http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(run)
+}
+func (h *Handler) listRuns(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.admin(w, r); !ok {
+		return
+	}
+	if h.runs == nil {
+		http.Error(w, `{"error":"run history unavailable"}`, http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	runs, err := h.runs.List(ctx, 50)
+	if err != nil {
+		http.Error(w, `{"error":"reconciliation history unavailable"}`, http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(runs)
+}
+func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.admin(w, r); !ok {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 35*time.Second)
