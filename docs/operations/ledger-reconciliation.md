@@ -169,3 +169,16 @@ The API can now host the bounded notification dispatch pool when explicitly enab
 Enabling dispatch requires a dedicated `BLNK_TRANSFER_API_KEY` because reconciliation routes and alert creation are only mounted with that integration, plus migrations 0010–0014 including the attempts table. Startup fails closed if these prerequisites or provider configuration are missing. Worker count and retry attempts are bounded; polling is every two seconds; shutdown is context-aware. Worker errors are logged without logging recipient addresses, message bodies, or credentials.
 
 The worker remains disabled by default in `.env.example`. This change does not apply migrations, change live environment variables, restart services, or send any external messages. Operators must first apply migrations 0010–0014 in the correct environment, configure provider secrets in its secret store, validate recipients and provider contracts, then explicitly enable delivery. There is not yet a dedicated metrics endpoint or a per-attempt admin API; delivery status remains available through the existing admin deliveries endpoint, with immutable attempt rows retained for operational investigation.
+
+### Phase 13I4 — notification operations and delivery observability
+
+Admin-only operational endpoints now include:
+
+- `GET /v1/admin/reconciliation/notifications/deliveries?status=failed&channel=whatsapp` — filter the bounded delivery list by status and/or channel.
+- `GET /v1/admin/reconciliation/notifications/deliveries/stats` — aggregate counts for pending, processing, sent, failed, dead-letter, and total.
+- `GET /v1/admin/reconciliation/notifications/deliveries/{id}/attempts` — immutable attempt history, newest first.
+- `POST /v1/admin/reconciliation/notifications/deliveries/{id}/retry` — expedite a delivery already in `failed` state by setting its next attempt time to now. This is audited transactionally.
+
+Manual retry intentionally does not reset the attempt counter or rewrite attempt history. Only `failed` items can be expedited; `dead_letter` items are not manually reactivated in this phase because doing so safely requires an explicit retry-generation model while preserving the unique immutable `(delivery_id, attempt_number)` history. The worker still enforces the configured maximum attempts. Provider message IDs and stable error codes are exposed in attempt records; credentials, recipient addresses, and message bodies are not included in the attempts response. All endpoints require an authenticated admin and return no-store responses.
+
+No database migration is required. No services were restarted and no notification delivery was triggered by this change.

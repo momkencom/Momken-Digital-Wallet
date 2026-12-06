@@ -98,3 +98,21 @@ func severityMeetsMinimum(actual, minimum AlertSeverity) bool {
 	rank := map[AlertSeverity]int{AlertCritical: 3, AlertHigh: 2, AlertMedium: 1}
 	return rank[actual] > 0 && rank[minimum] > 0 && rank[actual] >= rank[minimum]
 }
+
+type NotificationAttempt struct {
+	ID                int64     `json:"id"`
+	DeliveryID        string    `json:"delivery_id"`
+	AttemptNumber     int       `json:"attempt_number"`
+	Outcome           string    `json:"outcome"`
+	ProviderMessageID string    `json:"provider_message_id,omitempty"`
+	ErrorCode         string    `json:"error_code,omitempty"`
+	OccurredAt        time.Time `json:"occurred_at"`
+}
+type NotificationDeliveryStats struct {
+	Pending    int64 `json:"pending"`
+	Processing int64 `json:"processing"`
+	Sent       int64 `json:"sent"`
+	Failed     int64 `json:"failed"`
+	DeadLetter int64 `json:"dead_letter"`
+	Total      int64 `json:"total"`
+}

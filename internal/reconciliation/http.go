@@ -60,6 +60,9 @@ func NewHandlerWithNotifications(a *auth.Service, p *PreviewService, runs *RunSe
 	mux.HandleFunc("POST /v1/admin/reconciliation/notifications/recipients/{id}/disable", h.disableNotificationRecipient)
 	mux.HandleFunc("POST /v1/admin/reconciliation/notifications/recipients/{id}/enable", h.enableNotificationRecipient)
 	mux.HandleFunc("GET /v1/admin/reconciliation/notifications/deliveries", h.listNotificationDeliveries)
+	mux.HandleFunc("GET /v1/admin/reconciliation/notifications/deliveries/stats", h.notificationDeliveryStats)
+	mux.HandleFunc("GET /v1/admin/reconciliation/notifications/deliveries/{id}/attempts", h.listNotificationAttempts)
+	mux.HandleFunc("POST /v1/admin/reconciliation/notifications/deliveries/{id}/retry", h.retryNotificationDelivery)
 	return mux
 }
 func (h *Handler) admin(w http.ResponseWriter, r *http.Request) (auth.User, bool) {
@@ -378,6 +381,11 @@ func (h *Handler) listNotificationDeliveries(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	status := strings.TrimSpace(r.URL.Query().Get("status"))
+	channel := strings.TrimSpace(r.URL.Query().Get("channel"))
+	if channel != "" && channel != "whatsapp" && channel != "email" && channel != "webhook" {
+		http.Error(w, `{"error":"invalid delivery channel"}`, http.StatusBadRequest)
+		return
+	}
 	switch status {
 	case "", "pending", "processing", "sent", "failed", "dead_letter":
 	default:
@@ -386,7 +394,7 @@ func (h *Handler) listNotificationDeliveries(w http.ResponseWriter, r *http.Requ
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	items, err := h.notifications.ListDeliveries(ctx, status, 100)
+	items, err := h.notifications.ListDeliveries(ctx, status, channel, 100)
 	if err != nil {
 		http.Error(w, `{"error":"delivery history unavailable"}`, http.StatusBadGateway)
 		return
@@ -417,4 +425,65 @@ func (h *Handler) enableNotificationRecipient(w http.ResponseWriter, r *http.Req
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) notificationDeliveryStats(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.admin(w, r); !ok {
+		return
+	}
+	if h.notifications == nil {
+		http.Error(w, `{"error":"notification store unavailable"}`, http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	stats, err := h.notifications.DeliveryStats(ctx)
+	if err != nil {
+		http.Error(w, `{"error":"delivery statistics unavailable"}`, http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(stats)
+}
+func (h *Handler) listNotificationAttempts(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.admin(w, r); !ok {
+		return
+	}
+	if h.notifications == nil {
+		http.Error(w, `{"error":"notification store unavailable"}`, http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	items, err := h.notifications.ListAttempts(ctx, r.PathValue("id"), 100)
+	if err != nil {
+		http.Error(w, `{"error":"delivery attempts unavailable"}`, http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(items)
+}
+func (h *Handler) retryNotificationDelivery(w http.ResponseWriter, r *http.Request) {
+	u, ok := h.admin(w, r)
+	if !ok {
+		return
+	}
+	if h.notifications == nil {
+		http.Error(w, `{"error":"notification store unavailable"}`, http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	err := h.notifications.RetryDelivery(ctx, r.PathValue("id"), u.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		http.Error(w, `{"error":"only failed deliveries can be manually retried"}`, http.StatusConflict)
+		return
+	}
+	if err != nil {
+		http.Error(w, `{"error":"delivery could not be retried"}`, http.StatusBadGateway)
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
 }
