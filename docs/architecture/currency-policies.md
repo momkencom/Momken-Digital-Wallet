@@ -16,3 +16,6 @@ Do not approve a policy by guessing currency decimal conventions. A controlled o
 ## Scope boundary
 
 This phase adds the schema and application policy lookup contract. It does not expose a transfer HTTP endpoint, activate any currency policy, apply migrations to a live database, or create/fund Blnk accounts. Synthetic funding is a separate follow-on sub-phase and must remain development-only.
+
+
+Synthetic development funding is implemented as a separate admin-only path; see `synthetic-funding.md`. It requires a pre-funded, explicitly marked Blnk General Ledger source balance and an approved currency policy.

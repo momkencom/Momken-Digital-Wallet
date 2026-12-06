@@ -90,3 +90,10 @@ The bootstrap command refuses to run once any user exists. Do not expose its pas
 ## Safety
 
 All development transactions must be synthetic. Never use customer funds, production credentials, production provider endpoints, or live payment rails in this environment. Do not expose database or Redis ports publicly. API and Blnk ports bind to loopback by default.
+
+
+## Synthetic funding (development only)
+
+Synthetic funding is disabled by default. To enable it in an isolated development deployment, set `APP_ENV=development`, `SYNTHETIC_FUNDING_ENABLED=true`, and configure a dedicated `BLNK_SYNTHETIC_FUNDING_API_KEY` scoped only for transaction writes and balance reads. Configure `BLNK_SYNTHETIC_LEDGER_ID` to the same development ledger used by customer wallets and set one dedicated source balance ID for each of YER, SAR and USD. Each source must be a Blnk General Ledger balance with an `@` indicator and metadata `synthetic_source=true`, `environment=development`; it must already hold synthetic test funds. The funding path verifies both source and destination balances against Blnk and always posts with overdraft disabled. Never enable this flag in production.
+
+Apply application migrations in order through `0006_synthetic_funding.sql` before enabling the endpoint. The endpoint is admin-only and requires a currently approved currency policy. Do not create or seed any real-money balance as part of development setup.

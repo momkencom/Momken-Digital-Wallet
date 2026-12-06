@@ -4,17 +4,23 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 )
 
 type Config struct {
-	HTTPAddress            string
-	AppDatabaseURL         string
-	RedisAddress           string
-	RedisPassword          string
-	RedisDB                int
-	BlnkBaseURL            string
-	BlnkCustomerLedgerID   string
-	BlnkProvisioningAPIKey string
+	HTTPAddress                 string
+	AppDatabaseURL              string
+	RedisAddress                string
+	RedisPassword               string
+	RedisDB                     int
+	BlnkBaseURL                 string
+	BlnkCustomerLedgerID        string
+	BlnkProvisioningAPIKey      string
+	AppEnvironment              string
+	SyntheticFundingEnabled     bool
+	BlnkSyntheticFundingAPIKey  string
+	BlnkSyntheticLedgerID       string
+	BlnkSyntheticSourceBalances map[string]string
 }
 
 func Load() (Config, error) {
@@ -22,28 +28,55 @@ func Load() (Config, error) {
 	if err != nil || redisDB < 0 {
 		return Config{}, fmt.Errorf("REDIS_DB must be a non-negative integer")
 	}
+	syntheticEnabled, err := strconv.ParseBool(env("SYNTHETIC_FUNDING_ENABLED", "false"))
+	if err != nil {
+		return Config{}, fmt.Errorf("SYNTHETIC_FUNDING_ENABLED must be a boolean")
+	}
 	cfg := Config{
-		HTTPAddress:            env("HTTP_ADDRESS", ":8080"),
-		AppDatabaseURL:         os.Getenv("APP_DATABASE_URL"),
-		RedisAddress:           env("REDIS_ADDRESS", "redis:6379"),
-		RedisPassword:          os.Getenv("REDIS_PASSWORD"),
-		RedisDB:                redisDB,
-		BlnkBaseURL:            os.Getenv("BLNK_BASE_URL"),
-		BlnkCustomerLedgerID:   os.Getenv("BLNK_CUSTOMER_LEDGER_ID"),
-		BlnkProvisioningAPIKey: os.Getenv("BLNK_PROVISIONING_API_KEY"),
+		HTTPAddress:                 env("HTTP_ADDRESS", ":8080"),
+		AppDatabaseURL:              os.Getenv("APP_DATABASE_URL"),
+		RedisAddress:                env("REDIS_ADDRESS", "redis:6379"),
+		RedisPassword:               os.Getenv("REDIS_PASSWORD"),
+		RedisDB:                     redisDB,
+		BlnkBaseURL:                 os.Getenv("BLNK_BASE_URL"),
+		BlnkCustomerLedgerID:        os.Getenv("BLNK_CUSTOMER_LEDGER_ID"),
+		BlnkProvisioningAPIKey:      os.Getenv("BLNK_PROVISIONING_API_KEY"),
+		AppEnvironment:              env("APP_ENV", "production"),
+		SyntheticFundingEnabled:     syntheticEnabled,
+		BlnkSyntheticFundingAPIKey:  os.Getenv("BLNK_SYNTHETIC_FUNDING_API_KEY"),
+		BlnkSyntheticLedgerID:       os.Getenv("BLNK_SYNTHETIC_LEDGER_ID"),
+		BlnkSyntheticSourceBalances: map[string]string{"YER": os.Getenv("BLNK_SYNTHETIC_SOURCE_YER"), "SAR": os.Getenv("BLNK_SYNTHETIC_SOURCE_SAR"), "USD": os.Getenv("BLNK_SYNTHETIC_SOURCE_USD")},
 	}
 	if cfg.AppDatabaseURL == "" {
 		return Config{}, fmt.Errorf("APP_DATABASE_URL is required")
 	}
-	blnkValues := []string{cfg.BlnkBaseURL, cfg.BlnkCustomerLedgerID, cfg.BlnkProvisioningAPIKey}
-	present := 0
-	for _, value := range blnkValues {
-		if value != "" {
-			present++
-		}
+	if (cfg.BlnkBaseURL == "") != (cfg.BlnkCustomerLedgerID == "") {
+		return Config{}, fmt.Errorf("BLNK_BASE_URL and BLNK_CUSTOMER_LEDGER_ID must be configured together")
 	}
-	if present != 0 && present != len(blnkValues) {
-		return Config{}, fmt.Errorf("BLNK_BASE_URL, BLNK_CUSTOMER_LEDGER_ID, and BLNK_PROVISIONING_API_KEY must be configured together")
+	if cfg.BlnkProvisioningAPIKey != "" && cfg.BlnkBaseURL == "" {
+		return Config{}, fmt.Errorf("BLNK_PROVISIONING_API_KEY requires BLNK_BASE_URL and BLNK_CUSTOMER_LEDGER_ID")
+	}
+	if cfg.AppEnvironment != "development" && cfg.AppEnvironment != "test" && cfg.AppEnvironment != "production" {
+		return Config{}, fmt.Errorf("APP_ENV must be development, test, or production")
+	}
+	if cfg.SyntheticFundingEnabled {
+		if cfg.AppEnvironment != "development" {
+			return Config{}, fmt.Errorf("synthetic funding is permitted only when APP_ENV=development")
+		}
+		if cfg.BlnkBaseURL == "" || cfg.BlnkCustomerLedgerID == "" || cfg.BlnkSyntheticFundingAPIKey == "" || cfg.BlnkSyntheticLedgerID == "" {
+			return Config{}, fmt.Errorf("synthetic funding requires Blnk URL, customer ledger, synthetic ledger, and a separate scoped funding key")
+		}
+		if cfg.BlnkSyntheticFundingAPIKey == cfg.BlnkProvisioningAPIKey {
+			return Config{}, fmt.Errorf("synthetic funding requires a separate Blnk API key from provisioning")
+		}
+		if cfg.BlnkSyntheticLedgerID != cfg.BlnkCustomerLedgerID {
+			return Config{}, fmt.Errorf("synthetic funding ledger must match the development customer ledger")
+		}
+		for currency, balanceID := range cfg.BlnkSyntheticSourceBalances {
+			if strings.TrimSpace(balanceID) == "" || balanceID != strings.TrimSpace(balanceID) {
+				return Config{}, fmt.Errorf("synthetic source balance for %s is required", currency)
+			}
+		}
 	}
 	return cfg, nil
 }

@@ -18,6 +18,8 @@ import (
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/ledger"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/platform/config"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/platform/httpserver"
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/syntheticfunding"
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/transfers"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/wallets"
 )
 
@@ -56,6 +58,23 @@ func main() {
 	mux.Handle("/v1/wallets", wallets.NewProvisioningHandler(authService, provisioningService))
 	mux.Handle("/v1/wallets/", wallets.NewProvisioningHandler(authService, provisioningService))
 	mux.Handle("/v1/auth/", auth.NewHandler(authService))
+	if cfg.SyntheticFundingEnabled {
+		fundingURL, parseErr := url.Parse(cfg.BlnkBaseURL)
+		if parseErr != nil {
+			log.Fatalf("parse synthetic Blnk URL: %v", parseErr)
+		}
+		fundingLedger, clientErr := ledger.NewClient(fundingURL, cfg.BlnkSyntheticFundingAPIKey)
+		if clientErr != nil {
+			log.Fatalf("configure synthetic funding ledger client: %v", clientErr)
+		}
+		fundingService := syntheticfunding.NewService(
+			syntheticfunding.NewPostgresStore(db), fundingLedger,
+			syntheticfunding.NewPostgresWalletResolver(db, cfg.BlnkSyntheticLedgerID),
+			transfers.NewPostgresPolicyProvider(db),
+			syntheticfunding.Settings{Enabled: true, LedgerID: cfg.BlnkSyntheticLedgerID, SourceBalances: cfg.BlnkSyntheticSourceBalances},
+		)
+		mux.Handle("/v1/admin/synthetic-fundings", syntheticfunding.NewHandler(authService, fundingService))
+	}
 	server := &http.Server{Addr: cfg.HTTPAddress, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		log.Printf("API listening on %s", cfg.HTTPAddress)

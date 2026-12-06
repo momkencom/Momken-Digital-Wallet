@@ -25,6 +25,7 @@ type TransactionRequest struct {
 	Source        string
 	Destination   string
 	Description   string
+	MetaData      blnkgo.MetaData
 }
 
 func NewClient(baseURL *url.URL, apiKey string) (*Client, error) {
@@ -120,6 +121,7 @@ func (c *Client) CreateTransaction(input TransactionRequest) (*blnkgo.Transactio
 			Source:        input.Source,
 			Destination:   input.Destination,
 			Description:   input.Description,
+			MetaData:      input.MetaData,
 			SkipQueue:     false,
 		},
 		AllowOverdraft: false,
