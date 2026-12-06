@@ -31,12 +31,12 @@ services:
 
   redis:
     image: redis:7.2-alpine
-    command: ["sh", "-c", "redis-server --appendonly yes --requirepass \"$$${REDIS_PASSWORD}\""]
+    command: ["sh", "-c", "redis-server --appendonly yes --requirepass \"$REDIS_PASSWORD\""]
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
     volumes: [redis_data:/data]
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -a \"$$${REDIS_PASSWORD}\" ping | grep -q PONG"]
+      test: ["CMD-SHELL", "redis-cli -a \"$REDIS_PASSWORD\" ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -85,11 +85,6 @@ services:
       app-postgres: {condition: service_healthy}
       redis: {condition: service_healthy}
     ports: ["127.0.0.1:8080:8080"]
-    healthcheck:
-      test: ["CMD", "/wallet-api"]
-      interval: 10s
-      timeout: 3s
-      retries: 3
     restart: unless-stopped
 
 volumes:
