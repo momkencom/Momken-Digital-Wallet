@@ -25,7 +25,7 @@ func (s *PostgresRunStore) SaveRun(ctx context.Context, run SavedRun) (SavedRun,
 		return SavedRun{}, err
 	}
 	for _, f := range run.Findings {
-		_, err = tx.Exec(ctx, `INSERT INTO wallet_reconciliation_findings(run_id,reference,finding) VALUES($1,$2,$3)`, run.ID, f.Reference, string(f.Finding))
+		_, err = tx.Exec(ctx, `INSERT INTO wallet_reconciliation_findings(run_id,reference,finding,currency,status) VALUES($1,$2,$3,$4,$5)`, run.ID, f.Reference, string(f.Finding), f.Currency, f.Status)
 		if err != nil {
 			return SavedRun{}, err
 		}
@@ -61,13 +61,13 @@ func (s *PostgresRunStore) ListRuns(ctx context.Context, limit int) ([]SavedRun,
 		return nil, err
 	}
 	for i := range runs {
-		fs, e := s.pool.Query(ctx, `SELECT reference,finding FROM wallet_reconciliation_findings WHERE run_id=$1 ORDER BY reference,finding`, runs[i].ID)
+		fs, e := s.pool.Query(ctx, `SELECT reference,finding,currency,status FROM wallet_reconciliation_findings WHERE run_id=$1 ORDER BY reference,finding`, runs[i].ID)
 		if e != nil {
 			return nil, e
 		}
 		for fs.Next() {
 			var f Result
-			if e = fs.Scan(&f.Reference, &f.Finding); e != nil {
+			if e = fs.Scan(&f.Reference, &f.Finding, &f.Currency, &f.Status); e != nil {
 				fs.Close()
 				return nil, e
 			}

@@ -25,6 +25,8 @@ func NewHandlerWithRuns(a *auth.Service, p *PreviewService, runs *RunService) ht
 	mux.HandleFunc("GET /v1/admin/reconciliation/preview", h.get)
 	mux.HandleFunc("POST /v1/admin/reconciliation/runs", h.createRun)
 	mux.HandleFunc("GET /v1/admin/reconciliation/runs", h.listRuns)
+	mux.HandleFunc("GET /v1/admin/reconciliation/reports/daily", h.dailyReport)
+	mux.HandleFunc("GET /v1/admin/reconciliation/reports/compare", h.compareRuns)
 	return mux
 }
 func (h *Handler) admin(w http.ResponseWriter, r *http.Request) (auth.User, bool) {
@@ -106,4 +108,65 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(result)
+}
+
+func (h *Handler) dailyReport(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.admin(w, r); !ok {
+		return
+	}
+	if h.runs == nil {
+		http.Error(w, `{"error":"run history unavailable"}`, http.StatusServiceUnavailable)
+		return
+	}
+	date, err := time.Parse("2006-01-02", r.URL.Query().Get("date"))
+	if err != nil {
+		http.Error(w, `{"error":"date must use YYYY-MM-DD"}`, http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	runs, err := h.runs.List(ctx, 100)
+	if err != nil {
+		http.Error(w, `{"error":"reconciliation history unavailable"}`, http.StatusBadGateway)
+		return
+	}
+	report := BuildDailyReport(runs, date)
+	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.Query().Get("format") == "csv" {
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("Content-Disposition", `attachment; filename="momken-reconciliation-daily.csv"`)
+		_ = WriteDailyCSV(w, report)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(report)
+}
+func (h *Handler) compareRuns(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.admin(w, r); !ok {
+		return
+	}
+	if h.runs == nil {
+		http.Error(w, `{"error":"run history unavailable"}`, http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	runs, err := h.runs.List(ctx, 100)
+	if err != nil {
+		http.Error(w, `{"error":"reconciliation history unavailable"}`, http.StatusBadGateway)
+		return
+	}
+	byID := make(map[string]SavedRun, len(runs))
+	for _, run := range runs {
+		byID[run.ID] = run
+	}
+	before, ok1 := byID[r.URL.Query().Get("from_run_id")]
+	after, ok2 := byID[r.URL.Query().Get("to_run_id")]
+	if !ok1 || !ok2 {
+		http.Error(w, `{"error":"both run IDs must identify retained runs"}`, http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(CompareRuns(before, after))
 }

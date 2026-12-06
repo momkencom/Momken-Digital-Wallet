@@ -48,6 +48,8 @@ type LedgerRecord struct {
 type Result struct {
 	Reference string  `json:"reference"`
 	Finding   Finding `json:"finding"`
+	Currency  string  `json:"currency,omitempty"`
+	Status    string  `json:"status,omitempty"`
 }
 
 // Match compares one complete application extract with one complete ledger
@@ -87,44 +89,46 @@ func Match(application []Record, ledger []LedgerRecord) []Result {
 	sort.Strings(ordered)
 
 	results := append([]Result(nil), invalid...)
-	add := func(ref string, finding Finding) { results = append(results, Result{Reference: ref, Finding: finding}) }
+	add := func(ref string, finding Finding, currency, status string) {
+		results = append(results, Result{Reference: ref, Finding: finding, Currency: strings.ToUpper(strings.TrimSpace(currency)), Status: strings.ToLower(strings.TrimSpace(status))})
+	}
 	for _, ref := range ordered {
 		apps, ledgers := appByRef[ref], ledgerByRef[ref]
 		switch {
 		case len(apps) > 1:
-			add(ref, FindingDuplicateApplication)
+			add(ref, FindingDuplicateApplication, apps[0].Currency, apps[0].Status)
 			continue
 		case len(ledgers) > 1:
-			add(ref, FindingDuplicateLedger)
+			add(ref, FindingDuplicateLedger, ledgers[0].Currency, ledgers[0].Status)
 			continue
 		case len(apps) == 0:
-			add(ref, FindingMissingApplication)
+			add(ref, FindingMissingApplication, ledgers[0].Currency, ledgers[0].Status)
 			continue
 		case len(ledgers) == 0:
-			add(ref, FindingMissingLedger)
+			add(ref, FindingMissingLedger, apps[0].Currency, apps[0].Status)
 			continue
 		}
 		a, b := apps[0], ledgers[0]
 		if !validInteger(a.Amount) || !validInteger(b.Amount) {
-			add(ref, FindingInvalidAmount)
+			add(ref, FindingInvalidAmount, a.Currency, a.Status)
 		}
 		if !sameInteger(a.Amount, b.Amount) {
-			add(ref, FindingAmountMismatch)
+			add(ref, FindingAmountMismatch, a.Currency, a.Status)
 		}
 		if a.Precision != b.Precision {
-			add(ref, FindingPrecisionMismatch)
+			add(ref, FindingPrecisionMismatch, a.Currency, a.Status)
 		}
 		if !strings.EqualFold(strings.TrimSpace(a.Currency), strings.TrimSpace(b.Currency)) {
-			add(ref, FindingCurrencyMismatch)
+			add(ref, FindingCurrencyMismatch, a.Currency, a.Status)
 		}
 		if a.Source != b.Source {
-			add(ref, FindingSourceMismatch)
+			add(ref, FindingSourceMismatch, a.Currency, a.Status)
 		}
 		if a.Destination != b.Destination {
-			add(ref, FindingDestinationMismatch)
+			add(ref, FindingDestinationMismatch, a.Currency, a.Status)
 		}
 		if !strings.EqualFold(strings.TrimSpace(a.Status), strings.TrimSpace(b.Status)) {
-			add(ref, FindingStatusMismatch)
+			add(ref, FindingStatusMismatch, a.Currency, a.Status)
 		}
 	}
 	return results

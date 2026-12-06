@@ -90,3 +90,11 @@ Runs remain incomplete by design. The current extraction is bounded and covers o
 wallet transfers and synthetic funding. This history is not a financial close, a
 currency balance certification, or authorization to correct ledger records. No
 scheduler, automated correction, maker-checker approval, or ledger mutation is added.
+
+## Daily reports and run comparisons (Phase 13E)
+
+- `GET /v1/admin/reconciliation/reports/daily?date=YYYY-MM-DD` aggregates persisted findings from the retained run-history window by currency, finding code, and application status. Add `&format=csv` for a CSV export; the default response is JSON.
+- `GET /v1/admin/reconciliation/reports/compare?from_run_id=<id>&to_run_id=<id>` compares finding keys between two retained snapshots and reports added, resolved, and unchanged findings.
+- Both endpoints require an administrator bearer token and are read-only. They do not trigger a reconciliation run, schedule jobs, or mutate the ledger.
+- The daily report currently aggregates at most the latest 100 retained runs returned by the history API. An empty day is marked incomplete; any partial run also makes the daily report incomplete. Currency/status dimensions are stored by migration `0011_reconciliation_finding_dimensions.sql`; apply migrations 0010 and 0011 before using persisted report endpoints on a deployed database.
+- Scope remains `wallet_transfers_and_synthetic_funding`; these reports are operational diagnostics, not a complete ledger reconciliation, settlement report, or financial-close certificate. Scheduled execution is intentionally not enabled in this phase.

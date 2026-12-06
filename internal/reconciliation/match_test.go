@@ -81,3 +81,10 @@ func TestWriteCSVContainsOnlyReferenceAndFinding(t *testing.T) {
 		t.Fatalf("unexpected CSV: %q", out.String())
 	}
 }
+
+func TestMatchCarriesCurrencyAndStatusIntoFinding(t *testing.T) {
+	result := Match([]Record{{Reference: "wallet-a", Amount: "1", Precision: 2, Currency: "yer", Status: "APPLIED"}}, nil)
+	if len(result) != 1 || result[0].Currency != "YER" || result[0].Status != "applied" {
+		t.Fatalf("finding dimensions missing or not normalized: %#v", result)
+	}
+}
