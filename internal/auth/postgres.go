@@ -12,37 +12,42 @@ import (
 type PostgresStore struct{ pool *pgxpool.Pool }
 
 func NewPostgresStore(pool *pgxpool.Pool) *PostgresStore { return &PostgresStore{pool: pool} }
-func (s *PostgresStore) CreateUserWithSession(ctx context.Context, u User, session Session) error {
+func (s *PostgresStore) CreateUserWithSession(ctx context.Context, u User, session Session) (User, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return err
+		return User{}, err
 	}
 	defer tx.Rollback(ctx)
-	_, err = tx.Exec(ctx, `INSERT INTO wallet_users(id,email,password_hash,role,status,created_at) VALUES($1,$2,$3,$4,$5,$6)`, u.ID, u.Email, u.PasswordHash, u.Role, u.Status, u.CreatedAt)
+	err = tx.QueryRow(ctx, `INSERT INTO wallet_users(id,email,password_hash,role,status,created_at)
+		VALUES($1,$2,$3,$4,$5,$6) RETURNING account_number`, u.ID, u.Email, u.PasswordHash, u.Role, u.Status, u.CreatedAt).Scan(&u.AccountNumber)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "wallet_users_email_lower_unique" {
-		return ErrEmailAlreadyRegistered
+		return User{}, ErrEmailAlreadyRegistered
 	}
 	if err != nil {
-		return err
+		return User{}, err
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO wallet_auth_sessions(token_hash,user_id,expires_at) VALUES($1,$2,$3)`, session.TokenHash, session.UserID, session.ExpiresAt); err != nil {
-		return err
+		return User{}, err
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id) VALUES($1,'auth.register','user',$1)`, u.ID); err != nil {
-		return err
+		return User{}, err
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return User{}, err
+	}
+	return u, nil
 }
+
 func (s *PostgresStore) UserByEmail(ctx context.Context, email string) (User, error) {
-	return scanUser(s.pool.QueryRow(ctx, `SELECT id,email,password_hash,role,status,created_at FROM wallet_users WHERE lower(email)=$1`, email))
+	return scanUser(s.pool.QueryRow(ctx, `SELECT id,email,password_hash,role,status,created_at,account_number FROM wallet_users WHERE lower(email)=$1`, email))
 }
 func (s *PostgresStore) UserByID(ctx context.Context, id string) (User, error) {
-	return scanUser(s.pool.QueryRow(ctx, `SELECT id,email,password_hash,role,status,created_at FROM wallet_users WHERE id=$1`, id))
+	return scanUser(s.pool.QueryRow(ctx, `SELECT id,email,password_hash,role,status,created_at,account_number FROM wallet_users WHERE id=$1`, id))
 }
 func scanUser(row pgx.Row) (User, error) {
 	var u User
-	err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Role, &u.Status, &u.CreatedAt)
+	err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Role, &u.Status, &u.CreatedAt, &u.AccountNumber)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrInvalidCredentials
 	}

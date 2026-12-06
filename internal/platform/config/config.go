@@ -16,6 +16,7 @@ type Config struct {
 	BlnkBaseURL                 string
 	BlnkCustomerLedgerID        string
 	BlnkProvisioningAPIKey      string
+	BlnkTransferAPIKey          string
 	AppEnvironment              string
 	SyntheticFundingEnabled     bool
 	BlnkSyntheticFundingAPIKey  string
@@ -41,6 +42,7 @@ func Load() (Config, error) {
 		BlnkBaseURL:                 os.Getenv("BLNK_BASE_URL"),
 		BlnkCustomerLedgerID:        os.Getenv("BLNK_CUSTOMER_LEDGER_ID"),
 		BlnkProvisioningAPIKey:      os.Getenv("BLNK_PROVISIONING_API_KEY"),
+		BlnkTransferAPIKey:          os.Getenv("BLNK_TRANSFER_API_KEY"),
 		AppEnvironment:              env("APP_ENV", "production"),
 		SyntheticFundingEnabled:     syntheticEnabled,
 		BlnkSyntheticFundingAPIKey:  os.Getenv("BLNK_SYNTHETIC_FUNDING_API_KEY"),
@@ -53,8 +55,11 @@ func Load() (Config, error) {
 	if (cfg.BlnkBaseURL == "") != (cfg.BlnkCustomerLedgerID == "") {
 		return Config{}, fmt.Errorf("BLNK_BASE_URL and BLNK_CUSTOMER_LEDGER_ID must be configured together")
 	}
-	if cfg.BlnkProvisioningAPIKey != "" && cfg.BlnkBaseURL == "" {
-		return Config{}, fmt.Errorf("BLNK_PROVISIONING_API_KEY requires BLNK_BASE_URL and BLNK_CUSTOMER_LEDGER_ID")
+	if (cfg.BlnkProvisioningAPIKey != "" || cfg.BlnkTransferAPIKey != "") && cfg.BlnkBaseURL == "" {
+		return Config{}, fmt.Errorf("Blnk API keys require BLNK_BASE_URL and BLNK_CUSTOMER_LEDGER_ID")
+	}
+	if cfg.BlnkTransferAPIKey != "" && (cfg.BlnkTransferAPIKey == cfg.BlnkProvisioningAPIKey || cfg.BlnkTransferAPIKey == cfg.BlnkSyntheticFundingAPIKey) {
+		return Config{}, fmt.Errorf("wallet transfers require a dedicated Blnk API key")
 	}
 	if cfg.AppEnvironment != "development" && cfg.AppEnvironment != "test" && cfg.AppEnvironment != "production" {
 		return Config{}, fmt.Errorf("APP_ENV must be development, test, or production")

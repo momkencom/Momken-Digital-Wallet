@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math/big"
 	"strings"
+	"time"
 
 	blnkgo "github.com/blnkfinance/blnk-go"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/ledger"
@@ -66,6 +67,7 @@ type Store interface {
 type Ledger interface {
 	CreateTransaction(ledger.TransactionRequest) (*blnkgo.Transaction, error)
 	GetTransactionByReference(string) (*blnkgo.Transaction, error)
+	CommitInflight(string, string) (*blnkgo.Transaction, error)
 }
 
 type Policy struct {
@@ -150,40 +152,97 @@ func (s *Service) Transfer(ctx context.Context, req Request) (Transfer, error) {
 		case StatusPending, StatusApplied, StatusRejected:
 			return reserved, nil
 		case StatusInitiating, StatusUnknown:
-			if txn, lookupErr := s.ledger.GetTransactionByReference(reserved.Reference); lookupErr == nil && txn != nil {
-				return s.persistLedgerResult(ctx, reserved, txn)
+			committed, commitLookupErr := s.ledger.GetTransactionByReference(reserved.Reference + "_commit")
+			if commitLookupErr == nil && committed != nil && strings.EqualFold(string(committed.Status), "APPLIED") {
+				return s.persistLedgerResult(ctx, reserved, committed)
 			}
+			txn, lookupErr := s.ledger.GetTransactionByReference(reserved.Reference)
+			if lookupErr != nil || txn == nil {
+				_ = s.store.Update(ctx, reserved.ID, StatusUnknown, "")
+				return unknownTransfer(reserved), fmt.Errorf("%w: %v", ErrOutcomeUnknown, lookupErr)
+			}
+			if strings.EqualFold(string(txn.Status), "INFLIGHT") {
+				return s.commitHeldTransfer(ctx, reserved, txn)
+			}
+			if strings.EqualFold(string(txn.Status), "QUEUED") {
+				_ = s.store.Update(ctx, reserved.ID, StatusUnknown, txn.TransactionID)
+				return unknownTransfer(reserved), ErrOutcomeUnknown
+			}
+			return s.persistLedgerResult(ctx, reserved, txn)
 		default:
 			return reserved, nil
 		}
 	}
 
+	expiresAt := time.Now().UTC().Add(15 * time.Minute)
 	txn, err := s.ledger.CreateTransaction(ledger.TransactionRequest{
 		PreciseAmount: new(big.Int).Set(req.Amount), Precision: reserved.Precision,
 		Currency: reserved.Currency, Reference: reserved.Reference,
 		Source: reserved.SourceBalanceID, Destination: reserved.DestinationBalanceID, Description: reserved.Description,
+		MetaData:           blnkgo.MetaData{"momken_transfer_id": reserved.ID, "currency_policy_version": reserved.CurrencyPolicyVersion},
+		InflightExpiryDate: &expiresAt,
 	})
 	if err != nil {
 		txn, err = s.ledger.GetTransactionByReference(reserved.Reference)
 		if err != nil || txn == nil {
 			_ = s.store.Update(ctx, reserved.ID, StatusUnknown, "")
-			return Transfer{}, fmt.Errorf("%w: %v", ErrOutcomeUnknown, err)
+			return unknownTransfer(reserved), fmt.Errorf("%w: %v", ErrOutcomeUnknown, err)
 		}
 	}
 	if txn == nil {
 		_ = s.store.Update(ctx, reserved.ID, StatusUnknown, "")
-		return Transfer{}, ErrOutcomeUnknown
+		return unknownTransfer(reserved), ErrOutcomeUnknown
+	}
+	if strings.EqualFold(string(txn.Status), "INFLIGHT") {
+		return s.commitHeldTransfer(ctx, reserved, txn)
+	}
+	if strings.EqualFold(string(txn.Status), "QUEUED") {
+		_ = s.store.Update(ctx, reserved.ID, StatusUnknown, txn.TransactionID)
+		return unknownTransfer(reserved), ErrOutcomeUnknown
 	}
 	return s.persistLedgerResult(ctx, reserved, txn)
+}
+
+func (s *Service) commitHeldTransfer(ctx context.Context, transfer Transfer, held *blnkgo.Transaction) (Transfer, error) {
+	if strings.TrimSpace(held.TransactionID) == "" {
+		_ = s.store.Update(ctx, transfer.ID, StatusUnknown, "")
+		return unknownTransfer(transfer), ErrOutcomeUnknown
+	}
+	committed, err := s.ledger.CommitInflight(held.TransactionID, transfer.Reference+"_commit")
+	if err != nil || committed == nil {
+		latest, lookupErr := s.ledger.GetTransactionByReference(transfer.Reference + "_commit")
+		if lookupErr == nil && latest != nil && strings.EqualFold(string(latest.Status), "APPLIED") {
+			return s.persistLedgerResult(ctx, transfer, latest)
+		}
+		latest, lookupErr = s.ledger.GetTransactionByReference(transfer.Reference)
+		if lookupErr == nil && latest != nil && strings.EqualFold(string(latest.Status), "APPLIED") {
+			return s.persistLedgerResult(ctx, transfer, latest)
+		}
+		_ = s.store.Update(ctx, transfer.ID, StatusUnknown, held.TransactionID)
+		transfer.BlnkTransactionID = held.TransactionID
+		return unknownTransfer(transfer), fmt.Errorf("%w: commit result requires reconciliation", ErrOutcomeUnknown)
+	}
+	status := strings.ToUpper(string(committed.Status))
+	if status != "APPLIED" && status != "REJECTED" && status != "VOID" {
+		_ = s.store.Update(ctx, transfer.ID, StatusUnknown, committed.TransactionID)
+		return unknownTransfer(transfer), ErrOutcomeUnknown
+	}
+	return s.persistLedgerResult(ctx, transfer, committed)
 }
 
 func (s *Service) persistLedgerResult(ctx context.Context, transfer Transfer, txn *blnkgo.Transaction) (Transfer, error) {
 	status := mapLedgerStatus(string(txn.Status))
 	if err := s.store.Update(ctx, transfer.ID, status, txn.TransactionID); err != nil {
-		return Transfer{}, fmt.Errorf("persist ledger result: %w", err)
+		transfer.Status = StatusUnknown
+		return transfer, fmt.Errorf("persist ledger result: %w", err)
 	}
 	transfer.Status, transfer.BlnkTransactionID = status, txn.TransactionID
 	return transfer, nil
+}
+
+func unknownTransfer(transfer Transfer) Transfer {
+	transfer.Status = StatusUnknown
+	return transfer
 }
 
 func mapLedgerStatus(status string) string {
@@ -192,8 +251,10 @@ func mapLedgerStatus(status string) string {
 		return StatusApplied
 	case "REJECTED", "VOID":
 		return StatusRejected
-	default:
+	case "INFLIGHT":
 		return StatusPending
+	default:
+		return StatusUnknown
 	}
 }
 func fingerprint(req Request) string {

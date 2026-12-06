@@ -20,10 +20,10 @@ type walletAuthMemoryStore struct {
 func newWalletAuthMemoryStore() *walletAuthMemoryStore {
 	return &walletAuthMemoryStore{users: map[string]auth.User{}, sessions: map[string]auth.Session{}}
 }
-func (s *walletAuthMemoryStore) CreateUserWithSession(_ context.Context, u auth.User, session auth.Session) error {
+func (s *walletAuthMemoryStore) CreateUserWithSession(_ context.Context, u auth.User, session auth.Session) (auth.User, error) {
 	s.users[u.ID] = u
 	s.sessions[session.TokenHash] = session
-	return nil
+	return u, nil
 }
 func (s *walletAuthMemoryStore) UserByEmail(_ context.Context, email string) (auth.User, error) {
 	for _, u := range s.users {

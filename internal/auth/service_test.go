@@ -18,14 +18,17 @@ type memoryStore struct {
 func newMemoryStore() *memoryStore {
 	return &memoryStore{usersByEmail: map[string]User{}, sessions: map[string]Session{}, revoked: map[string]bool{}}
 }
-func (m *memoryStore) CreateUserWithSession(_ context.Context, u User, s Session) error {
+func (m *memoryStore) CreateUserWithSession(_ context.Context, u User, s Session) (User, error) {
+	if u.AccountNumber == "" {
+		u.AccountNumber = "100000000001"
+	}
 	if _, ok := m.usersByEmail[u.Email]; ok {
-		return ErrEmailAlreadyRegistered
+		return User{}, ErrEmailAlreadyRegistered
 	}
 	m.usersByEmail[u.Email] = u
 	m.sessions[s.TokenHash] = s
 	m.audits = append(m.audits, "auth.register")
-	return nil
+	return u, nil
 }
 func (m *memoryStore) UserByEmail(_ context.Context, email string) (User, error) {
 	u, ok := m.usersByEmail[email]
@@ -66,7 +69,7 @@ func TestRegisterCreatesCustomerAndOpaqueSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.User.Email != "user@example.com" || result.User.Role != "customer" {
+	if result.User.Email != "user@example.com" || result.User.Role != "customer" || result.User.AccountNumber != "100000000001" {
 		t.Fatalf("unexpected user: %+v", result.User)
 	}
 	if result.Token == "" || strings.Contains(result.Token, result.User.ID) {

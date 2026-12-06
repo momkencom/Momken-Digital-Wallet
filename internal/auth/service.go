@@ -34,12 +34,13 @@ const (
 )
 
 type User struct {
-	ID           string    `json:"id"`
-	Email        string    `json:"email"`
-	Role         string    `json:"role"`
-	Status       string    `json:"status"`
-	PasswordHash string    `json:"-"`
-	CreatedAt    time.Time `json:"created_at"`
+	ID            string    `json:"id"`
+	Email         string    `json:"email"`
+	Role          string    `json:"role"`
+	Status        string    `json:"status"`
+	AccountNumber string    `json:"account_number,omitempty"`
+	PasswordHash  string    `json:"-"`
+	CreatedAt     time.Time `json:"created_at"`
 }
 type Session struct {
 	TokenHash string
@@ -47,7 +48,7 @@ type Session struct {
 	ExpiresAt time.Time
 }
 type Store interface {
-	CreateUserWithSession(context.Context, User, Session) error
+	CreateUserWithSession(context.Context, User, Session) (User, error)
 	UserByEmail(context.Context, string) (User, error)
 	UserByID(context.Context, string) (User, error)
 	CreateSessionWithAudit(context.Context, Session, string, string) error
@@ -100,7 +101,8 @@ func (s *Service) Register(ctx context.Context, email, password string) (Result,
 	expires := s.clock.Now().Add(sessionTTL)
 	user := User{ID: id, Email: email, Role: "customer", Status: "active", PasswordHash: hash, CreatedAt: s.clock.Now()}
 	session := Session{TokenHash: hashToken(token), UserID: id, ExpiresAt: expires}
-	if err := s.store.CreateUserWithSession(ctx, user, session); err != nil {
+	user, err = s.store.CreateUserWithSession(ctx, user, session)
+	if err != nil {
 		return Result{}, err
 	}
 	user.PasswordHash = ""

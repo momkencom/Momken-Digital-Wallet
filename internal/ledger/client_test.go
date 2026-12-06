@@ -31,8 +31,8 @@ func TestCreateTransactionUsesScopedKeyAndExactMinorUnits(t *testing.T) {
 		if body["allow_overdraft"] == true {
 			t.Fatal("wallet transfer must not enable overdraft")
 		}
-		if body["skip_queue"] == true {
-			t.Fatal("wallet transfer must remain queued for asynchronous processing")
+		if body["skip_queue"] != true || body["inflight"] != true {
+			t.Fatal("wallet transfer must synchronously create an inflight funds hold")
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte("{\"transaction_id\":\"txn_test_001\",\"reference\":\"wallet-transfer-001\",\"status\":\"QUEUED\",\"precise_amount\":12345,\"precision\":100,\"currency\":\"USD\"}"))
@@ -239,5 +239,38 @@ func TestCreateBalanceRejectsNonZeroOpeningBalance(t *testing.T) {
 	}
 	if _, err := client.CreateBalance("ldg_customer_wallets", "idt_00000000-0000-4000-8000-000000000001", "YER"); err == nil {
 		t.Fatal("non-zero opening balance must never be accepted as a newly provisioned wallet")
+	}
+}
+
+func TestCommitInflightUsesStableReferenceAndSynchronousSettlement(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut || r.URL.Path != "/transactions/inflight/txn_hold_1" {
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if body["status"] != "commit" || body["skip_queue"] != true || body["reference"] != "wallet_ref_commit" {
+			t.Fatalf("unexpected commit body: %#v", body)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"transaction_id":"txn_commit_1","reference":"wallet_ref_commit","status":"APPLIED"}`))
+	}))
+	defer server.Close()
+	parsed, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewClient(parsed, "scoped-test-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := client.CommitInflight("txn_hold_1", "wallet_ref_commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "APPLIED" {
+		t.Fatalf("expected APPLIED, got %s", got.Status)
 	}
 }

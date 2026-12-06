@@ -13,7 +13,12 @@ type PostgresStore struct{ pool *pgxpool.Pool }
 func NewPostgresStore(pool *pgxpool.Pool) *PostgresStore { return &PostgresStore{pool: pool} }
 
 func (s *PostgresStore) Reserve(ctx context.Context, in Transfer) (Transfer, bool, error) {
-	tag, err := s.pool.Exec(ctx, `
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Transfer{}, false, err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `
 		INSERT INTO wallet_transfers (
 			id, actor_id, idempotency_key, request_fingerprint, reference,
 			source_wallet_id, destination_wallet_id, source_balance_id, destination_balance_id,
@@ -27,7 +32,7 @@ func (s *PostgresStore) Reserve(ctx context.Context, in Transfer) (Transfer, boo
 		return Transfer{}, false, err
 	}
 	created := tag.RowsAffected() == 1
-	row := s.pool.QueryRow(ctx, `
+	row := tx.QueryRow(ctx, `
 		SELECT id, actor_id, idempotency_key, request_fingerprint, reference,
 			source_wallet_id, destination_wallet_id, source_balance_id, destination_balance_id,
 			precise_amount::text, amount_precision, currency_policy_version, currency, description, status, COALESCE(blnk_transaction_id, '')
@@ -40,13 +45,39 @@ func (s *PostgresStore) Reserve(ctx context.Context, in Transfer) (Transfer, boo
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Transfer{}, false, pgx.ErrNoRows
 	}
-	return out, created, err
+	if err != nil {
+		return Transfer{}, false, err
+	}
+	if created {
+		if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id,correlation_id)
+			VALUES($1,'wallet.transfer.initiated','wallet_transfer',$2,$2)`, out.ActorID, out.ID); err != nil {
+			return Transfer{}, false, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Transfer{}, false, err
+	}
+	return out, created, nil
 }
 
 func (s *PostgresStore) Update(ctx context.Context, id, status, txnID string) error {
-	_, err := s.pool.Exec(ctx, `
-		UPDATE wallet_transfers SET status=$2, blnk_transaction_id=NULLIF($3, ''), updated_at=now()
-		WHERE id=$1
-	`, id, status, txnID)
-	return err
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var actorID, previousStatus string
+	if err := tx.QueryRow(ctx, `SELECT actor_id,status FROM wallet_transfers WHERE id=$1 FOR UPDATE`, id).Scan(&actorID, &previousStatus); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE wallet_transfers SET status=$2, blnk_transaction_id=COALESCE(NULLIF($3,''),blnk_transaction_id), updated_at=now() WHERE id=$1`, id, status, txnID); err != nil {
+		return err
+	}
+	if previousStatus != status {
+		if _, err := tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id,correlation_id)
+			VALUES($1,$2,'wallet_transfer',$3,$3)`, actorID, "wallet.transfer."+status, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
 }

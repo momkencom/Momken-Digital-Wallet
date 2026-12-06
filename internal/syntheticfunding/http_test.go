@@ -16,11 +16,11 @@ type authMemory struct {
 	role    string
 }
 
-func (s *authMemory) CreateUserWithSession(_ context.Context, u auth.User, ss auth.Session) error {
+func (s *authMemory) CreateUserWithSession(_ context.Context, u auth.User, ss auth.Session) (auth.User, error) {
 	u.Role = s.role
 	s.user = u
 	s.session = ss
-	return nil
+	return u, nil
 }
 func (s *authMemory) UserByEmail(context.Context, string) (auth.User, error) { return s.user, nil }
 func (s *authMemory) UserByID(context.Context, string) (auth.User, error)    { return s.user, nil }

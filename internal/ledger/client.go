@@ -18,14 +18,15 @@ type Client struct {
 }
 
 type TransactionRequest struct {
-	PreciseAmount *big.Int
-	Precision     int64
-	Currency      string
-	Reference     string
-	Source        string
-	Destination   string
-	Description   string
-	MetaData      blnkgo.MetaData
+	PreciseAmount      *big.Int
+	Precision          int64
+	Currency           string
+	Reference          string
+	Source             string
+	Destination        string
+	Description        string
+	MetaData           blnkgo.MetaData
+	InflightExpiryDate *time.Time
 }
 
 func NewClient(baseURL *url.URL, apiKey string) (*Client, error) {
@@ -122,12 +123,27 @@ func (c *Client) CreateTransaction(input TransactionRequest) (*blnkgo.Transactio
 			Destination:   input.Destination,
 			Description:   input.Description,
 			MetaData:      input.MetaData,
-			SkipQueue:     false,
+			SkipQueue:     true,
 		},
-		AllowOverdraft: false,
+		Inflight:           true,
+		InflightExpiryDate: input.InflightExpiryDate,
+		AllowOverdraft:     false,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create Blnk transaction: %w", err)
+	}
+	return transaction, nil
+}
+
+func (c *Client) CommitInflight(transactionID, reference string) (*blnkgo.Transaction, error) {
+	if c == nil || c.sdk == nil || strings.TrimSpace(transactionID) == "" || strings.TrimSpace(reference) == "" {
+		return nil, fmt.Errorf("%w: transaction ID and commit reference are required", ErrInvalidRequest)
+	}
+	transaction, _, err := c.sdk.Transaction.Update(transactionID, blnkgo.UpdateStatus{
+		Status: blnkgo.InflightStatusCommit, SkipQueue: true, Reference: reference,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("commit inflight transaction: %w", err)
 	}
 	return transaction, nil
 }

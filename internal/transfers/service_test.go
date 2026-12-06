@@ -35,6 +35,10 @@ type fakeLedger struct {
 	lookup          *blnkgo.Transaction
 	lookupErr       error
 	createReference string
+	commitCalls     int
+	commitErr       error
+	createStatus    string
+	commitStatus    string
 }
 
 func (l *fakeLedger) CreateTransaction(req ledger.TransactionRequest) (*blnkgo.Transaction, error) {
@@ -43,10 +47,25 @@ func (l *fakeLedger) CreateTransaction(req ledger.TransactionRequest) (*blnkgo.T
 	if l.createErr != nil {
 		return nil, l.createErr
 	}
-	return &blnkgo.Transaction{TransactionID: "txn_1", ParentTransaction: blnkgo.ParentTransaction{Reference: req.Reference, Status: "QUEUED"}}, nil
+	status := l.createStatus
+	if status == "" {
+		status = "INFLIGHT"
+	}
+	return &blnkgo.Transaction{TransactionID: "txn_1", ParentTransaction: blnkgo.ParentTransaction{Reference: req.Reference, Status: blnkgo.PryTransactionStatus(status)}}, nil
 }
 func (l *fakeLedger) GetTransactionByReference(string) (*blnkgo.Transaction, error) {
 	return l.lookup, l.lookupErr
+}
+func (l *fakeLedger) CommitInflight(id, reference string) (*blnkgo.Transaction, error) {
+	l.commitCalls++
+	if l.commitErr != nil {
+		return nil, l.commitErr
+	}
+	status := l.commitStatus
+	if status == "" {
+		status = "APPLIED"
+	}
+	return &blnkgo.Transaction{TransactionID: id, ParentTransaction: blnkgo.ParentTransaction{Reference: reference, Status: blnkgo.PryTransactionStatus(status)}}, nil
 }
 
 type fakeAuthorizer struct {
@@ -82,7 +101,7 @@ func validRequest() Request {
 	return Request{ActorID: "actor-1", IdempotencyKey: "request-1", SourceWalletID: "wallet-a", DestinationWalletID: "wallet-b", Amount: big.NewInt(2500), Currency: "YER"}
 }
 
-func TestTransferCreatesQueuedLedgerTransactionAndPersistsPending(t *testing.T) {
+func TestTransferHoldsFundsThenCommitsAndPersistsApplied(t *testing.T) {
 	store := &fakeStore{}
 	ledgerClient := &fakeLedger{}
 	service := newTestService(store, ledgerClient, fakeAuthorizer{source: "bln-a", destination: "bln-b"})
@@ -90,14 +109,14 @@ func TestTransferCreatesQueuedLedgerTransactionAndPersistsPending(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Status != StatusPending {
-		t.Fatalf("expected pending, got %q", got.Status)
+	if got.Status != StatusApplied {
+		t.Fatalf("expected applied, got %q", got.Status)
 	}
 	if got.BlnkTransactionID != "txn_1" {
 		t.Fatalf("unexpected Blnk transaction ID: %q", got.BlnkTransactionID)
 	}
-	if ledgerClient.created != 1 || store.updates != 1 {
-		t.Fatalf("expected one ledger post and persisted update; posts=%d updates=%d", ledgerClient.created, store.updates)
+	if ledgerClient.created != 1 || ledgerClient.commitCalls != 1 || store.updates != 1 {
+		t.Fatalf("expected one hold, one commit and persisted update; holds=%d commits=%d updates=%d", ledgerClient.created, ledgerClient.commitCalls, store.updates)
 	}
 	if got.Reference == "" || ledgerClient.createReference != got.Reference {
 		t.Fatal("must post using the durable reference reserved before the ledger call")
@@ -146,14 +165,56 @@ func TestTransferRejectsUnsupportedCurrency(t *testing.T) {
 
 func TestTransferDoesNotTreatQueuedAsCompleted(t *testing.T) {
 	store := &fakeStore{}
-	ledgerClient := &fakeLedger{}
+	ledgerClient := &fakeLedger{createStatus: "QUEUED"}
 	service := newTestService(store, ledgerClient, fakeAuthorizer{source: "bln-a", destination: "bln-b"})
 	got, err := service.Transfer(context.Background(), validRequest())
-	if err != nil {
-		t.Fatal(err)
+	if !errors.Is(err, ErrOutcomeUnknown) || got.Status != StatusUnknown {
+		t.Fatalf("queued transfer must be marked unknown until the hold is confirmed, got %+v, %v", got, err)
 	}
-	if got.Status == StatusApplied {
-		t.Fatal("QUEUED must never be reported as applied")
+	if ledgerClient.commitCalls != 0 || store.transfer.Status != StatusUnknown {
+		t.Fatal("queued transaction must not be treated as held or committed")
+	}
+}
+
+func TestAmbiguousCreateIsNeverPostedAgain(t *testing.T) {
+	store := &fakeStore{}
+	ledgerClient := &fakeLedger{createErr: errors.New("connection lost"), lookupErr: errors.New("not found")}
+	service := newTestService(store, ledgerClient, fakeAuthorizer{source: "bln-a", destination: "bln-b"})
+	first, err := service.Transfer(context.Background(), validRequest())
+	if !errors.Is(err, ErrOutcomeUnknown) || first.Status != StatusUnknown {
+		t.Fatalf("expected unknown outcome, got %+v %v", first, err)
+	}
+	ledgerClient.createErr = nil
+	ledgerClient.lookupErr = errors.New("still not found")
+	second, err := service.Transfer(context.Background(), validRequest())
+	if !errors.Is(err, ErrOutcomeUnknown) || second.ID != first.ID {
+		t.Fatalf("expected same unknown transfer, got %+v %v", second, err)
+	}
+	if ledgerClient.created != 1 {
+		t.Fatalf("ambiguous request must never be posted twice; posts=%d", ledgerClient.created)
+	}
+}
+
+func TestCommitFailureReturnsReconciliationReference(t *testing.T) {
+	store := &fakeStore{}
+	ledgerClient := &fakeLedger{commitErr: errors.New("commit response lost"), lookupErr: errors.New("not found")}
+	service := newTestService(store, ledgerClient, fakeAuthorizer{source: "bln-a", destination: "bln-b"})
+	got, err := service.Transfer(context.Background(), validRequest())
+	if !errors.Is(err, ErrOutcomeUnknown) || got.ID == "" || got.Status != StatusUnknown {
+		t.Fatalf("expected durable unknown transfer, got %+v %v", got, err)
+	}
+	if store.transfer.Status != StatusUnknown {
+		t.Fatalf("expected persisted unknown state, got %s", store.transfer.Status)
+	}
+}
+
+func TestCommitQueuedResultIsUnknownUntilSettlementConfirmed(t *testing.T) {
+	store := &fakeStore{}
+	ledgerClient := &fakeLedger{commitStatus: "QUEUED"}
+	service := newTestService(store, ledgerClient, fakeAuthorizer{source: "bln-a", destination: "bln-b"})
+	got, err := service.Transfer(context.Background(), validRequest())
+	if !errors.Is(err, ErrOutcomeUnknown) || got.Status != StatusUnknown || store.transfer.Status != StatusUnknown {
+		t.Fatalf("queued commit must require reconciliation, got %+v %v", got, err)
 	}
 }
 
@@ -196,17 +257,14 @@ func TestTransferReplaysPendingIdempotencyKeyWithoutPostingAgain(t *testing.T) {
 func TestTransferResumesInitiatingRecordUsingOriginalReference(t *testing.T) {
 	existing := Transfer{ID: "transfer-1", ActorID: "actor-1", IdempotencyKey: "request-1", RequestFingerprint: fingerprint(validRequest()), Reference: "wallet_original", Status: StatusInitiating, SourceBalanceID: "bln-a", DestinationBalanceID: "bln-b"}
 	store := &fakeStore{exists: true, transfer: existing}
-	ledgerClient := &fakeLedger{}
+	ledgerClient := &fakeLedger{lookup: &blnkgo.Transaction{TransactionID: "txn_existing", ParentTransaction: blnkgo.ParentTransaction{Status: "INFLIGHT"}}}
 	service := newTestService(store, ledgerClient, fakeAuthorizer{source: "bln-a", destination: "bln-b"})
 	got, err := service.Transfer(context.Background(), validRequest())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Reference != existing.Reference || ledgerClient.createReference != existing.Reference {
-		t.Fatal("recovery must reuse the original durable Blnk reference")
-	}
-	if ledgerClient.created != 1 {
-		t.Fatalf("expected one idempotent retry, got %d", ledgerClient.created)
+	if got.Reference != existing.Reference || ledgerClient.created != 0 || ledgerClient.commitCalls != 1 {
+		t.Fatal("recovery must reuse the original held transaction and commit it without creating another")
 	}
 }
 

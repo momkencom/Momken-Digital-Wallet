@@ -3,15 +3,16 @@ package wallets
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/recipients"
 	"github.com/jackc/pgx/v5"
 )
 
 type fakeRow struct {
-	id       string
-	currency string
-	err      error
+	id, currency string
+	err          error
 }
 
 func (r fakeRow) Scan(dest ...any) error {
@@ -19,35 +20,88 @@ func (r fakeRow) Scan(dest ...any) error {
 		return r.err
 	}
 	*(dest[0].(*string)) = r.id
-	*(dest[1].(*string)) = r.currency
+	if len(dest) > 1 {
+		*(dest[1].(*string)) = r.currency
+	}
 	return nil
 }
 
-type fakeQueryer struct{ owned map[string]string }
+type fakeQueryer struct{ rows map[string]fakeRow }
 
 func (q fakeQueryer) QueryRow(_ context.Context, _ string, args ...any) pgx.Row {
-	id, ok := q.owned[args[0].(string)+":"+args[1].(string)]
-	if !ok {
-		return fakeRow{err: errors.New("not found")}
+	key := args[0].(string) + ":" + args[1].(string)
+	if row, ok := q.rows[key]; ok {
+		return row
 	}
-	return fakeRow{id: id, currency: "YER"}
+	return fakeRow{err: errors.New("not found")}
 }
-func TestWalletAuthorizerResolvesOnlyActorOwnedWallets(t *testing.T) {
-	a := NewWalletAuthorizer(fakeQueryer{owned: map[string]string{"wallet-a:user-1": "blnk-a", "wallet-b:user-1": "blnk-b"}})
+func TestWalletAuthorizerAllowsActiveCrossCustomerRecipient(t *testing.T) {
+	a := NewWalletAuthorizer(fakeQueryer{rows: map[string]fakeRow{
+		"wallet-a:user-1": {id: "blnk-a", currency: "YER"},
+		"wallet-b:YER":    {id: "blnk-b", currency: "YER"},
+	}})
 	source, destination, err := a.ResolveBalances(context.Background(), "user-1", "wallet-a", "wallet-b", "YER")
 	if err != nil || source != "blnk-a" || destination != "blnk-b" {
 		t.Fatalf("unexpected authorization result %q %q %v", source, destination, err)
 	}
 }
-func TestWalletAuthorizerRejectsWalletOwnedByAnotherActor(t *testing.T) {
-	a := NewWalletAuthorizer(fakeQueryer{owned: map[string]string{"wallet-a:user-2": "blnk-a", "wallet-b:user-1": "blnk-b"}})
+func TestWalletAuthorizerRejectsSourceWalletOwnedByAnotherActor(t *testing.T) {
+	a := NewWalletAuthorizer(fakeQueryer{rows: map[string]fakeRow{
+		"wallet-a:user-2": {id: "blnk-a", currency: "YER"}, "wallet-b:YER": {id: "blnk-b", currency: "YER"},
+	}})
 	if _, _, err := a.ResolveBalances(context.Background(), "user-1", "wallet-a", "wallet-b", "YER"); !errors.Is(err, ErrWalletAccessDenied) {
 		t.Fatalf("expected access denial, got %v", err)
 	}
 }
-func TestWalletAuthorizerRejectsRequestedCurrencyMismatch(t *testing.T) {
-	a := NewWalletAuthorizer(fakeQueryer{owned: map[string]string{"wallet-a:user-1": "blnk-a", "wallet-b:user-1": "blnk-b"}})
-	if _, _, err := a.ResolveBalances(context.Background(), "user-1", "wallet-a", "wallet-b", "SAR"); !errors.Is(err, ErrWalletAccessDenied) {
+func TestWalletAuthorizerRejectsDestinationCurrencyMismatch(t *testing.T) {
+	a := NewWalletAuthorizer(fakeQueryer{rows: map[string]fakeRow{
+		"wallet-a:user-1": {id: "blnk-a", currency: "YER"}, "wallet-b:SAR": {id: "blnk-b", currency: "SAR"},
+	}})
+	if _, _, err := a.ResolveBalances(context.Background(), "user-1", "wallet-a", "wallet-b", "YER"); !errors.Is(err, ErrWalletAccessDenied) {
 		t.Fatalf("expected currency mismatch denial, got %v", err)
+	}
+}
+func TestRecipientResolverUsesNormalizedVerifiedMobile(t *testing.T) {
+	a := NewWalletAuthorizer(fakeQueryer{rows: map[string]fakeRow{"+967712345678:YER": {id: "wallet-recipient"}}})
+	id, err := recipients.NormalizeIdentifier("712345678")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := a.ResolveRecipientWallet(context.Background(), id, "YER")
+	if err != nil || got != "wallet-recipient" {
+		t.Fatalf("unexpected recipient resolution %q %v", got, err)
+	}
+}
+func TestRecipientResolverSupportsAccountNumber(t *testing.T) {
+	a := NewWalletAuthorizer(fakeQueryer{rows: map[string]fakeRow{"123456789012:YER": {id: "wallet-recipient"}}})
+	id, err := recipients.NormalizeIdentifier("1234-5678-9012")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := a.ResolveRecipientWallet(context.Background(), id, "YER")
+	if err != nil || got != "wallet-recipient" {
+		t.Fatalf("unexpected recipient resolution %q %v", got, err)
+	}
+}
+
+type queryCapture struct {
+	query string
+	row   pgx.Row
+}
+
+func (q *queryCapture) QueryRow(_ context.Context, query string, _ ...any) pgx.Row {
+	q.query = query
+	return q.row
+}
+
+func TestMobileRecipientLookupRequiresVerifiedPhoneAndReadyWallet(t *testing.T) {
+	q := &queryCapture{row: fakeRow{id: "wallet-verified"}}
+	a := NewWalletAuthorizer(q)
+	_, err := a.ResolveRecipientWallet(context.Background(), recipients.Identifier{Type: recipients.IdentifierMobile, Value: "+967712345678"}, "YER")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(q.query, "phone_verified_at IS NOT NULL") || !strings.Contains(q.query, "provisioning_state='ready'") {
+		t.Fatalf("recipient lookup must require a verified phone and provisioned wallet: %s", q.query)
 	}
 }

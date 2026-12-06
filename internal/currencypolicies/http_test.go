@@ -15,10 +15,10 @@ type authStore struct {
 	session auth.Session
 }
 
-func (s *authStore) CreateUserWithSession(_ context.Context, u auth.User, ss auth.Session) error {
+func (s *authStore) CreateUserWithSession(_ context.Context, u auth.User, ss auth.Session) (auth.User, error) {
 	s.user = u
 	s.session = ss
-	return nil
+	return u, nil
 }
 func (s *authStore) UserByEmail(context.Context, string) (auth.User, error) { return s.user, nil }
 func (s *authStore) UserByID(context.Context, string) (auth.User, error)    { return s.user, nil }

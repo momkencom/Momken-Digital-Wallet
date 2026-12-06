@@ -53,11 +53,24 @@ func main() {
 		}
 	}
 	provisioningService := wallets.NewProvisioningService(walletStore, ledgerClient, cfg.BlnkCustomerLedgerID)
+	walletAuthorizer := wallets.NewWalletAuthorizer(db)
 
 	mux := http.NewServeMux()
 	mux.Handle("/health/", httpserver.NewHealthHandler(db, cache))
 	mux.Handle("/v1/wallets", wallets.NewProvisioningHandler(authService, provisioningService))
 	mux.Handle("/v1/wallets/", wallets.NewProvisioningHandler(authService, provisioningService))
+	if cfg.BlnkTransferAPIKey != "" {
+		transferURL, parseErr := url.Parse(cfg.BlnkBaseURL)
+		if parseErr != nil {
+			log.Fatalf("parse transfer Blnk URL: %v", parseErr)
+		}
+		transferLedger, clientErr := ledger.NewClient(transferURL, cfg.BlnkTransferAPIKey)
+		if clientErr != nil {
+			log.Fatalf("configure transfer ledger client: %v", clientErr)
+		}
+		transferService := transfers.NewService(transfers.NewPostgresStore(db), transferLedger, walletAuthorizer, transfers.NewPostgresPolicyProvider(db))
+		mux.Handle("/v1/transfers", transfers.NewHandler(authService, transferService, walletAuthorizer))
+	}
 	mux.Handle("/v1/auth/", auth.NewHandler(authService))
 	mux.Handle("/v1/admin/currency-policies", currencypolicies.NewHandler(authService, currencypolicies.NewService(currencypolicies.NewPostgresStore(db), nil)))
 	mux.Handle("/v1/admin/currency-policies/", currencypolicies.NewHandler(authService, currencypolicies.NewService(currencypolicies.NewPostgresStore(db), nil)))

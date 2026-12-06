@@ -19,7 +19,7 @@ docker compose ps
 After the application database reports healthy, apply the application database migrations in order using your PostgreSQL migration runner or psql:
 
 ```sh
-for migration in migrations/0001_wallet_transfers.sql migrations/0002_identity_wallets.sql migrations/0003_auth_sessions.sql migrations/0004_blnk_wallet_provisioning.sql; do
+for migration in migrations/0001_wallet_transfers.sql migrations/0002_identity_wallets.sql migrations/0003_auth_sessions.sql migrations/0004_blnk_wallet_provisioning.sql migrations/0005_currency_policies.sql migrations/0006_synthetic_funding.sql migrations/0007_currency_policy_governance.sql migrations/0008_recipient_identifiers.sql; do
   docker compose exec -T app-postgres sh -c 'exec psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "$migration"
 done
 docker compose up --build -d api
@@ -84,8 +84,16 @@ unset AUTH_BOOTSTRAP_PASSWORD
 
 The bootstrap command refuses to run once any user exists. Do not expose its password through source files or committed environment files.
 - Registration, login, and logout audit events are committed in the same PostgreSQL transaction as their associated user/session change.
-- Wallet transfer authorization resolves Blnk balance IDs server-side and requires both active wallets to belong to the authenticated actor and share a currency. No transfer HTTP route is exposed yet.
-- Apply migrations before starting the API. The API does not automatically migrate the database.
+- Wallet transfer authorization resolves Blnk balance IDs server-side. The sender must own the source wallet; the recipient may be another active customer with a ready wallet in the same currency. The transfer route is disabled unless a dedicated `BLNK_TRANSFER_API_KEY` is configured.
+- Apply migrations 0001–0008 in order before starting the API. The API does not automatically migrate the database. Registration returns the server-assigned 12-digit Momken account number; it is also returned by login and `/v1/auth/me`.
+
+## Internal transfers and recipient lookup
+
+- `POST /v1/transfers` requires a bearer session and `Idempotency-Key`. The `destination` field accepts a Yemen 9-digit mobile number, a 12-digit Momken account number, or an explicit `wlt_...` wallet ID.
+- Amount is a positive integer string in precise minor units; approved currency policy supplies precision and limits. The caller never supplies Blnk balance IDs or precision.
+- Mobile input is normalized to `+9677XXXXXXXX`. Lookup is permitted only after the mobile number has been verified and `phone_verified_at` is populated by a trusted verification workflow. This release does not include OTP delivery/verification; unverified mobile values fail closed.
+- Blnk inflight transactions reserve the sender's funds before the synchronous commit. If the outcome is uncertain, Momken stores `unknown`, returns the durable transfer ID, and does not create a second transaction. Operations must reconcile against Blnk.
+- Configure a dedicated Blnk transaction API key in `BLNK_TRANSFER_API_KEY`; do not reuse provisioning or synthetic-funding credentials. No key is configured in the example environment by default.
 
 ## Safety
 

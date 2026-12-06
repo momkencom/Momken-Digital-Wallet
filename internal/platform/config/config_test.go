@@ -8,6 +8,7 @@ func TestLoadAllowsBlnkProvisioningToRemainDisabled(t *testing.T) {
 	t.Setenv("BLNK_BASE_URL", "")
 	t.Setenv("BLNK_CUSTOMER_LEDGER_ID", "")
 	t.Setenv("BLNK_PROVISIONING_API_KEY", "")
+	t.Setenv("BLNK_TRANSFER_API_KEY", "")
 	cfg, err := Load()
 	if err != nil {
 		t.Fatal(err)
@@ -38,5 +39,31 @@ func TestLoadAcceptsCompleteBlnkProvisioningConfiguration(t *testing.T) {
 	}
 	if cfg.BlnkBaseURL != "https://blnk.example.test" || cfg.BlnkCustomerLedgerID != "ldg_customer_wallets" || cfg.BlnkProvisioningAPIKey != "scoped-provisioning-key" {
 		t.Fatalf("unexpected config: %+v", cfg)
+	}
+}
+
+func TestLoadRejectsTransferKeyReuse(t *testing.T) {
+	t.Setenv("APP_DATABASE_URL", "postgres://wallet:secret@localhost/wallet?sslmode=disable")
+	t.Setenv("BLNK_BASE_URL", "https://blnk.example.test")
+	t.Setenv("BLNK_CUSTOMER_LEDGER_ID", "ldg_customer_wallets")
+	t.Setenv("BLNK_PROVISIONING_API_KEY", "same-key")
+	t.Setenv("BLNK_TRANSFER_API_KEY", "same-key")
+	if _, err := Load(); err == nil {
+		t.Fatal("transfer key must be distinct from provisioning key")
+	}
+}
+
+func TestLoadAcceptsDedicatedTransferKey(t *testing.T) {
+	t.Setenv("APP_DATABASE_URL", "postgres://wallet:secret@localhost/wallet?sslmode=disable")
+	t.Setenv("BLNK_BASE_URL", "https://blnk.example.test")
+	t.Setenv("BLNK_CUSTOMER_LEDGER_ID", "ldg_customer_wallets")
+	t.Setenv("BLNK_PROVISIONING_API_KEY", "provision-key")
+	t.Setenv("BLNK_TRANSFER_API_KEY", "transfer-key")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.BlnkTransferAPIKey != "transfer-key" {
+		t.Fatalf("unexpected transfer key config: %q", cfg.BlnkTransferAPIKey)
 	}
 }
