@@ -67,3 +67,14 @@ Authenticated users can read only transfer records where `wallet_transfers.actor
 Responses expose the application transfer ID, precise amount string, currency, status, optional description, and creation timestamp. They do not expose actor IDs, wallet IDs, Blnk balance IDs, Blnk transaction IDs, ledger references, or idempotency keys. The history endpoint reads application workflow state only; it does not present that state as a live Blnk balance or independently reconcile an `unknown` transaction. Operational reconciliation remains a separate control-plane workflow.
 
 Pagination cursors are opaque base64url-encoded `(created_at, id)` positions. Clients should treat them as opaque and request the next page only when `next_cursor` is non-empty. No schema migration is required; the feature uses the existing `wallet_transfers.created_at` index/order fields.
+
+## Operations reconciliation (Phase 11)
+
+When the transfer ledger key is configured, admins can inspect unresolved transfer workflow records and request a read-only Blnk reference check:
+
+- `GET /v1/admin/transfers/reconciliation?limit=50` lists oldest `initiating`, `pending`, and `unknown` records. It returns only the application transfer ID, workflow status, and creation time.
+- `POST /v1/admin/transfers/reconciliation/{id}` checks the stable commit reference first, then the parent transaction reference. Only `APPLIED`, `REJECTED`/`VOID`, and `INFLIGHT` are persisted as `applied`, `rejected`, and `pending` respectively. The existing store update writes a security-audit event for status changes.
+- Missing, queued, or otherwise ambiguous ledger results remain unchanged. Lookup errors fail closed. Reconciliation never creates, commits, voids, retries, or reverses a Blnk transaction.
+- Both endpoints require an authenticated `admin` role. Ledger references, transaction IDs, balances, and customer identifiers are not returned.
+
+This is a bounded status reconciliation control, not a complete settlement/financial reconciliation report. It does not prove that both sides of a transfer balance across the ledger, nor does it authorize manual corrective postings. No database migration is required.

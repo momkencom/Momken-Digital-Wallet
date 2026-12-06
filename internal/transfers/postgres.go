@@ -140,3 +140,37 @@ func nullableString(cursor *PageCursor, value string) any {
 	}
 	return value
 }
+
+func (s *PostgresStore) ListReconciliation(ctx context.Context, limit int) ([]Transfer, error) {
+	if limit < 1 || limit > 100 {
+		return nil, errors.New("invalid reconciliation limit")
+	}
+	rows, err := s.pool.Query(ctx, `SELECT id,reference,status,COALESCE(blnk_transaction_id,''),created_at FROM wallet_transfers WHERE status IN ('initiating','pending','unknown') ORDER BY created_at ASC,id ASC LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]Transfer, 0, limit)
+	for rows.Next() {
+		var item Transfer
+		if err := rows.Scan(&item.ID, &item.Reference, &item.Status, &item.BlnkTransactionID, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+func (s *PostgresStore) GetReconciliation(ctx context.Context, id string) (Transfer, bool, error) {
+	var item Transfer
+	err := s.pool.QueryRow(ctx, `SELECT id,reference,status,COALESCE(blnk_transaction_id,''),created_at FROM wallet_transfers WHERE id=$1`, id).Scan(&item.ID, &item.Reference, &item.Status, &item.BlnkTransactionID, &item.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Transfer{}, false, nil
+	}
+	if err != nil {
+		return Transfer{}, false, err
+	}
+	return item, true, nil
+}
+func (s *PostgresStore) SaveReconciled(ctx context.Context, item Transfer) error {
+	return s.Update(ctx, item.ID, item.Status, item.BlnkTransactionID)
+}

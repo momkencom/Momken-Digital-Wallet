@@ -74,6 +74,8 @@ func main() {
 		transferHandler := transfers.NewHandler(authService, transferService, walletAuthorizer, transferStore)
 		mux.Handle("/v1/transfers", transferHandler)
 		mux.Handle("/v1/transfers/", transferHandler)
+		mux.Handle("/v1/admin/transfers/reconciliation", transfers.NewReconciliationHandler(authService, transfers.NewReconciliationService(transferStore, transferLedger)))
+		mux.Handle("/v1/admin/transfers/reconciliation/", transfers.NewReconciliationHandler(authService, transfers.NewReconciliationService(transferStore, transferLedger)))
 	}
 	var phoneSender phoneverification.Sender
 	if cfg.WAMomkenAPIKey != "" {
