@@ -40,8 +40,8 @@ API:
 - Login: `POST /v1/auth/login` with the same credential fields
 - Current user: `GET /v1/auth/me` with `Authorization: Bearer <access_token>`
 - Logout: `POST /v1/auth/logout` with the same bearer header
-- Liveness: http://127.0.0.1:8080/health/live
-- Readiness: http://127.0.0.1:8080/health/ready
+- Liveness: http://127.0.0.1:18080/health/live
+- Readiness: http://127.0.0.1:18080/health/ready
 
 Blnk Core:
 - Local endpoint: http://127.0.0.1:5001
@@ -74,7 +74,7 @@ docker compose down -v
 
 ```sh
 set -a; . ./.env; set +a
-export APP_DATABASE_URL="postgres://${APP_POSTGRES_USER:-wallet}:${APP_POSTGRES_PASSWORD}@127.0.0.1:5433/${APP_POSTGRES_DB:-momken_wallet}?sslmode=disable"
+export APP_DATABASE_URL="postgres://${APP_POSTGRES_USER:-wallet}:${APP_POSTGRES_PASSWORD}@127.0.0.1:15433/${APP_POSTGRES_DB:-momken_wallet}?sslmode=disable"
 read -rp "Admin email: " AUTH_BOOTSTRAP_EMAIL
 read -rsp "Admin password: " AUTH_BOOTSTRAP_PASSWORD; echo
 export AUTH_BOOTSTRAP_EMAIL AUTH_BOOTSTRAP_PASSWORD
