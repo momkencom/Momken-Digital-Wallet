@@ -11,22 +11,31 @@ import (
 )
 
 type Handler struct {
-	auth    *auth.Service
-	preview *PreviewService
-	runs    *RunService
+	auth            *auth.Service
+	preview         *PreviewService
+	runs            *RunService
+	scheduleHistory interface {
+		List(context.Context, int) ([]ScheduleRun, error)
+	}
 }
 
 func NewHandler(a *auth.Service, p *PreviewService) http.Handler {
 	return NewHandlerWithRuns(a, p, nil)
 }
 func NewHandlerWithRuns(a *auth.Service, p *PreviewService, runs *RunService) http.Handler {
-	h := &Handler{auth: a, preview: p, runs: runs}
+	return NewHandlerWithSchedule(a, p, runs, nil)
+}
+func NewHandlerWithSchedule(a *auth.Service, p *PreviewService, runs *RunService, scheduleHistory interface {
+	List(context.Context, int) ([]ScheduleRun, error)
+}) http.Handler {
+	h := &Handler{auth: a, preview: p, runs: runs, scheduleHistory: scheduleHistory}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/admin/reconciliation/preview", h.get)
 	mux.HandleFunc("POST /v1/admin/reconciliation/runs", h.createRun)
 	mux.HandleFunc("GET /v1/admin/reconciliation/runs", h.listRuns)
 	mux.HandleFunc("GET /v1/admin/reconciliation/reports/daily", h.dailyReport)
 	mux.HandleFunc("GET /v1/admin/reconciliation/reports/compare", h.compareRuns)
+	mux.HandleFunc("GET /v1/admin/reconciliation/schedule/runs", h.listScheduleRuns)
 	return mux
 }
 func (h *Handler) admin(w http.ResponseWriter, r *http.Request) (auth.User, bool) {
@@ -169,4 +178,24 @@ func (h *Handler) compareRuns(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(CompareRuns(before, after))
+}
+
+func (h *Handler) listScheduleRuns(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.admin(w, r); !ok {
+		return
+	}
+	if h.scheduleHistory == nil {
+		http.Error(w, `{"error":"scheduler history unavailable"}`, http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	items, err := h.scheduleHistory.List(ctx, 50)
+	if err != nil {
+		http.Error(w, `{"error":"scheduler history unavailable"}`, http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(items)
 }

@@ -78,8 +78,27 @@ func main() {
 		mux.Handle("/v1/transfers/", transferHandler)
 		statementService := statements.NewService(statements.NewPostgresStore(db), statements.NewBlnkLedger(transferLedger))
 		reconciliationService := reconciliation.NewPreviewService(reconciliation.NewPostgresSource(db), reconciliation.NewBlnkSource(transferLedger))
-		reconciliationRuns := reconciliation.NewRunService(reconciliationService, reconciliation.NewPostgresRunStore(db))
-		mux.Handle("/v1/admin/reconciliation/", reconciliation.NewHandlerWithRuns(authService, reconciliationService, reconciliationRuns))
+		reconciliationRunStore := reconciliation.NewPostgresRunStore(db)
+		reconciliationRuns := reconciliation.NewRunService(reconciliationService, reconciliationRunStore)
+		scheduleStore := reconciliation.NewPostgresScheduleStore(db)
+		if cfg.ReconciliationSchedulerEnabled {
+			var actorValid, scheduleTableReady bool
+			if err := db.QueryRow(context.Background(), `SELECT EXISTS(SELECT 1 FROM wallet_users WHERE id=$1 AND role='admin' AND status='active'), to_regclass('wallet_reconciliation_schedule_runs') IS NOT NULL`, cfg.ReconciliationSchedulerActorID).Scan(&actorValid, &scheduleTableReady); err != nil {
+				log.Fatalf("validate reconciliation scheduler prerequisites (apply migrations 0010 and 0012): %v", err)
+			}
+			if !actorValid || !scheduleTableReady {
+				log.Fatalf("reconciliation scheduler requires an active admin actor and migrations 0010/0012")
+			}
+			scheduler := reconciliation.NewDailyScheduler(scheduleStore, reconciliationRuns, cfg.ReconciliationSchedulerActorID, 15*time.Minute)
+			schedulerCtx, schedulerCancel := context.WithCancel(context.Background())
+			defer schedulerCancel()
+			go func() {
+				if err := scheduler.Start(schedulerCtx, cfg.ReconciliationSchedulerTime); err != nil && !errors.Is(err, context.Canceled) {
+					log.Printf("reconciliation scheduler stopped: %v", err)
+				}
+			}()
+		}
+		mux.Handle("/v1/admin/reconciliation/", reconciliation.NewHandlerWithSchedule(authService, reconciliationService, reconciliationRuns, scheduleStore))
 		mux.Handle("GET /v1/wallets/{id}/statement", statements.NewHandler(authService, statementService))
 		mux.Handle("/v1/admin/transfers/reconciliation", transfers.NewReconciliationHandler(authService, transfers.NewReconciliationService(transferStore, transferLedger)))
 		mux.Handle("/v1/admin/transfers/reconciliation/", transfers.NewReconciliationHandler(authService, transfers.NewReconciliationService(transferStore, transferLedger)))

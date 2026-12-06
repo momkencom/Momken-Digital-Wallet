@@ -5,26 +5,30 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type Config struct {
-	HTTPAddress                 string
-	AppDatabaseURL              string
-	RedisAddress                string
-	RedisPassword               string
-	RedisDB                     int
-	BlnkBaseURL                 string
-	BlnkCustomerLedgerID        string
-	BlnkProvisioningAPIKey      string
-	BlnkTransferAPIKey          string
-	WAMomkenBaseURL             string
-	WAMomkenAPIKey              string
-	PhoneOTPHashSecret          string
-	AppEnvironment              string
-	SyntheticFundingEnabled     bool
-	BlnkSyntheticFundingAPIKey  string
-	BlnkSyntheticLedgerID       string
-	BlnkSyntheticSourceBalances map[string]string
+	HTTPAddress                    string
+	AppDatabaseURL                 string
+	RedisAddress                   string
+	RedisPassword                  string
+	RedisDB                        int
+	BlnkBaseURL                    string
+	BlnkCustomerLedgerID           string
+	BlnkProvisioningAPIKey         string
+	BlnkTransferAPIKey             string
+	WAMomkenBaseURL                string
+	WAMomkenAPIKey                 string
+	PhoneOTPHashSecret             string
+	AppEnvironment                 string
+	SyntheticFundingEnabled        bool
+	ReconciliationSchedulerEnabled bool
+	ReconciliationSchedulerTime    string
+	ReconciliationSchedulerActorID string
+	BlnkSyntheticFundingAPIKey     string
+	BlnkSyntheticLedgerID          string
+	BlnkSyntheticSourceBalances    map[string]string
 }
 
 func Load() (Config, error) {
@@ -36,24 +40,43 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("SYNTHETIC_FUNDING_ENABLED must be a boolean")
 	}
+	schedulerEnabled, err := strconv.ParseBool(env("RECONCILIATION_SCHEDULER_ENABLED", "false"))
+	if err != nil {
+		return Config{}, fmt.Errorf("RECONCILIATION_SCHEDULER_ENABLED must be a boolean")
+	}
+	schedulerTime := env("RECONCILIATION_SCHEDULER_UTC_TIME", "02:00")
+	if _, err := time.Parse("15:04", schedulerTime); err != nil {
+		return Config{}, fmt.Errorf("RECONCILIATION_SCHEDULER_UTC_TIME must use HH:MM UTC")
+	}
 	cfg := Config{
-		HTTPAddress:                 env("HTTP_ADDRESS", ":8080"),
-		AppDatabaseURL:              os.Getenv("APP_DATABASE_URL"),
-		RedisAddress:                env("REDIS_ADDRESS", "redis:6379"),
-		RedisPassword:               os.Getenv("REDIS_PASSWORD"),
-		RedisDB:                     redisDB,
-		BlnkBaseURL:                 os.Getenv("BLNK_BASE_URL"),
-		BlnkCustomerLedgerID:        os.Getenv("BLNK_CUSTOMER_LEDGER_ID"),
-		BlnkProvisioningAPIKey:      os.Getenv("BLNK_PROVISIONING_API_KEY"),
-		BlnkTransferAPIKey:          os.Getenv("BLNK_TRANSFER_API_KEY"),
-		WAMomkenBaseURL:             env("WA_MOMKEN_BASE_URL", "https://wa.momken.com"),
-		WAMomkenAPIKey:              os.Getenv("WA_MOMKEN_API_KEY"),
-		PhoneOTPHashSecret:          os.Getenv("PHONE_OTP_HASH_SECRET"),
-		AppEnvironment:              env("APP_ENV", "production"),
-		SyntheticFundingEnabled:     syntheticEnabled,
-		BlnkSyntheticFundingAPIKey:  os.Getenv("BLNK_SYNTHETIC_FUNDING_API_KEY"),
-		BlnkSyntheticLedgerID:       os.Getenv("BLNK_SYNTHETIC_LEDGER_ID"),
-		BlnkSyntheticSourceBalances: map[string]string{"YER": os.Getenv("BLNK_SYNTHETIC_SOURCE_YER"), "SAR": os.Getenv("BLNK_SYNTHETIC_SOURCE_SAR"), "USD": os.Getenv("BLNK_SYNTHETIC_SOURCE_USD")},
+		HTTPAddress:                    env("HTTP_ADDRESS", ":8080"),
+		AppDatabaseURL:                 os.Getenv("APP_DATABASE_URL"),
+		RedisAddress:                   env("REDIS_ADDRESS", "redis:6379"),
+		RedisPassword:                  os.Getenv("REDIS_PASSWORD"),
+		RedisDB:                        redisDB,
+		BlnkBaseURL:                    os.Getenv("BLNK_BASE_URL"),
+		BlnkCustomerLedgerID:           os.Getenv("BLNK_CUSTOMER_LEDGER_ID"),
+		BlnkProvisioningAPIKey:         os.Getenv("BLNK_PROVISIONING_API_KEY"),
+		BlnkTransferAPIKey:             os.Getenv("BLNK_TRANSFER_API_KEY"),
+		WAMomkenBaseURL:                env("WA_MOMKEN_BASE_URL", "https://wa.momken.com"),
+		WAMomkenAPIKey:                 os.Getenv("WA_MOMKEN_API_KEY"),
+		PhoneOTPHashSecret:             os.Getenv("PHONE_OTP_HASH_SECRET"),
+		AppEnvironment:                 env("APP_ENV", "production"),
+		SyntheticFundingEnabled:        syntheticEnabled,
+		ReconciliationSchedulerEnabled: schedulerEnabled,
+		ReconciliationSchedulerTime:    schedulerTime,
+		ReconciliationSchedulerActorID: strings.TrimSpace(os.Getenv("RECONCILIATION_SCHEDULER_ACTOR_ID")),
+		BlnkSyntheticFundingAPIKey:     os.Getenv("BLNK_SYNTHETIC_FUNDING_API_KEY"),
+		BlnkSyntheticLedgerID:          os.Getenv("BLNK_SYNTHETIC_LEDGER_ID"),
+		BlnkSyntheticSourceBalances:    map[string]string{"YER": os.Getenv("BLNK_SYNTHETIC_SOURCE_YER"), "SAR": os.Getenv("BLNK_SYNTHETIC_SOURCE_SAR"), "USD": os.Getenv("BLNK_SYNTHETIC_SOURCE_USD")},
+	}
+	if cfg.ReconciliationSchedulerEnabled {
+		if cfg.ReconciliationSchedulerActorID == "" {
+			return Config{}, fmt.Errorf("RECONCILIATION_SCHEDULER_ACTOR_ID is required when scheduler is enabled")
+		}
+		if cfg.BlnkTransferAPIKey == "" {
+			return Config{}, fmt.Errorf("daily reconciliation scheduler requires BLNK_TRANSFER_API_KEY")
+		}
 	}
 	if cfg.AppDatabaseURL == "" {
 		return Config{}, fmt.Errorf("APP_DATABASE_URL is required")

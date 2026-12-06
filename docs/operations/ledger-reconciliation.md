@@ -98,3 +98,13 @@ scheduler, automated correction, maker-checker approval, or ledger mutation is a
 - Both endpoints require an administrator bearer token and are read-only. They do not trigger a reconciliation run, schedule jobs, or mutate the ledger.
 - The daily report currently aggregates at most the latest 100 retained runs returned by the history API. An empty day is marked incomplete; any partial run also makes the daily report incomplete. Currency/status dimensions are stored by migration `0011_reconciliation_finding_dimensions.sql`; apply migrations 0010 and 0011 before using persisted report endpoints on a deployed database.
 - Scope remains `wallet_transfers_and_synthetic_funding`; these reports are operational diagnostics, not a complete ledger reconciliation, settlement report, or financial-close certificate. Scheduled execution is intentionally not enabled in this phase.
+
+## Daily scheduler (Phase 13F)
+
+- Migration `0012_reconciliation_schedule_runs.sql` adds a durable UTC-day execution record with status, attempts, lease expiry, linked reconciliation run, and bounded error text.
+- The API process can run the daily worker when `RECONCILIATION_SCHEDULER_ENABLED=true`. It checks once per minute after `RECONCILIATION_SCHEDULER_UTC_TIME` (default `02:00` UTC), and a database claim prevents concurrent API replicas from starting the same date. Failed attempts retry after a five-minute cooldown; expired worker leases can be reclaimed.
+- Enablement requires `BLNK_TRANSFER_API_KEY`, `RECONCILIATION_SCHEDULER_ACTOR_ID` identifying an active admin in `wallet_users`, and migrations 0010 and 0012. The scheduler is disabled by default; no environment secrets or live service settings were changed in this phase.
+- `GET /v1/admin/reconciliation/schedule/runs` exposes the latest 50 scheduler executions to administrators. It is read-only.
+- Execution is at-least-once across a process crash between saving the reconciliation run and marking the schedule complete; operators should check run history before manually recovering such an ambiguous execution. The daily schedule record itself is unique per UTC date.
+- This worker generates a reconciliation run only. It does not email, WhatsApp, or otherwise distribute reports because recipient preferences and a notification delivery channel have not been configured. No ledger mutations or automated corrections are performed.
+- The generated report remains limited to wallet transfers and synthetic funding; it is not a complete financial-close report. Apply migration 0012 only after the normal deployment approval process.

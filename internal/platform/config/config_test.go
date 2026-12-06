@@ -90,3 +90,25 @@ func TestLoadAcceptsWAMomkenOTPConfiguration(t *testing.T) {
 		t.Fatalf("unexpected WhatsApp config: %+v", cfg)
 	}
 }
+
+func TestLoadRejectsSchedulerWithoutSystemAdminActor(t *testing.T) {
+	t.Setenv("APP_DATABASE_URL", "postgres://wallet:secret@localhost/wallet?sslmode=disable")
+	t.Setenv("RECONCILIATION_SCHEDULER_ENABLED", "true")
+	t.Setenv("RECONCILIATION_SCHEDULER_ACTOR_ID", "")
+	if _, err := Load(); err == nil {
+		t.Fatal("enabled scheduler must require an admin actor ID")
+	}
+}
+
+func TestLoadAcceptsDisabledSchedulerWithoutActor(t *testing.T) {
+	t.Setenv("APP_DATABASE_URL", "postgres://wallet:secret@localhost/wallet?sslmode=disable")
+	t.Setenv("RECONCILIATION_SCHEDULER_ENABLED", "false")
+	t.Setenv("RECONCILIATION_SCHEDULER_ACTOR_ID", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ReconciliationSchedulerEnabled {
+		t.Fatal("scheduler must default to disabled")
+	}
+}
