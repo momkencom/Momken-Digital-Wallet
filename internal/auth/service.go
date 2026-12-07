@@ -25,12 +25,13 @@ var (
 )
 
 const (
-	sessionTTL       = 12 * time.Hour
-	argonMemory      = 19 * 1024
-	argonIterations  = 2
-	argonParallelism = 1
-	argonSaltLength  = 16
-	argonKeyLength   = 32
+	sessionTTL        = 12 * time.Hour
+	refreshSessionTTL = 30 * 24 * time.Hour
+	argonMemory       = 19 * 1024
+	argonIterations   = 2
+	argonParallelism  = 1
+	argonSaltLength   = 16
+	argonKeyLength    = 32
 )
 
 type User struct {
@@ -45,9 +46,13 @@ type User struct {
 	CreatedAt       time.Time  `json:"created_at"`
 }
 type Session struct {
-	TokenHash string
-	UserID    string
-	ExpiresAt time.Time
+	TokenHash        string
+	RefreshTokenHash string
+	FamilyID         string
+	UserID           string
+	ExpiresAt        time.Time
+	RefreshExpiresAt time.Time
+	RevokedAt        *time.Time
 }
 type Store interface {
 	CreateUserWithSession(context.Context, User, Session) (User, error)
@@ -57,16 +62,23 @@ type Store interface {
 	SessionByTokenHash(context.Context, string) (Session, error)
 	RevokeSessionWithAudit(context.Context, string, string) error
 }
+type RefreshStore interface {
+	SessionByRefreshTokenHash(context.Context, string) (Session, error)
+	RotateSessionWithAudit(context.Context, string, Session, string) error
+	RevokeSessionFamilyWithAudit(context.Context, string, string) error
+}
 type Clock interface{ Now() time.Time }
 type systemClock struct{}
 
 func (systemClock) Now() time.Time { return time.Now().UTC() }
 
 type Result struct {
-	User      User      `json:"user"`
-	Token     string    `json:"access_token"`
-	TokenType string    `json:"token_type"`
-	ExpiresAt time.Time `json:"expires_at"`
+	User             User      `json:"user"`
+	Token            string    `json:"access_token"`
+	TokenType        string    `json:"token_type"`
+	ExpiresAt        time.Time `json:"expires_at"`
+	RefreshToken     string    `json:"refresh_token"`
+	RefreshExpiresAt time.Time `json:"refresh_expires_at"`
 }
 type Service struct {
 	store Store
@@ -100,15 +112,25 @@ func (s *Service) Register(ctx context.Context, email, password string) (Result,
 	if err != nil {
 		return Result{}, err
 	}
-	expires := s.clock.Now().Add(sessionTTL)
+	refreshToken, err := randomToken(32)
+	if err != nil {
+		return Result{}, err
+	}
+	familyToken, err := randomToken(32)
+	if err != nil {
+		return Result{}, err
+	}
+	now := s.clock.Now()
+	expires := now.Add(sessionTTL)
+	refreshExpires := now.Add(refreshSessionTTL)
 	user := User{ID: id, Email: email, Role: "customer", Status: "active", PasswordHash: hash, CreatedAt: s.clock.Now()}
-	session := Session{TokenHash: hashToken(token), UserID: id, ExpiresAt: expires}
+	session := Session{TokenHash: hashToken(token), RefreshTokenHash: hashToken(refreshToken), FamilyID: hashToken(familyToken), UserID: id, ExpiresAt: expires, RefreshExpiresAt: refreshExpires}
 	user, err = s.store.CreateUserWithSession(ctx, user, session)
 	if err != nil {
 		return Result{}, err
 	}
 	user.PasswordHash = ""
-	return Result{User: user, Token: token, TokenType: "Bearer", ExpiresAt: expires}, nil
+	return Result{User: user, Token: token, TokenType: "Bearer", ExpiresAt: expires, RefreshToken: refreshToken, RefreshExpiresAt: refreshExpires}, nil
 }
 func (s *Service) Login(ctx context.Context, email, password string) (Result, error) {
 	if s == nil || s.store == nil {
@@ -137,14 +159,81 @@ func (s *Service) Login(ctx context.Context, email, password string) (Result, er
 	if err != nil {
 		return Result{}, err
 	}
-	expires := s.clock.Now().Add(sessionTTL)
-	session := Session{TokenHash: hashToken(token), UserID: user.ID, ExpiresAt: expires}
+	refreshToken, err := randomToken(32)
+	if err != nil {
+		return Result{}, err
+	}
+	familyToken, err := randomToken(32)
+	if err != nil {
+		return Result{}, err
+	}
+	now := s.clock.Now()
+	expires := now.Add(sessionTTL)
+	refreshExpires := now.Add(refreshSessionTTL)
+	session := Session{TokenHash: hashToken(token), RefreshTokenHash: hashToken(refreshToken), FamilyID: hashToken(familyToken), UserID: user.ID, ExpiresAt: expires, RefreshExpiresAt: refreshExpires}
 	if err := s.store.CreateSessionWithAudit(ctx, session, "auth.login", user.ID); err != nil {
 		return Result{}, fmt.Errorf("persist login session: %w", err)
 	}
 	user.PasswordHash = ""
-	return Result{User: user, Token: token, TokenType: "Bearer", ExpiresAt: expires}, nil
+	return Result{User: user, Token: token, TokenType: "Bearer", ExpiresAt: expires, RefreshToken: refreshToken, RefreshExpiresAt: refreshExpires}, nil
 }
+func (s *Service) Refresh(ctx context.Context, refreshToken string) (Result, error) {
+	if s == nil || s.store == nil || refreshToken == "" || len(refreshToken) > 256 {
+		return Result{}, ErrUnauthenticated
+	}
+	refreshStore, ok := s.store.(RefreshStore)
+	if !ok {
+		return Result{}, ErrUnauthenticated
+	}
+	oldHash := hashToken(refreshToken)
+	oldSession, err := refreshStore.SessionByRefreshTokenHash(ctx, oldHash)
+	if errors.Is(err, ErrUnauthenticated) {
+		return Result{}, ErrUnauthenticated
+	}
+	if err != nil {
+		return Result{}, fmt.Errorf("load refresh session: %w", err)
+	}
+	if oldSession.RefreshExpiresAt.IsZero() || !s.clock.Now().Before(oldSession.RefreshExpiresAt) || oldSession.FamilyID == "" {
+		return Result{}, ErrUnauthenticated
+	}
+	if oldSession.RevokedAt != nil {
+		if err := refreshStore.RevokeSessionFamilyWithAudit(ctx, oldSession.FamilyID, oldSession.UserID); err != nil {
+			return Result{}, fmt.Errorf("revoke reused refresh-token family: %w", err)
+		}
+		return Result{}, ErrUnauthenticated
+	}
+	user, err := s.store.UserByID(ctx, oldSession.UserID)
+	if errors.Is(err, ErrInvalidCredentials) || (err == nil && user.Status != "active") {
+		return Result{}, ErrUnauthenticated
+	}
+	if err != nil {
+		return Result{}, fmt.Errorf("load refresh account: %w", err)
+	}
+	accessToken, err := randomToken(32)
+	if err != nil {
+		return Result{}, err
+	}
+	newRefreshToken, err := randomToken(32)
+	if err != nil {
+		return Result{}, err
+	}
+	now := s.clock.Now()
+	accessExpires := now.Add(sessionTTL)
+	refreshExpires := now.Add(refreshSessionTTL)
+	next := Session{TokenHash: hashToken(accessToken), RefreshTokenHash: hashToken(newRefreshToken), FamilyID: oldSession.FamilyID, UserID: user.ID, ExpiresAt: accessExpires, RefreshExpiresAt: refreshExpires}
+	if err := refreshStore.RotateSessionWithAudit(ctx, oldHash, next, user.ID); err != nil {
+		if errors.Is(err, ErrUnauthenticated) {
+			if revokeErr := refreshStore.RevokeSessionFamilyWithAudit(ctx, oldSession.FamilyID, user.ID); revokeErr != nil {
+				return Result{}, fmt.Errorf("revoke refresh-token family after rotation conflict: %w", revokeErr)
+			}
+			return Result{}, ErrUnauthenticated
+		}
+		return Result{}, fmt.Errorf("rotate refresh session: %w", err)
+	}
+	user.PasswordHash = ""
+	return Result{User: user, Token: accessToken, TokenType: "Bearer", ExpiresAt: accessExpires, RefreshToken: newRefreshToken, RefreshExpiresAt: refreshExpires}, nil
+}
+
 func (s *Service) Authenticate(ctx context.Context, token string) (User, error) {
 	if s == nil || s.store == nil || token == "" || len(token) > 256 {
 		return User{}, ErrUnauthenticated

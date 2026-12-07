@@ -11,12 +11,16 @@ import (
 type memoryStore struct {
 	usersByEmail map[string]User
 	sessions     map[string]Session
+	refresh      map[string]Session
 	revoked      map[string]bool
 	audits       []string
+	refreshErr   error
+	userErr      error
+	rotateErr    error
 }
 
 func newMemoryStore() *memoryStore {
-	return &memoryStore{usersByEmail: map[string]User{}, sessions: map[string]Session{}, revoked: map[string]bool{}}
+	return &memoryStore{usersByEmail: map[string]User{}, sessions: map[string]Session{}, refresh: map[string]Session{}, revoked: map[string]bool{}}
 }
 func (m *memoryStore) CreateUserWithSession(_ context.Context, u User, s Session) (User, error) {
 	if u.AccountNumber == "" {
@@ -27,6 +31,7 @@ func (m *memoryStore) CreateUserWithSession(_ context.Context, u User, s Session
 	}
 	m.usersByEmail[u.Email] = u
 	m.sessions[s.TokenHash] = s
+	m.refresh[s.RefreshTokenHash] = s
 	m.audits = append(m.audits, "auth.register")
 	return u, nil
 }
@@ -38,6 +43,9 @@ func (m *memoryStore) UserByEmail(_ context.Context, email string) (User, error)
 	return u, nil
 }
 func (m *memoryStore) UserByID(_ context.Context, id string) (User, error) {
+	if m.userErr != nil {
+		return User{}, m.userErr
+	}
 	for _, u := range m.usersByEmail {
 		if u.ID == id {
 			return u, nil
@@ -47,6 +55,7 @@ func (m *memoryStore) UserByID(_ context.Context, id string) (User, error) {
 }
 func (m *memoryStore) CreateSessionWithAudit(_ context.Context, s Session, action, _ string) error {
 	m.sessions[s.TokenHash] = s
+	m.refresh[s.RefreshTokenHash] = s
 	m.audits = append(m.audits, action)
 	return nil
 }
@@ -62,6 +71,46 @@ func (m *memoryStore) RevokeSessionWithAudit(_ context.Context, h, _ string) err
 	m.audits = append(m.audits, "auth.logout")
 	return nil
 }
+
+func (m *memoryStore) SessionByRefreshTokenHash(_ context.Context, hash string) (Session, error) {
+	if m.refreshErr != nil {
+		return Session{}, m.refreshErr
+	}
+	s, ok := m.refresh[hash]
+	if !ok {
+		return Session{}, ErrUnauthenticated
+	}
+	if m.revoked[s.TokenHash] {
+		now := time.Now().UTC()
+		s.RevokedAt = &now
+	}
+	return s, nil
+}
+func (m *memoryStore) RotateSessionWithAudit(_ context.Context, oldRefreshHash string, next Session, userID string) error {
+	if m.rotateErr != nil {
+		return m.rotateErr
+	}
+	old, ok := m.refresh[oldRefreshHash]
+	if !ok || old.UserID != userID || old.FamilyID != next.FamilyID || m.revoked[old.TokenHash] {
+		return ErrUnauthenticated
+	}
+	m.revoked[old.TokenHash] = true
+	m.sessions[next.TokenHash] = next
+	m.refresh[next.RefreshTokenHash] = next
+	m.audits = append(m.audits, "auth.refresh")
+	return nil
+}
+
+func (m *memoryStore) RevokeSessionFamilyWithAudit(_ context.Context, familyID, userID string) error {
+	for _, session := range m.sessions {
+		if session.UserID == userID && session.FamilyID == familyID {
+			m.revoked[session.TokenHash] = true
+		}
+	}
+	m.audits = append(m.audits, "auth.refresh_reuse_detected")
+	return nil
+}
+
 func TestRegisterCreatesCustomerAndOpaqueSession(t *testing.T) {
 	store := newMemoryStore()
 	svc := NewService(store, testClock{time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC)})
@@ -142,3 +191,68 @@ func TestRegisterNeverAcceptsPrivilegedRoleFromInput(t *testing.T) {
 type testClock struct{ now time.Time }
 
 func (c testClock) Now() time.Time { return c.now }
+
+func TestRefreshRotatesAccessAndRefreshTokensAndInvalidatesOldSession(t *testing.T) {
+	store := newMemoryStore()
+	clock := testClock{time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)}
+	service := NewService(store, clock)
+	initial, err := service.Register(context.Background(), "refresh@example.com", "a-long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rotated, err := service.Refresh(context.Background(), initial.RefreshToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rotated.Token == "" || rotated.RefreshToken == "" || rotated.Token == initial.Token || rotated.RefreshToken == initial.RefreshToken {
+		t.Fatal("refresh must issue new access and refresh credentials")
+	}
+	if _, err := service.Authenticate(context.Background(), initial.Token); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("old access token must be invalidated after rotation: %v", err)
+	}
+	if _, err := service.Authenticate(context.Background(), rotated.Token); err != nil {
+		t.Fatalf("new access token should authenticate before replay detection: %v", err)
+	}
+	if _, err := service.Refresh(context.Background(), initial.RefreshToken); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("old refresh token must be single-use: %v", err)
+	}
+	if _, err := service.Authenticate(context.Background(), rotated.Token); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("reusing a rotated refresh token must revoke its session family: %v", err)
+	}
+}
+func TestRefreshRejectsEmptyOrUnknownToken(t *testing.T) {
+	service := NewService(newMemoryStore(), testClock{time.Now().UTC()})
+	for _, token := range []string{"", "not-a-refresh-token"} {
+		if _, err := service.Refresh(context.Background(), token); !errors.Is(err, ErrUnauthenticated) {
+			t.Fatalf("expected unauthenticated for invalid refresh token, got %v", err)
+		}
+	}
+}
+
+func TestRefreshSurfacesStorageFailuresInsteadOfMisreportingUnauthorized(t *testing.T) {
+	store := newMemoryStore()
+	service := NewService(store, testClock{time.Now().UTC()})
+	initial, err := service.Register(context.Background(), "refresh-errors@example.com", "a-long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.refreshErr = errors.New("database unavailable")
+	if _, err := service.Refresh(context.Background(), initial.RefreshToken); err == nil || errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("database failure must not be reported as invalid credentials: %v", err)
+	}
+}
+
+func TestRefreshRejectsSuspendedAccount(t *testing.T) {
+	store := newMemoryStore()
+	service := NewService(store, testClock{time.Now().UTC()})
+	initial, err := service.Register(context.Background(), "refresh-suspended@example.com", "a-long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := store.usersByEmail["refresh-suspended@example.com"]
+	user.Status = "suspended"
+	store.usersByEmail[user.Email] = user
+	if _, err := service.Refresh(context.Background(), initial.RefreshToken); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("suspended account must not refresh: %v", err)
+	}
+}

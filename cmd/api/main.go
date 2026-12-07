@@ -69,6 +69,18 @@ func main() {
 		}
 	}
 	provisioningService := wallets.NewProvisioningService(walletStore, ledgerClient, cfg.BlnkCustomerLedgerID)
+	var statementService *statements.Service
+	if cfg.BlnkBalanceReadAPIKey != "" {
+		balanceURL, parseErr := url.Parse(cfg.BlnkBaseURL)
+		if parseErr != nil {
+			log.Fatalf("parse Blnk balance URL: %v", parseErr)
+		}
+		balanceClient, clientErr := ledger.NewClient(balanceURL, cfg.BlnkBalanceReadAPIKey)
+		if clientErr != nil {
+			log.Fatalf("configure Blnk balance-read client: %v", clientErr)
+		}
+		statementService = statements.NewService(statements.NewPostgresStore(db), statements.NewBlnkLedger(balanceClient))
+	}
 	walletAuthorizer := wallets.NewWalletAuthorizer(db)
 
 	mux := http.NewServeMux()
@@ -89,7 +101,6 @@ func main() {
 	mux.Handle("/v1/admin/audit-events", wallets.NewAdminAuditHandler(authService, walletStore))
 	mux.Handle("/v1/admin/transfers", transfers.NewAdminTransferHandlerWithAuthorization(authService, transfers.NewPostgresStore(db), walletStore))
 	registerAdminReconciliationReadRoutes(mux, authService, db)
-	var statementService *statements.Service
 	if cfg.BlnkTransferAPIKey != "" {
 		transferURL, parseErr := url.Parse(cfg.BlnkBaseURL)
 		if parseErr != nil {
@@ -104,10 +115,6 @@ func main() {
 		transferHandler := transfers.NewHandler(authService, transferService, walletAuthorizer, transferStore)
 		mux.Handle("/v1/transfers", transferHandler)
 		mux.Handle("/v1/transfers/", transferHandler)
-		statementService = statements.NewService(statements.NewPostgresStore(db), statements.NewBlnkLedger(transferLedger))
-		statementHandler := statements.NewHandler(authService, statementService)
-		mux.Handle("GET /v1/wallets/{id}/statement", statementHandler)
-		mux.Handle("GET /v1/wallets/balances", statementHandler)
 		reconciliationService := reconciliation.NewPreviewService(reconciliation.NewPostgresSource(db), reconciliation.NewBlnkSource(transferLedger))
 		reconciliationRunStore := reconciliation.NewPostgresRunStore(db)
 		reconciliationRuns := reconciliation.NewRunService(reconciliationService, reconciliationRunStore)
@@ -170,6 +177,11 @@ func main() {
 		}
 		mux.Handle("/v1/admin/transfers/reconciliation", transfers.NewReconciliationHandlerWithAuthorization(authService, transfers.NewReconciliationService(transferStore, transferLedger), walletStore))
 		mux.Handle("/v1/admin/transfers/reconciliation/", transfers.NewReconciliationHandlerWithAuthorization(authService, transfers.NewReconciliationService(transferStore, transferLedger), walletStore))
+	}
+	if statementService != nil {
+		statementHandler := statements.NewHandler(authService, statementService)
+		mux.Handle("GET /v1/wallets/{id}/statement", statementHandler)
+		mux.Handle("GET /v1/wallets/balances", statementHandler)
 	}
 	mux.Handle("GET /v1/admin/wallets/{id}/statement", statements.NewAdminHandlerWithAuthorization(authService, statementService, walletStore))
 	var phoneSender phoneverification.Sender

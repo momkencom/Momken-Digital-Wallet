@@ -59,3 +59,25 @@ func TestMeEndpointRequiresBearerAndReturnsAuthenticatedUser(t *testing.T) {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestRefreshEndpointRotatesTokens(t *testing.T) {
+	service := NewService(newMemoryStore(), testClock{time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)})
+	initial, err := service.Register(t.Context(), "refresh-http@example.com", "a-long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(service)
+	req := httptest.NewRequest(http.MethodPost, "/v1/auth/refresh", bytes.NewBufferString(`{"refresh_token":"`+initial.RefreshToken+`"}`))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, req)
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", response.Code, response.Body.String())
+	}
+	var result Result
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Token == "" || result.RefreshToken == "" || result.Token == initial.Token || result.RefreshToken == initial.RefreshToken {
+		t.Fatalf("expected rotated credentials, got %+v", result)
+	}
+}

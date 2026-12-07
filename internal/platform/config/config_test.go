@@ -171,3 +171,30 @@ func TestLoadRejectsShortWebhookSecret(t *testing.T) {
 		t.Fatal("short webhook secret must be rejected")
 	}
 }
+
+func TestLoadAcceptsDedicatedBalanceReadKey(t *testing.T) {
+	t.Setenv("APP_DATABASE_URL", "postgres://wallet:secret@localhost/wallet?sslmode=disable")
+	t.Setenv("BLNK_BASE_URL", "https://blnk.example.test")
+	t.Setenv("BLNK_CUSTOMER_LEDGER_ID", "ldg_customer_wallets")
+	t.Setenv("BLNK_PROVISIONING_API_KEY", "provision-key")
+	t.Setenv("BLNK_TRANSFER_API_KEY", "transfer-key")
+	t.Setenv("BLNK_BALANCE_READ_API_KEY", "read-only-key")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.BlnkBalanceReadAPIKey != "read-only-key" {
+		t.Fatal("dedicated balance read key was not loaded")
+	}
+}
+
+func TestLoadRejectsBalanceReadKeyReuse(t *testing.T) {
+	t.Setenv("APP_DATABASE_URL", "postgres://wallet:secret@localhost/wallet?sslmode=disable")
+	t.Setenv("BLNK_BASE_URL", "https://blnk.example.test")
+	t.Setenv("BLNK_CUSTOMER_LEDGER_ID", "ldg_customer_wallets")
+	t.Setenv("BLNK_PROVISIONING_API_KEY", "provision-key")
+	t.Setenv("BLNK_BALANCE_READ_API_KEY", "provision-key")
+	if _, err := Load(); err == nil {
+		t.Fatal("balance read key must be distinct from provisioning key")
+	}
+}

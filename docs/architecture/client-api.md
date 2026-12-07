@@ -6,11 +6,12 @@ The Flutter customer application uses the versioned /v1 API. All customer resour
 
 - POST /v1/auth/register — create a customer account and return a bearer session.
 - POST /v1/auth/login — authenticate with email and password.
+- POST /v1/auth/refresh — rotate a single-use refresh token and issue a new access/refresh token pair.
 - GET /v1/auth/me — retrieve the current authenticated account, including the immutable Momken account number and verified phone state.
 - POST /v1/auth/logout — revoke the current bearer session.
 - POST /v1/auth/phone/otp and POST /v1/auth/phone/verify — attach and verify a Yemen mobile number through Momken WhatsApp OTP.
 
-Access tokens are bearer credentials. Store them only in platform-protected secure storage; never log them or send them to Blnk or the WhatsApp provider. Registration always creates the customer role; role selection is not a client capability.
+Access tokens are bearer credentials with a 12-hour lifetime. Refresh tokens are single-use, rotate atomically, and expire after 30 days. Store both only in platform-protected secure storage; never log them or send them to Blnk or the WhatsApp provider. A successful refresh invalidates the previous access token. Reuse of an already-rotated refresh token revokes the active session family and requires a new login. Sessions created before migration 0018 have no refresh token and require a fresh login after the migration. Registration always creates the customer role; role selection is not a client capability.
 
 ## Wallets
 
@@ -23,7 +24,7 @@ The balances response contains a wallets array. Each item contains wallet_id, cu
 
 The balance endpoint reads Blnk's posted balance (with_queued=false); queued amounts are not included. It fails the entire request if any listed wallet's authoritative balance cannot be read or does not match its configured currency. It never returns Blnk balance identifiers.
 
-The balance endpoint is registered only when the separately scoped BLNK_TRANSFER_API_KEY is configured, because that integration provides the required Blnk balance-read authority. It is not enabled with the provisioning-only key. No new migration is required.
+The balance endpoint is registered only when the separately scoped BLNK_BALANCE_READ_API_KEY is configured with balances:read scope as a dedicated read-only credential. It is intentionally separate from the provisioning and transfer keys. No new migration is required for wallet balances. Apply migration 0018 before deploying refresh-token support.
 
 ## Transfers
 

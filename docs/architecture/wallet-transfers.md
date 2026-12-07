@@ -50,7 +50,7 @@ Blnk's inflight lifecycle is documented at https://docs.blnkfinance.com/transact
 
 ## Credentials and activation
 
-The transfer route is registered only when `BLNK_TRANSFER_API_KEY` is configured. This key must be distinct from the provisioning and synthetic-funding keys and scoped to the required transaction create/read/inflight-update operations. The provisioning key is not reused for money movement. Do not use a Blnk master key.
+The transfer route is registered only when `BLNK_TRANSFER_API_KEY` is configured. This key must be distinct from the provisioning and synthetic-funding keys and scoped to the required transaction create/read/inflight-update operations. The provisioning key is not reused for money movement. Do not use a Blnk master key. Wallet balance and statement reads use a separate BLNK_BALANCE_READ_API_KEY with read-only balance scope; do not reuse the transfer or provisioning credential.
 
 Apply `migrations/0008_recipient_identifiers.sql` and `migrations/0009_phone_otp_challenges.sql` after migrations 0001–0007. The API does not auto-apply migrations. No development-host migration, Blnk service, wallet funding, or real transfer was executed as part of implementation. Automated tests use fakes and HTTP test servers.
 

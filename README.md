@@ -29,3 +29,7 @@ Authentication and wallet ownership foundations are implemented in Go. See `docs
 ## Administrator read APIs
 
 The admin portal uses dedicated role-protected, read-only indexes for wallets and transfers. See [administrator read API contract](docs/architecture/admin-read-api.md). Customer endpoints remain owner-scoped; the admin console must not reuse them to enumerate customer records.
+
+## Customer mobile API
+
+The Flutter customer API contract is documented in [client API](docs/architecture/client-api.md). It covers authentication/session rotation, customer wallets and posted balances, internal transfers, and statements. Balance/statement reads require a dedicated read-only Blnk key; refresh-token support requires migration 0018.

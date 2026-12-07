@@ -63,6 +63,7 @@ API:
 - Register: `POST /v1/auth/register` with JSON `{"email":"user@example.com","password":"at-least-12-chars"}`
 - Login: `POST /v1/auth/login` with the same credential fields
 - Current user: `GET /v1/auth/me` with `Authorization: Bearer <access_token>`
+- Refresh: `POST /v1/auth/refresh` with JSON `{"refresh_token":"<refresh_token>"}`; refresh tokens rotate once and the previous access token is revoked.
 - Logout: `POST /v1/auth/logout` with the same bearer header
 - Liveness: http://127.0.0.1:18080/health/live
 - Readiness: http://127.0.0.1:18080/health/ready
@@ -95,7 +96,7 @@ docker compose down -v
 ## Authentication and wallet ownership
 
 - Passwords use Argon2id; only the encoded password hash is persisted.
-- Access tokens are random opaque bearer credentials. Only SHA-256 token fingerprints are stored; tokens expire after 12 hours and can be revoked.
+- Access tokens are random opaque bearer credentials. Only SHA-256 token fingerprints are stored; access tokens expire after 12 hours. Refresh tokens are also random, stored only as SHA-256 fingerprints, rotate atomically on use, and expire after 30 days. Reuse detection revokes the affected session family. Migration 0018 adds refresh-token and family storage. Existing sessions created before that migration must log in again to obtain a refresh token.
 - Public registration creates the `customer` role only. Privileged roles must be provisioned through a controlled operator process.
 - Create the first administrator only through the one-time bootstrap command after migrations, while `wallet_users` is empty:
 
@@ -111,8 +112,8 @@ unset AUTH_BOOTSTRAP_PASSWORD
 
 The bootstrap command refuses to run once any user exists. Do not expose its password through source files or committed environment files.
 - Registration, login, and logout audit events are committed in the same PostgreSQL transaction as their associated user/session change.
-- Wallet transfer authorization resolves Blnk balance IDs server-side. The sender must own the source wallet; the recipient may be another active customer with a ready wallet in the same currency. The transfer route is disabled unless a dedicated `BLNK_TRANSFER_API_KEY` is configured.
-- Apply migrations 0001–0009 in order before starting the API. The API does not automatically migrate the database. Registration returns the server-assigned 12-digit Momken account number; it is also returned by login and `/v1/auth/me`.
+- Wallet transfer authorization resolves Blnk balance IDs server-side. The sender must own the source wallet; the recipient may be another active customer with a ready wallet in the same currency. The transfer route is disabled unless a dedicated `BLNK_TRANSFER_API_KEY` is configured. Customer wallet balances and statements require a separate read-only `BLNK_BALANCE_READ_API_KEY` scoped to balance reads only.
+- Apply all migrations in lexical order (0001–0018) before starting the API. The API does not automatically migrate the database. Registration returns the server-assigned 12-digit Momken account number; it is also returned by login and `/v1/auth/me`.
 
 ## Internal transfers and recipient lookup
 

@@ -61,6 +61,13 @@ func (s *statementAuthStore) CreateSessionWithAudit(_ context.Context, ss auth.S
 func (s *statementAuthStore) SessionByTokenHash(context.Context, string) (auth.Session, error) {
 	return s.session, nil
 }
+func (s *statementAuthStore) SessionByRefreshTokenHash(context.Context, string) (auth.Session, error) {
+	return s.session, nil
+}
+func (s *statementAuthStore) RotateSessionWithAudit(_ context.Context, _ string, next auth.Session, _ string) error {
+	s.session = next
+	return nil
+}
 func (s *statementAuthStore) RevokeSessionWithAudit(context.Context, string, string) error {
 	return nil
 }

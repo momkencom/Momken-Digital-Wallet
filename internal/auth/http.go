@@ -25,6 +25,7 @@ func NewHandler(service *Service) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/auth/register", h.register)
 	mux.HandleFunc("POST /v1/auth/login", h.login)
+	mux.HandleFunc("POST /v1/auth/refresh", h.refresh)
 	mux.HandleFunc("GET /v1/auth/me", h.me)
 	mux.HandleFunc("POST /v1/auth/logout", h.logout)
 	return mux
@@ -53,6 +54,39 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	}
 	writeAuthJSON(w, http.StatusOK, result)
 }
+
+type refreshRequest struct {
+	RefreshToken string `json:"refresh_token"`
+}
+
+func (h *Handler) refresh(w http.ResponseWriter, r *http.Request) {
+	var req refreshRequest
+	if !decodeRefreshRequest(w, r, &req) {
+		return
+	}
+	result, err := h.service.Refresh(r.Context(), req.RefreshToken)
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	writeAuthJSON(w, http.StatusOK, result)
+}
+
+func decodeRefreshRequest(w http.ResponseWriter, r *http.Request, dst *refreshRequest) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(dst); err != nil || dst.RefreshToken == "" || len(dst.RefreshToken) > 256 {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return false
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
 func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 	user, err := h.currentUser(r)
 	if err != nil {

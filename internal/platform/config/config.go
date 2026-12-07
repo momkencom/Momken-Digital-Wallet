@@ -18,6 +18,7 @@ type Config struct {
 	BlnkCustomerLedgerID              string
 	BlnkProvisioningAPIKey            string
 	BlnkTransferAPIKey                string
+	BlnkBalanceReadAPIKey             string
 	WAMomkenBaseURL                   string
 	WAMomkenAPIKey                    string
 	PhoneOTPHashSecret                string
@@ -83,6 +84,7 @@ func Load() (Config, error) {
 		BlnkCustomerLedgerID:           os.Getenv("BLNK_CUSTOMER_LEDGER_ID"),
 		BlnkProvisioningAPIKey:         os.Getenv("BLNK_PROVISIONING_API_KEY"),
 		BlnkTransferAPIKey:             os.Getenv("BLNK_TRANSFER_API_KEY"),
+		BlnkBalanceReadAPIKey:          os.Getenv("BLNK_BALANCE_READ_API_KEY"),
 		WAMomkenBaseURL:                env("WA_MOMKEN_BASE_URL", "https://wa.momken.com"),
 		WAMomkenAPIKey:                 os.Getenv("WA_MOMKEN_API_KEY"),
 		PhoneOTPHashSecret:             os.Getenv("PHONE_OTP_HASH_SECRET"),
@@ -124,11 +126,14 @@ func Load() (Config, error) {
 	if (cfg.BlnkBaseURL == "") != (cfg.BlnkCustomerLedgerID == "") {
 		return Config{}, fmt.Errorf("BLNK_BASE_URL and BLNK_CUSTOMER_LEDGER_ID must be configured together")
 	}
-	if (cfg.BlnkProvisioningAPIKey != "" || cfg.BlnkTransferAPIKey != "") && cfg.BlnkBaseURL == "" {
+	if (cfg.BlnkProvisioningAPIKey != "" || cfg.BlnkTransferAPIKey != "" || cfg.BlnkBalanceReadAPIKey != "") && cfg.BlnkBaseURL == "" {
 		return Config{}, fmt.Errorf("Blnk API keys require BLNK_BASE_URL and BLNK_CUSTOMER_LEDGER_ID")
 	}
-	if cfg.BlnkTransferAPIKey != "" && (cfg.BlnkTransferAPIKey == cfg.BlnkProvisioningAPIKey || cfg.BlnkTransferAPIKey == cfg.BlnkSyntheticFundingAPIKey) {
+	if cfg.BlnkTransferAPIKey != "" && (cfg.BlnkTransferAPIKey == cfg.BlnkProvisioningAPIKey || cfg.BlnkTransferAPIKey == cfg.BlnkSyntheticFundingAPIKey || cfg.BlnkTransferAPIKey == cfg.BlnkBalanceReadAPIKey) {
 		return Config{}, fmt.Errorf("wallet transfers require a dedicated Blnk API key")
+	}
+	if cfg.BlnkBalanceReadAPIKey != "" && (cfg.BlnkBalanceReadAPIKey == cfg.BlnkProvisioningAPIKey || cfg.BlnkBalanceReadAPIKey == cfg.BlnkSyntheticFundingAPIKey || cfg.BlnkBalanceReadAPIKey == cfg.BlnkTransferAPIKey) {
+		return Config{}, fmt.Errorf("wallet balance reads require a dedicated read-only Blnk API key")
 	}
 	if (cfg.WAMomkenAPIKey == "") != (cfg.PhoneOTPHashSecret == "") {
 		return Config{}, fmt.Errorf("WA_MOMKEN_API_KEY and PHONE_OTP_HASH_SECRET must be configured together")
