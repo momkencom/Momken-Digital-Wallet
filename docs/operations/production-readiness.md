@@ -1,0 +1,45 @@
+# Customer API production-readiness gates
+
+This checklist describes the release gates for the Flutter customer API. Passing Go tests and running the development API does not authorize real-money production traffic.
+
+## Development environment configuration audit
+
+The development API service was inspected without printing secret values:
+
+| Setting | Development status | Required capability |
+|---|---|---|
+| `BLNK_BASE_URL` | Configured | Blnk API host |
+| `BLNK_CUSTOMER_LEDGER_ID` | Missing | Customer ledger provisioning |
+| `BLNK_PROVISIONING_API_KEY` | Missing | Customer identity and wallet creation |
+| `BLNK_TRANSFER_API_KEY` | Missing | Internal transfer hold/commit and reconciliation |
+| `BLNK_BALANCE_READ_API_KEY` | Missing | Posted balance and statement reads |
+| `WA_MOMKEN_BASE_URL` | Configured | WhatsApp OTP host |
+| `WA_MOMKEN_API_KEY` | Missing | Phone verification delivery |
+| `PHONE_OTP_HASH_SECRET` | Missing | OTP HMAC protection |
+
+Do not reuse the provisioning, transfer, balance-read, or synthetic-funding credentials. Each Blnk key must have only its required scope. Keep all secrets in the service environment; never commit them.
+
+## Required before production
+
+- [ ] Provision a dedicated Blnk customer ledger and scoped provisioning key.
+- [ ] Provision a dedicated Blnk transfer key with only required create/read/inflight-update scopes.
+- [ ] Provision a separate read-only Blnk key for posted balances and statements.
+- [ ] Configure WhatsApp OTP credentials and a random secret of at least 32 bytes.
+- [ ] Approve currency policies and limits for YER, SAR, and USD.
+- [ ] Complete KYC, AML, sanctions screening, fraud monitoring, complaints, and operational escalation procedures.
+- [ ] Complete real-ledger reconciliation and incident/rollback rehearsals before enabling real transfers.
+- [ ] Ensure the Flutter client persists refresh tokens in platform secure storage, rotates them on 401/expiry, handles refresh-token reuse revocation, and clears both tokens on logout. The current Flutter client stores only the access token and does not yet implement refresh-token rotation.
+- [ ] Ensure the client completes phone verification where required and presents the recipient confirmation details before transfer submission.
+- [ ] Complete device/platform security review, privacy review, load testing, and production monitoring/alerting.
+- [ ] Apply all migrations 0001–0021 to the production database in the approved maintenance/release window and verify backups/rollback procedures.
+
+## Verified in development
+
+- Go unit/integration tests, full race suite, `go vet`, and API build passed.
+- Migrations 0019–0021 are present in the development PostgreSQL schema.
+- API listens only on `127.0.0.1:18080`; Nginx routes `/v1/*` on `dev.wallet.momken.com` to the Go API.
+- Public TLS API routing returns the expected unauthenticated responses; the Next.js root remains available.
+- Redis-backed API limits return 429 when exceeded and fail closed if the counter is unavailable.
+- No production deployment or production configuration change was performed.
+
+Real-money operations remain disabled until every applicable gate above is completed and explicitly approved.
