@@ -240,7 +240,7 @@ func (s *PostgresProvisioningStore) ListAdminCustomers(ctx context.Context, limi
 	if limit < 1 || limit > 100 {
 		return nil, errors.New("invalid admin customer limit")
 	}
-	rows, err := s.pool.Query(ctx, `SELECT u.id,u.email,u.role,u.status,u.account_number,COALESCE(u.phone_e164,''),u.phone_verified_at,u.created_at,COUNT(w.id)::int
+	rows, err := s.pool.Query(ctx, `SELECT u.id,COALESCE(u.email,''),u.role,u.status,u.account_number,COALESCE(u.phone_e164,''),u.phone_verified_at,u.created_at,COUNT(w.id)::int
  FROM wallet_users u LEFT JOIN wallets w ON w.owner_user_id=u.id
  WHERE u.role='customer' GROUP BY u.id ORDER BY u.created_at DESC,u.id DESC LIMIT $1`, limit)
 	if err != nil {
@@ -261,7 +261,7 @@ func (s *PostgresProvisioningStore) ListAdminCustomers(ctx context.Context, limi
 // GetAdminCustomer returns one customer and safe wallet metadata, never ledger IDs.
 func (s *PostgresProvisioningStore) GetAdminCustomer(ctx context.Context, id string) (AdminCustomerDetail, error) {
 	var item AdminCustomerDetail
-	err := s.pool.QueryRow(ctx, `SELECT id,email,role,status,account_number,COALESCE(phone_e164,''),phone_verified_at,created_at
+	err := s.pool.QueryRow(ctx, `SELECT id,COALESCE(email,''),role,status,account_number,COALESCE(phone_e164,''),phone_verified_at,created_at
  FROM wallet_users WHERE id=$1 AND role='customer'`, id).Scan(&item.ID, &item.Email, &item.Role, &item.Status, &item.AccountNumber, &item.PhoneE164, &item.PhoneVerifiedAt, &item.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AdminCustomerDetail{}, ErrAdminCustomerNotFound
@@ -290,7 +290,7 @@ func (s *PostgresProvisioningStore) ListAdminStaff(ctx context.Context, limit in
 	if limit < 1 || limit > 100 {
 		return nil, errors.New("invalid admin staff limit")
 	}
-	rows, err := s.pool.Query(ctx, `SELECT id,email,role,status,created_at
+	rows, err := s.pool.Query(ctx, `SELECT id,COALESCE(email,''),role,status,created_at
  FROM wallet_users WHERE role IN ('merchant','agent','operations','admin')
  ORDER BY created_at DESC,id DESC LIMIT $1`, limit)
 	if err != nil {

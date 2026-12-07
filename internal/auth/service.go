@@ -16,11 +16,13 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/recipients"
 	"golang.org/x/crypto/argon2"
 )
 
 var (
 	ErrEmailAlreadyRegistered    = errors.New("email already registered")
+	ErrPhoneAlreadyRegistered    = errors.New("phone already registered")
 	ErrInvalidCredentials        = errors.New("invalid email or password")
 	ErrUnauthenticated           = errors.New("authentication required")
 	ErrInvalidInput              = errors.New("invalid authentication input")
@@ -29,13 +31,14 @@ var (
 )
 
 const (
-	sessionTTL        = 12 * time.Hour
-	refreshSessionTTL = 30 * 24 * time.Hour
-	argonMemory       = 19 * 1024
-	argonIterations   = 2
-	argonParallelism  = 1
-	argonSaltLength   = 16
-	argonKeyLength    = 32
+	sessionTTL         = 12 * time.Hour
+	phoneOTPSessionTTL = 5 * time.Minute
+	refreshSessionTTL  = 30 * 24 * time.Hour
+	argonMemory        = 19 * 1024
+	argonIterations    = 2
+	argonParallelism   = 1
+	argonSaltLength    = 16
+	argonKeyLength     = 32
 )
 
 type User struct {
@@ -67,6 +70,9 @@ type Store interface {
 	CreateSessionWithAudit(context.Context, Session, string, string) error
 	SessionByTokenHash(context.Context, string) (Session, error)
 	RevokeSessionWithAudit(context.Context, string, string) error
+}
+type PhoneLoginStore interface {
+	UserByPhone(context.Context, string) (User, error)
 }
 type ProfileStore interface {
 	UpdateDisplayNameWithAudit(context.Context, string, string) (User, error)
@@ -157,6 +163,103 @@ func (s *Service) RegisterWithName(ctx context.Context, email, password, display
 	user.PasswordHash = ""
 	return Result{User: user, Token: token, TokenType: "Bearer", ExpiresAt: expires, RefreshToken: refreshToken, RefreshExpiresAt: refreshExpires}, nil
 }
+func (s *Service) RegisterWithPhone(ctx context.Context, rawPhone, password, displayName string) (Result, error) {
+	if s == nil || s.store == nil || len(password) < 12 || len(password) > 128 {
+		return Result{}, ErrInvalidInput
+	}
+	identifier, err := recipients.NormalizeIdentifier(rawPhone)
+	if err != nil || identifier.Type != recipients.IdentifierMobile {
+		return Result{}, ErrInvalidInput
+	}
+	if displayName != "" {
+		displayName, err = normalizeDisplayName(displayName)
+		if err != nil {
+			return Result{}, ErrInvalidInput
+		}
+	}
+	hash, err := HashPassword(password)
+	if err != nil {
+		return Result{}, err
+	}
+	id, err := randomToken(18)
+	if err != nil {
+		return Result{}, err
+	}
+	token, err := randomToken(32)
+	if err != nil {
+		return Result{}, err
+	}
+	refresh, err := randomToken(32)
+	if err != nil {
+		return Result{}, err
+	}
+	family, err := randomToken(32)
+	if err != nil {
+		return Result{}, err
+	}
+	now := s.clock.Now()
+	expires := now.Add(sessionTTL)
+	refreshExpires := now.Add(refreshSessionTTL)
+	user := User{ID: id, PhoneE164: identifier.Value, DisplayName: displayName, Role: "customer", Status: "active", PasswordHash: hash, CreatedAt: now}
+	session := Session{TokenHash: hashToken(token), RefreshTokenHash: hashToken(refresh), FamilyID: hashToken(family), UserID: id, ExpiresAt: expires, RefreshExpiresAt: refreshExpires}
+	creator, ok := s.store.(interface {
+		CreatePhoneUserWithSession(context.Context, User, Session) (User, error)
+	})
+	if !ok {
+		return Result{}, errors.New("phone registration is not configured")
+	}
+	user, err = creator.CreatePhoneUserWithSession(ctx, user, session)
+	if err != nil {
+		return Result{}, err
+	}
+	user.PasswordHash = ""
+	return Result{User: user, Token: token, TokenType: "Bearer", ExpiresAt: expires, RefreshToken: refresh, RefreshExpiresAt: refreshExpires}, nil
+}
+
+func (s *Service) LoginWithPhoneAndPassword(ctx context.Context, rawPhone, password string) (Result, error) {
+	if s == nil || s.store == nil || len(password) == 0 || len(password) > 128 {
+		return Result{}, ErrInvalidCredentials
+	}
+	identifier, err := recipients.NormalizeIdentifier(rawPhone)
+	if err != nil || identifier.Type != recipients.IdentifierMobile {
+		return Result{}, ErrInvalidCredentials
+	}
+	store, ok := s.store.(PhoneLoginStore)
+	if !ok {
+		return Result{}, ErrInvalidCredentials
+	}
+	user, err := store.UserByPhone(ctx, identifier.Value)
+	if err != nil || user.Status != "active" || user.Role != "customer" || user.PhoneVerifiedAt == nil {
+		_ = argon2.IDKey([]byte(password), []byte("momken-wallet-dummy-salt"), argonIterations, argonMemory, argonParallelism, argonKeyLength)
+		return Result{}, ErrInvalidCredentials
+	}
+	valid, err := VerifyPassword(user.PasswordHash, password)
+	if err != nil || !valid {
+		return Result{}, ErrInvalidCredentials
+	}
+	token, err := randomToken(32)
+	if err != nil {
+		return Result{}, err
+	}
+	refresh, err := randomToken(32)
+	if err != nil {
+		return Result{}, err
+	}
+	family, err := randomToken(32)
+	if err != nil {
+		return Result{}, err
+	}
+	now := s.clock.Now()
+	expires := now.Add(sessionTTL)
+	refreshExpires := now.Add(refreshSessionTTL)
+	session := Session{TokenHash: hashToken(token), RefreshTokenHash: hashToken(refresh), FamilyID: hashToken(family), UserID: user.ID, ExpiresAt: expires, RefreshExpiresAt: refreshExpires}
+	if err := s.store.CreateSessionWithAudit(ctx, session, "auth.phone_password.login", user.ID); err != nil {
+		return Result{}, err
+	}
+	user.PasswordHash = ""
+	return Result{User: user, Token: token, TokenType: "Bearer", ExpiresAt: expires, RefreshToken: refresh, RefreshExpiresAt: refreshExpires}, nil
+}
+
 func (s *Service) Login(ctx context.Context, email, password string) (Result, error) {
 	if s == nil || s.store == nil {
 		return Result{}, errors.New("authentication service is not configured")
@@ -202,6 +305,59 @@ func (s *Service) Login(ctx context.Context, email, password string) (Result, er
 	user.PasswordHash = ""
 	return Result{User: user, Token: token, TokenType: "Bearer", ExpiresAt: expires, RefreshToken: refreshToken, RefreshExpiresAt: refreshExpires}, nil
 }
+func (s *Service) VerifiedPhoneUser(ctx context.Context, phone string) (User, error) {
+	if s == nil || s.store == nil || len(phone) != 13 || !strings.HasPrefix(phone, "+9677") {
+		return User{}, ErrInvalidCredentials
+	}
+	for _, r := range phone[5:] {
+		if r < '0' || r > '9' {
+			return User{}, ErrInvalidCredentials
+		}
+	}
+	store, ok := s.store.(PhoneLoginStore)
+	if !ok {
+		return User{}, ErrInvalidCredentials
+	}
+	user, err := store.UserByPhone(ctx, phone)
+	if err != nil || user.Status != "active" || user.Role != "customer" || user.PhoneVerifiedAt == nil || user.PhoneE164 != phone {
+		return User{}, ErrInvalidCredentials
+	}
+	return user, nil
+}
+
+func (s *Service) LoginWithVerifiedPhone(ctx context.Context, phone string) (Result, error) {
+	if s == nil || s.store == nil || len(phone) != 13 || !strings.HasPrefix(phone, "+9677") {
+		return Result{}, ErrInvalidCredentials
+	}
+	for _, r := range phone[5:] {
+		if r < '0' || r > '9' {
+			return Result{}, ErrInvalidCredentials
+		}
+	}
+	store, ok := s.store.(PhoneLoginStore)
+	if !ok {
+		return Result{}, ErrInvalidCredentials
+	}
+	user, err := store.UserByPhone(ctx, phone)
+	if err != nil {
+		return Result{}, ErrInvalidCredentials
+	}
+	if user.Status != "active" || user.Role != "customer" || user.PhoneVerifiedAt == nil || user.PhoneE164 != phone {
+		return Result{}, ErrInvalidCredentials
+	}
+	token, err := randomToken(32)
+	if err != nil {
+		return Result{}, err
+	}
+	expires := s.clock.Now().Add(phoneOTPSessionTTL)
+	session := Session{TokenHash: hashToken(token), UserID: user.ID, ExpiresAt: expires}
+	if err := s.store.CreateSessionWithAudit(ctx, session, "auth.phone_otp.login", user.ID); err != nil {
+		return Result{}, fmt.Errorf("persist phone OTP login session: %w", err)
+	}
+	user.PasswordHash = ""
+	return Result{User: user, Token: token, TokenType: "Bearer", ExpiresAt: expires}, nil
+}
+
 func (s *Service) Refresh(ctx context.Context, refreshToken string) (Result, error) {
 	if s == nil || s.store == nil || refreshToken == "" || len(refreshToken) > 256 {
 		return Result{}, ErrUnauthenticated

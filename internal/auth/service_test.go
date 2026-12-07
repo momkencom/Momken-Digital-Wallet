@@ -10,6 +10,7 @@ import (
 
 type memoryStore struct {
 	usersByEmail map[string]User
+	usersByPhone map[string]User
 	sessions     map[string]Session
 	refresh      map[string]Session
 	revoked      map[string]bool
@@ -20,7 +21,7 @@ type memoryStore struct {
 }
 
 func newMemoryStore() *memoryStore {
-	return &memoryStore{usersByEmail: map[string]User{}, sessions: map[string]Session{}, refresh: map[string]Session{}, revoked: map[string]bool{}}
+	return &memoryStore{usersByEmail: map[string]User{}, usersByPhone: map[string]User{}, sessions: map[string]Session{}, refresh: map[string]Session{}, revoked: map[string]bool{}}
 }
 func (m *memoryStore) CreateUserWithSession(_ context.Context, u User, s Session) (User, error) {
 	if u.AccountNumber == "" {
@@ -30,6 +31,9 @@ func (m *memoryStore) CreateUserWithSession(_ context.Context, u User, s Session
 		return User{}, ErrEmailAlreadyRegistered
 	}
 	m.usersByEmail[u.Email] = u
+	if u.PhoneE164 != "" {
+		m.usersByPhone[u.PhoneE164] = u
+	}
 	m.sessions[s.TokenHash] = s
 	m.refresh[s.RefreshTokenHash] = s
 	m.audits = append(m.audits, "auth.register")
@@ -477,4 +481,86 @@ func TestUpdateDisplayNameDoesNotAllowNonCustomerAccounts(t *testing.T) {
 	if _, err := service.UpdateDisplayName(context.Background(), created.Token, "Customer Name"); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("non-customer profile update must be rejected: %v", err)
 	}
+}
+
+func (m *memoryStore) UserByPhone(_ context.Context, phone string) (User, error) {
+	u, ok := m.usersByPhone[phone]
+	if !ok {
+		return User{}, ErrInvalidCredentials
+	}
+	return u, nil
+}
+
+func TestPhoneOTPLoginCreatesSessionWithoutPassword(t *testing.T) {
+	clock := testClock{time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)}
+	store := newMemoryStore()
+	user := User{ID: "phone-user", PhoneE164: "+967777454765", PhoneVerifiedAt: ptrTime(clock.Now()), Role: "customer", Status: "active", Email: "phone-user@example.com", CreatedAt: clock.Now()}
+	store.usersByPhone[user.PhoneE164] = user
+	service := NewService(store, clock)
+	result, err := service.LoginWithVerifiedPhone(context.Background(), user.PhoneE164)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Token == "" || result.User.ID != user.ID {
+		t.Fatalf("unexpected login result: %+v", result)
+	}
+	if !result.ExpiresAt.Equal(clock.Now().Add(5 * time.Minute)) {
+		t.Fatalf("OTP login session must expire after five minutes, got %s", result.ExpiresAt)
+	}
+	if result.RefreshToken != "" {
+		t.Fatal("OTP login must not issue a long-lived refresh token that bypasses the app lock")
+	}
+}
+
+func TestPhoneOTPLoginRejectsUnverifiedOrInactivePhone(t *testing.T) {
+	store := newMemoryStore()
+	store.usersByPhone["+967777454765"] = User{ID: "unverified", PhoneE164: "+967777454765", Role: "customer", Status: "active"}
+	service := NewService(store, nil)
+	if _, err := service.LoginWithVerifiedPhone(context.Background(), "+967777454765"); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("expected unverified phone rejected, got %v", err)
+	}
+}
+
+func ptrTime(value time.Time) *time.Time { return &value }
+
+func TestRegisterWithPhoneStoresNormalizedPhoneAndPasswordLoginWorks(t *testing.T) {
+	store := newMemoryStore()
+	service := NewService(store, testClock{time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)})
+	created, err := service.RegisterWithPhone(context.Background(), "777454765", "long-password-123", "Wallet Tester")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.User.PhoneE164 != "+967777454765" || created.User.PhoneVerifiedAt != nil {
+		t.Fatalf("unexpected phone registration state: %+v", created.User)
+	}
+	if _, err := service.LoginWithPhoneAndPassword(context.Background(), "777454765", "long-password-123"); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("unverified phone must not be eligible for password login: %v", err)
+	}
+	verifiedAt := time.Now().UTC()
+	registered := store.usersByEmail[created.User.Email]
+	registered.PhoneVerifiedAt = &verifiedAt
+	store.usersByEmail[created.User.Email] = registered
+	store.usersByPhone[registered.PhoneE164] = registered
+	loggedIn, err := service.LoginWithPhoneAndPassword(context.Background(), "777454765", "long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loggedIn.User.ID != created.User.ID || loggedIn.Token == "" || loggedIn.RefreshToken == "" {
+		t.Fatalf("unexpected phone login result: %+v", loggedIn)
+	}
+	if _, err := service.LoginWithPhoneAndPassword(context.Background(), "777454765", "wrong-password-123"); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("wrong password should fail: %v", err)
+	}
+}
+
+func (m *memoryStore) CreatePhoneUserWithSession(_ context.Context, u User, session Session) (User, error) {
+	if _, exists := m.usersByPhone[u.PhoneE164]; exists {
+		return User{}, ErrInvalidCredentials
+	}
+	u.AccountNumber = "100000000001"
+	m.usersByEmail[u.Email] = u
+	m.usersByPhone[u.PhoneE164] = u
+	m.sessions[session.TokenHash] = session
+	m.refresh[session.RefreshTokenHash] = session
+	return u, nil
 }

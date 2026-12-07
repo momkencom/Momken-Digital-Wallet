@@ -20,8 +20,12 @@ func (s *PostgresStore) CreateUserWithSession(ctx context.Context, u User, sessi
 	}
 	defer tx.Rollback(ctx)
 	var phone, alternate *string
-	err = tx.QueryRow(ctx, `INSERT INTO wallet_users(id,email,password_hash,role,status,created_at,display_name)
-		VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING account_number,phone_e164,phone_verified_at,alternate_number`, u.ID, u.Email, u.PasswordHash, u.Role, u.Status, u.CreatedAt, u.DisplayName).Scan(&u.AccountNumber, &phone, &u.PhoneVerifiedAt, &alternate)
+	var emailArg any = u.Email
+	if u.Email == "" {
+		emailArg = nil
+	}
+	err = tx.QueryRow(ctx, `INSERT INTO wallet_users(id,email,password_hash,role,status,created_at,display_name,phone_e164)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING account_number,phone_e164,phone_verified_at,alternate_number`, u.ID, emailArg, u.PasswordHash, u.Role, u.Status, u.CreatedAt, u.DisplayName, nullablePhone(u.PhoneE164)).Scan(&u.AccountNumber, &phone, &u.PhoneVerifiedAt, &alternate)
 	if phone != nil {
 		u.PhoneE164 = *phone
 	}
@@ -47,16 +51,55 @@ func (s *PostgresStore) CreateUserWithSession(ctx context.Context, u User, sessi
 	return u, nil
 }
 
+func nullablePhone(phone string) any {
+	if phone == "" {
+		return nil
+	}
+	return phone
+}
+
+func (s *PostgresStore) CreatePhoneUserWithSession(ctx context.Context, u User, session Session) (User, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return User{}, err
+	}
+	defer tx.Rollback(ctx)
+	err = tx.QueryRow(ctx, `INSERT INTO wallet_users(id,email,password_hash,role,status,created_at,display_name,phone_e164) VALUES($1,NULL,$2,$3,$4,$5,$6,$7) RETURNING account_number,phone_e164,phone_verified_at,alternate_number`, u.ID, u.PasswordHash, u.Role, u.Status, u.CreatedAt, u.DisplayName, u.PhoneE164).Scan(&u.AccountNumber, &u.PhoneE164, &u.PhoneVerifiedAt, &u.AlternateNumber)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "wallet_users_phone_e164_unique" {
+		return User{}, ErrPhoneAlreadyRegistered
+	}
+	if err != nil {
+		return User{}, err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_auth_sessions(token_hash,user_id,expires_at,refresh_token_hash,refresh_expires_at,family_id) VALUES($1,$2,$3,$4,$5,$6)`, session.TokenHash, session.UserID, session.ExpiresAt, session.RefreshTokenHash, session.RefreshExpiresAt, session.FamilyID); err != nil {
+		return User{}, err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id) VALUES($1,'auth.register.phone','user',$1)`, u.ID); err != nil {
+		return User{}, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return User{}, err
+	}
+	return u, nil
+}
+
 func (s *PostgresStore) UserByEmail(ctx context.Context, email string) (User, error) {
 	return scanUser(s.pool.QueryRow(ctx, `SELECT id,email,password_hash,role,status,created_at,account_number,phone_e164,phone_verified_at,display_name,alternate_number FROM wallet_users WHERE lower(email)=$1`, email))
+}
+func (s *PostgresStore) UserByPhone(ctx context.Context, phone string) (User, error) {
+	return scanUser(s.pool.QueryRow(ctx, `SELECT id,email,password_hash,role,status,created_at,account_number,phone_e164,phone_verified_at,display_name,alternate_number FROM wallet_users WHERE phone_e164=$1 AND phone_verified_at IS NOT NULL`, phone))
 }
 func (s *PostgresStore) UserByID(ctx context.Context, id string) (User, error) {
 	return scanUser(s.pool.QueryRow(ctx, `SELECT id,email,password_hash,role,status,created_at,account_number,phone_e164,phone_verified_at,display_name,alternate_number FROM wallet_users WHERE id=$1`, id))
 }
 func scanUser(row pgx.Row) (User, error) {
 	var u User
-	var phone, alternate *string
-	err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Role, &u.Status, &u.CreatedAt, &u.AccountNumber, &phone, &u.PhoneVerifiedAt, &u.DisplayName, &alternate)
+	var phone, alternate, email *string
+	err := row.Scan(&u.ID, &email, &u.PasswordHash, &u.Role, &u.Status, &u.CreatedAt, &u.AccountNumber, &phone, &u.PhoneVerifiedAt, &u.DisplayName, &alternate)
+	if email != nil {
+		u.Email = *email
+	}
 	if phone != nil {
 		u.PhoneE164 = *phone
 	}
@@ -92,7 +135,7 @@ func (s *PostgresStore) UpdateDisplayNameWithAudit(ctx context.Context, userID, 
 	var phone, alternate *string
 	err = tx.QueryRow(ctx, `UPDATE wallet_users SET display_name=$2,updated_at=now()
 		WHERE id=$1 AND role='customer' AND status='active'
-		RETURNING id,email,password_hash,role,status,created_at,account_number,phone_e164,phone_verified_at,display_name,alternate_number`, userID, displayName).
+		RETURNING id,COALESCE(email,''),password_hash,role,status,created_at,account_number,phone_e164,phone_verified_at,display_name,alternate_number`, userID, displayName).
 		Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Role, &u.Status, &u.CreatedAt, &u.AccountNumber, &phone, &u.PhoneVerifiedAt, &u.DisplayName, &alternate)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrUnauthenticated
@@ -135,7 +178,7 @@ func (s *PostgresStore) SetAlternateNumberWithAudit(ctx context.Context, userID,
 	}
 	var u User
 	var phone, alternate *string
-	err = tx.QueryRow(ctx, `UPDATE wallet_users SET alternate_number=$2,updated_at=now() WHERE id=$1 AND alternate_number IS NULL RETURNING id,email,password_hash,role,status,created_at,account_number,phone_e164,phone_verified_at,display_name,alternate_number`, userID, number).Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Role, &u.Status, &u.CreatedAt, &u.AccountNumber, &phone, &u.PhoneVerifiedAt, &u.DisplayName, &alternate)
+	err = tx.QueryRow(ctx, `UPDATE wallet_users SET alternate_number=$2,updated_at=now() WHERE id=$1 AND alternate_number IS NULL RETURNING id,COALESCE(email,''),password_hash,role,status,created_at,account_number,phone_e164,phone_verified_at,display_name,alternate_number`, userID, number).Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Role, &u.Status, &u.CreatedAt, &u.AccountNumber, &phone, &u.PhoneVerifiedAt, &u.DisplayName, &alternate)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "wallet_users_alternate_number_unique" {
 		return User{}, ErrAlternateNumberTaken

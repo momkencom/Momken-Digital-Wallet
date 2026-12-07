@@ -205,3 +205,40 @@ func TestLoginRejectsMissingAndOversizedCredentialsAsBadRequest(t *testing.T) {
 		}
 	}
 }
+
+func TestPhoneRegisterAndPasswordLoginEndpoints(t *testing.T) {
+	store := newMemoryStore()
+	handler := NewHandler(NewService(store, testClock{time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)}))
+	register := httptest.NewRequest(http.MethodPost, "/v1/auth/register", bytes.NewBufferString(`{"phone":"777454765","password":"a-long-password-123","display_name":"Phone Customer"}`))
+	registered := httptest.NewRecorder()
+	handler.ServeHTTP(registered, register)
+	if registered.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", registered.Code, registered.Body.String())
+	}
+	var created Result
+	if err := json.Unmarshal(registered.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.User.PhoneE164 != "+967777454765" || created.User.Email != "" || created.Token == "" {
+		t.Fatalf("unexpected phone registration: %+v", created.User)
+	}
+
+	verified := time.Now().UTC()
+	user := store.usersByPhone[created.User.PhoneE164]
+	user.PhoneVerifiedAt = &verified
+	store.usersByPhone[created.User.PhoneE164] = user
+	store.usersByEmail[""] = user
+	login := httptest.NewRequest(http.MethodPost, "/v1/auth/login", bytes.NewBufferString(`{"phone":"777454765","password":"a-long-password-123"}`))
+	loggedIn := httptest.NewRecorder()
+	handler.ServeHTTP(loggedIn, login)
+	if loggedIn.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", loggedIn.Code, loggedIn.Body.String())
+	}
+	var result Result
+	if err := json.Unmarshal(loggedIn.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Token == "" || result.RefreshToken == "" || result.User.PhoneE164 != "+967777454765" {
+		t.Fatalf("unexpected phone login result: %+v", result)
+	}
+}

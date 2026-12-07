@@ -38,7 +38,13 @@ func (h *Handler) register(w http.ResponseWriter, r *http.Request) {
 	if !decodeRegistrationRequest(w, r, &req) {
 		return
 	}
-	result, err := h.service.RegisterWithName(r.Context(), req.Email, req.Password, req.DisplayName)
+	var result Result
+	var err error
+	if req.Phone != "" {
+		result, err = h.service.RegisterWithPhone(r.Context(), req.Phone, req.Password, req.DisplayName)
+	} else {
+		result, err = h.service.RegisterWithName(r.Context(), req.Email, req.Password, req.DisplayName)
+	}
 	if err != nil {
 		writeAuthError(w, err)
 		return
@@ -50,7 +56,13 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	if !decodeCredentials(w, r, &req) {
 		return
 	}
-	result, err := h.service.Login(r.Context(), req.Email, req.Password)
+	var result Result
+	var err error
+	if req.Phone != "" {
+		result, err = h.service.LoginWithPhoneAndPassword(r.Context(), req.Phone, req.Password)
+	} else {
+		result, err = h.service.Login(r.Context(), req.Email, req.Password)
+	}
 	if err != nil {
 		writeAuthError(w, err)
 		return
@@ -192,7 +204,7 @@ func decodeRegistrationRequest(w http.ResponseWriter, r *http.Request, dst *regi
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(dst); err != nil || dst.Email == "" || dst.Password == "" || len(dst.DisplayName) > 320 {
+	if err := decoder.Decode(dst); err != nil || (dst.Email == "" && dst.Phone == "") || (dst.Email != "" && dst.Phone != "") || dst.Password == "" || len(dst.DisplayName) > 320 {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return false
 	}
@@ -247,10 +259,12 @@ func bearerToken(r *http.Request) (string, bool) {
 
 type credentials struct {
 	Email    string `json:"email"`
+	Phone    string `json:"phone"`
 	Password string `json:"password"`
 }
 type registrationRequest struct {
 	Email       string `json:"email"`
+	Phone       string `json:"phone"`
 	Password    string `json:"password"`
 	DisplayName string `json:"display_name"`
 }
@@ -259,7 +273,7 @@ func decodeCredentials(w http.ResponseWriter, r *http.Request, dst *credentials)
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(dst); err != nil || dst.Email == "" || len(dst.Email) > 254 || dst.Password == "" || len(dst.Password) > 128 {
+	if err := decoder.Decode(dst); err != nil || (dst.Email == "" && dst.Phone == "") || (dst.Email != "" && dst.Phone != "") || len(dst.Email) > 254 || len(dst.Phone) > 32 || dst.Password == "" || len(dst.Password) > 128 {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return false
 	}
@@ -277,7 +291,7 @@ func writeAuthError(w http.ResponseWriter, err error) {
 		writeAuthJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid credentials"})
 	case errors.Is(err, ErrAlternateNumberAlreadySet), errors.Is(err, ErrAlternateNumberTaken):
 		writeAuthJSON(w, http.StatusConflict, map[string]string{"error": "alternate number unavailable or immutable"})
-	case errors.Is(err, ErrEmailAlreadyRegistered):
+	case errors.Is(err, ErrEmailAlreadyRegistered), errors.Is(err, ErrPhoneAlreadyRegistered):
 		writeAuthJSON(w, http.StatusConflict, map[string]string{"error": "account already exists"})
 	default:
 		writeAuthJSON(w, http.StatusInternalServerError, map[string]string{"error": "request could not be completed"})

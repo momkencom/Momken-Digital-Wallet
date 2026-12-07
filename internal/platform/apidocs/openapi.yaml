@@ -243,15 +243,43 @@ paths:
               required: [phone, code]
               properties: {phone: {type: string}, code: {type: string}}
       responses: {"200": {description: Phone verified}, "400": {description: Invalid code}}
+  /v1/auth/phone/login/otp:
+    post:
+      tags: [Authentication]
+      summary: Request passwordless phone sign-in OTP
+      description: For a registered, verified Yemen mobile number, attempts to send a one-time code. The generic response does not disclose account existence or provider delivery outcomes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone]
+              properties: {phone: {type: string, pattern: "^[0-9]{9}$", description: Yemen mobile number}}
+      responses: {"202": {description: Generic OTP request accepted}, "429": {description: Rate limited}}
+  /v1/auth/phone/login/verify:
+    post:
+      tags: [Authentication]
+      summary: Verify sign-in OTP and create a short session
+      description: Does not require a prior bearer token or password. Issues a normal authenticated access session without a refresh token. The Flutter client applies a five-minute foreground-idle lock and a one-minute background lock using device PIN or biometrics.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone, code]
+              properties: {phone: {type: string, pattern: "^[0-9]{9}$"}, code: {type: string, pattern: "^[0-9]{6}$"}}
+      responses: {"200": {description: Authenticated session}, "400": {description: Invalid or expired OTP}}
   /v1/wallets:
     get:
       tags: [Wallets]
-      summary: List customer wallets
+      summary: List customer or approved merchant wallets
       responses: {"200": {description: Wallet list}}
   /v1/wallets/provision:
     post:
       tags: [Wallets]
-      summary: Provision customer wallet
+      summary: Provision customer or approved merchant wallets
       parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
       requestBody:
         required: true
