@@ -2,6 +2,7 @@ package wallets
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/jackc/pgx/v5"
@@ -215,7 +216,7 @@ func (s *PostgresProvisioningStore) ListAdminAuditEvents(ctx context.Context, li
 	if limit < 1 || limit > 100 {
 		return nil, errors.New("invalid admin audit limit")
 	}
-	rows, err := s.pool.Query(ctx, `SELECT a.id,COALESCE(a.actor_user_id,''),COALESCE(u.email,''),a.action,a.target_type,a.target_id,a.correlation_id,a.occurred_at
+	rows, err := s.pool.Query(ctx, `SELECT a.id,COALESCE(a.actor_user_id,''),COALESCE(u.email,''),a.action,a.target_type,a.target_id,a.correlation_id,a.occurred_at,a.details
  FROM wallet_security_audit a LEFT JOIN wallet_users u ON u.id=a.actor_user_id
  ORDER BY a.occurred_at DESC,a.id DESC LIMIT $1`, limit)
 	if err != nil {
@@ -225,7 +226,7 @@ func (s *PostgresProvisioningStore) ListAdminAuditEvents(ctx context.Context, li
 	items := make([]AdminAuditEvent, 0, limit)
 	for rows.Next() {
 		var item AdminAuditEvent
-		if err := rows.Scan(&item.ID, &item.ActorUserID, &item.ActorEmail, &item.Action, &item.TargetType, &item.TargetID, &item.CorrelationID, &item.OccurredAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.ActorUserID, &item.ActorEmail, &item.Action, &item.TargetType, &item.TargetID, &item.CorrelationID, &item.OccurredAt, &item.Details); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -359,4 +360,62 @@ func (s *PostgresProvisioningStore) HasAdminPermission(ctx context.Context, role
   WHERE rp.role_key=$1 AND rp.permission_key=$2
  )`, role, permission).Scan(&allowed)
 	return allowed, err
+}
+
+// SetAdminRolePermission atomically changes one explicit grant and records its
+// before/after state in the append-only security audit stream.
+func (s *PostgresProvisioningStore) SetAdminRolePermission(ctx context.Context, actorID, role, permission string, granted bool, reason, correlationID string) (bool, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
+	// Serialize grant changes so concurrent updates cannot race the lockout guard.
+	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(731904221)`); err != nil {
+		return false, err
+	}
+	var roleExists bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM wallet_roles WHERE role_key=$1)`, role).Scan(&roleExists); err != nil {
+		return false, err
+	}
+	if !roleExists {
+		return false, ErrAdminRoleNotFound
+	}
+	var permissionExists bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM wallet_permissions WHERE permission_key=$1)`, permission).Scan(&permissionExists); err != nil {
+		return false, err
+	}
+	if !permissionExists {
+		return false, ErrAdminPermissionNotFound
+	}
+	if !granted && role == "admin" && permission == "admin.roles.manage" {
+		return false, ErrAdminRolePermissionProtected
+	}
+	var before bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM wallet_role_permissions WHERE role_key=$1 AND permission_key=$2)`, role, permission).Scan(&before); err != nil {
+		return false, err
+	}
+	if before == granted {
+		return false, tx.Commit(ctx)
+	}
+	if granted {
+		_, err = tx.Exec(ctx, `INSERT INTO wallet_role_permissions(role_key,permission_key) VALUES($1,$2)`, role, permission)
+	} else {
+		_, err = tx.Exec(ctx, `DELETE FROM wallet_role_permissions WHERE role_key=$1 AND permission_key=$2`, role, permission)
+	}
+	if err != nil {
+		return false, err
+	}
+	details, err := json.Marshal(map[string]any{"permission_key": permission, "granted_before": before, "granted_after": granted, "reason_code": reason})
+	if err != nil {
+		return false, err
+	}
+	action := "admin.role_permission.granted"
+	if !granted {
+		action = "admin.role_permission.revoked"
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id,correlation_id,details) VALUES($1,$2,'role',$3,$4,$5)`, actorID, action, role, correlationID, details); err != nil {
+		return false, err
+	}
+	return true, tx.Commit(ctx)
 }

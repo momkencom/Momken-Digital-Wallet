@@ -15,6 +15,14 @@ type adminAccessStoreFake struct {
 	err           error
 	grants        map[string]bool
 	permissionErr error
+	mutations     int
+	actorID       string
+	role          string
+	permission    string
+	granted       bool
+	reason        string
+	correlation   string
+	mutationErr   error
 }
 
 func (s *adminAccessStoreFake) HasAdminPermission(_ context.Context, role, permission string) (bool, error) {
@@ -27,6 +35,16 @@ func (s *adminAccessStoreFake) HasAdminPermission(_ context.Context, role, permi
 	return s.grants[role+":"+permission], nil
 }
 
+func (s *adminAccessStoreFake) SetAdminRolePermission(_ context.Context, actorID, role, permission string, granted bool, reason, correlation string) (bool, error) {
+	s.mutations++
+	s.actorID = actorID
+	s.role = role
+	s.permission = permission
+	s.granted = granted
+	s.reason = reason
+	s.correlation = correlation
+	return s.mutationErr == nil, s.mutationErr
+}
 func (s *adminAccessStoreFake) ListAdminRoles(context.Context) ([]AdminRole, error) {
 	return s.roles, s.err
 }
@@ -129,5 +147,62 @@ func TestAdminAccessCatalogFailsClosedWhenPermissionLookupFails(t *testing.T) {
 	h.ServeHTTP(res, req)
 	if res.Code != http.StatusServiceUnavailable || strings.Contains(res.Body.String(), "context deadline") {
 		t.Fatalf("permission lookup must fail closed without leaking internals, got %d: %s", res.Code, res.Body.String())
+	}
+}
+
+func TestAdminRolePermissionMutationRequiresExplicitManageGrant(t *testing.T) {
+	service, token := adminWalletAuth(t, "admin")
+	store := &adminAccessStoreFake{grants: map[string]bool{}}
+	h := NewAdminAccessHandler(service, store)
+	req := httptest.NewRequest(http.MethodPost, "/v1/admin/roles/operations/permissions", strings.NewReader(`{"permission_key":"admin.staff.read","granted":true,"reason":"role_change"}`))
+	req.Header.Set("Authorization", "Bearer "+token)
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusForbidden || store.mutations != 0 {
+		t.Fatalf("ungranted administrator must not mutate roles: %d %s", res.Code, res.Body.String())
+	}
+}
+func TestAdminRolePermissionMutationUsesAuthenticatedActorAndValidatedReason(t *testing.T) {
+	service, token := adminWalletAuth(t, "admin")
+	store := &adminAccessStoreFake{grants: map[string]bool{"admin:admin.roles.manage": true}}
+	h := NewAdminAccessHandler(service, store)
+	req := httptest.NewRequest(http.MethodPost, "/v1/admin/roles/operations/permissions", strings.NewReader(`{"permission_key":"admin.staff.read","granted":true,"reason":"access_review"}`))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("X-Request-ID", "req-safe-123")
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", res.Code, res.Body.String())
+	}
+	if store.mutations != 1 || store.actorID == "" || store.role != "operations" || store.permission != "admin.staff.read" || !store.granted || store.reason != "access_review" || store.correlation != "req-safe-123" {
+		t.Fatalf("mutation did not preserve authenticated audit context: %+v", store)
+	}
+}
+func TestAdminRolePermissionMutationRejectsFreeformReasonAndUnknownFields(t *testing.T) {
+	service, token := adminWalletAuth(t, "admin")
+	for _, body := range []string{`{"permission_key":"admin.staff.read","granted":true,"reason":"please grant me"}`, `{"permission_key":"admin.staff.read","granted":true,"reason":"role_change","actor_id":"forged"}`} {
+		store := &adminAccessStoreFake{grants: map[string]bool{"admin:admin.roles.manage": true}}
+		h := NewAdminAccessHandler(service, store)
+		req := httptest.NewRequest(http.MethodPost, "/v1/admin/roles/operations/permissions", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		res := httptest.NewRecorder()
+		h.ServeHTTP(res, req)
+		if res.Code != http.StatusBadRequest || store.mutations != 0 {
+			t.Fatalf("invalid body should be rejected: %d %s", res.Code, res.Body.String())
+		}
+	}
+}
+
+func TestAdminRolePermissionMutationDropsUnsafeCorrelationMetadata(t *testing.T) {
+	service, token := adminWalletAuth(t, "admin")
+	store := &adminAccessStoreFake{grants: map[string]bool{"admin:admin.roles.manage": true}}
+	h := NewAdminAccessHandler(service, store)
+	req := httptest.NewRequest(http.MethodPost, "/v1/admin/roles/operations/permissions", strings.NewReader(`{"permission_key":"admin.staff.read","granted":true,"reason":"access_review"}`))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("X-Request-ID", "person@example.test")
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusOK || store.correlation != "" {
+		t.Fatalf("unsafe correlation metadata must be omitted: %d %q %s", res.Code, store.correlation, res.Body.String())
 	}
 }

@@ -2,6 +2,7 @@ package wallets
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"time"
@@ -10,14 +11,15 @@ import (
 )
 
 type AdminAuditEvent struct {
-	ID            int64     `json:"id"`
-	ActorUserID   string    `json:"actor_user_id"`
-	ActorEmail    string    `json:"actor_email"`
-	Action        string    `json:"action"`
-	TargetType    string    `json:"target_type"`
-	TargetID      string    `json:"target_id"`
-	CorrelationID string    `json:"correlation_id"`
-	OccurredAt    time.Time `json:"occurred_at"`
+	ID            int64           `json:"id"`
+	ActorUserID   string          `json:"actor_user_id"`
+	ActorEmail    string          `json:"actor_email"`
+	Action        string          `json:"action"`
+	TargetType    string          `json:"target_type"`
+	TargetID      string          `json:"target_id"`
+	CorrelationID string          `json:"correlation_id"`
+	OccurredAt    time.Time       `json:"occurred_at"`
+	Details       json.RawMessage `json:"details,omitempty"`
 }
 type AdminAuditStore interface {
 	AdminPermissionChecker
