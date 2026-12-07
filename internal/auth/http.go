@@ -29,6 +29,7 @@ func NewHandler(service *Service) http.Handler {
 	mux.HandleFunc("POST /v1/auth/change-password", h.changePassword)
 	mux.HandleFunc("GET /v1/auth/me", h.me)
 	mux.HandleFunc("PATCH /v1/auth/me", h.updateMe)
+	mux.HandleFunc("POST /v1/auth/me/alternate-number", h.setAlternateNumber)
 	mux.HandleFunc("POST /v1/auth/logout", h.logout)
 	return mux
 }
@@ -157,6 +158,36 @@ func (h *Handler) updateMe(w http.ResponseWriter, r *http.Request) {
 	writeAuthJSON(w, http.StatusOK, map[string]User{"user": user})
 }
 
+type setAlternateNumberRequest struct {
+	AlternateNumber string `json:"alternate_number"`
+}
+
+func (h *Handler) setAlternateNumber(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	var req setAlternateNumberRequest
+	if err := decoder.Decode(&req); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	token, ok := bearerToken(r)
+	if !ok {
+		writeAuthError(w, ErrUnauthenticated)
+		return
+	}
+	user, err := h.service.SetAlternateNumber(r.Context(), token, req.AlternateNumber)
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	writeAuthJSON(w, http.StatusOK, map[string]User{"user": user})
+}
+
 func decodeRegistrationRequest(w http.ResponseWriter, r *http.Request, dst *registrationRequest) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	decoder := json.NewDecoder(r.Body)
@@ -244,6 +275,8 @@ func writeAuthError(w http.ResponseWriter, err error) {
 		writeAuthJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
 	case errors.Is(err, ErrInvalidCredentials), errors.Is(err, ErrUnauthenticated):
 		writeAuthJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid credentials"})
+	case errors.Is(err, ErrAlternateNumberAlreadySet), errors.Is(err, ErrAlternateNumberTaken):
+		writeAuthJSON(w, http.StatusConflict, map[string]string{"error": "alternate number unavailable or immutable"})
 	case errors.Is(err, ErrEmailAlreadyRegistered):
 		writeAuthJSON(w, http.StatusConflict, map[string]string{"error": "account already exists"})
 	default:

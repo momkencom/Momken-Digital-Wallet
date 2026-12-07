@@ -6,7 +6,8 @@ The Flutter customer application uses the versioned /v1 API. All customer resour
 
 - POST /v1/auth/register — create a customer account and return a bearer session; optional display_name accepts up to 80 Unicode letters/marks with safe spacing and punctuation.
 - PATCH /v1/auth/me — update the authenticated customer display name; the change is audited.
-- GET /v1/auth/me — retrieve the current authenticated account, including display name, immutable Momken account number, and verified phone state.
+- POST /v1/auth/me/alternate-number — choose one unique 10-digit customer alias. It can be assigned only once and cannot be changed; conflicts return 409.
+- GET /v1/auth/me — retrieve the current authenticated account, including display name, immutable Momken account number, optional immutable 10-digit alternate number, and verified phone state.
 - POST /v1/auth/login — authenticate with email and password.
 - POST /v1/auth/refresh — rotate a single-use refresh token and issue a new access/refresh token pair.
 - POST /v1/auth/change-password — verify the current password, set a new password, and revoke every active session; the customer must log in again.
@@ -35,7 +36,7 @@ Statement movements include debit/credit direction and counterparty display name
 - GET /v1/transfers/{id} — read one incoming or outgoing transfer involving the authenticated customer's wallets.
 - POST /v1/recipients/lookup — resolve an eligible recipient before confirmation; returns only display name, masked account number, and currency.
 
-History responses include direction and counterparty display name; the counterparty account number is masked to its last four digits. Migration 0020 adds source/destination history indexes for bounded pagination. Recipient lookup excludes the caller, requires an active customer and ready wallet (and verified phone when using a mobile number), and is limited to 10 requests per minute and 100 per day per customer. Migration 0021 stores only lookup timestamps for rate limiting; submitted identifiers are not retained. A customer can read a transfer only when they own its source or destination wallet. Ledger identifiers and internal references are never returned.
+History responses include direction and counterparty display name; the counterparty account number is masked to its last four digits. Migration 0020 adds source/destination history indexes for bounded pagination. Recipient lookup excludes the caller and requires an active customer and ready wallet (plus verified phone for mobile lookup). A 10-digit identifier resolves only against the immutable alternate number; the 12-digit Momken account number remains separate. Customer-level lookup limits are 10 per minute and 100 per day. Migration 0021 stores only lookup timestamps for rate limiting; submitted identifiers are not retained. A customer can read a transfer only when they own its source or destination wallet. Ledger identifiers and internal references are never returned.
 
 See wallet-transfers.md for exact amount, currency-policy, idempotency, recipient-resolution, and ambiguous-outcome rules.
 
@@ -43,9 +44,9 @@ See wallet-transfers.md for exact amount, currency-policy, idempotency, recipien
 
 These routes provide the customer app's current identity, wallet, transfer, and statement foundations. They do not by themselves establish production authorization for real-money deposits, withdrawals, card payments, remittances, or cash-out. Those require approved providers, compliance controls, operational reconciliation, and explicit release authorization. Blnk remains authoritative for balances; the application database is not a balance ledger.
 
-Customer profile display names are presentation data, not identity proof. The customer cannot change email, role, status, account number, or phone verification through this endpoint. Apply migration 0019 before deploying profile support.
+Customer profile display names are presentation data, not identity proof. The customer cannot change email, role, status, account number, or phone verification through this endpoint. Apply migration 0019 before deploying profile support and migration 0022 before enabling alternate-number assignment and lookup.
 
-Sensitive write/authentication endpoints are also rate-limited per client IP at the API layer using Redis:
+Alternate-number assignment is limited to 5 attempts per hour per client IP. Sensitive write/authentication endpoints are also rate-limited per client IP at the API layer using Redis:
 
 | Endpoint | Limit |
 |---|---:|

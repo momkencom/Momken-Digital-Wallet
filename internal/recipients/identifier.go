@@ -21,6 +21,7 @@ type Details struct {
 const (
 	IdentifierMobile  = "mobile"
 	IdentifierAccount = "account_number"
+	IdentifierAlias   = "alias"
 	IdentifierWallet  = "wallet_id"
 )
 
@@ -66,6 +67,9 @@ func NormalizeIdentifier(input string) (Identifier, error) {
 	n := digits.String()
 	if len(n) == 9 && n[0] == '7' && !plus {
 		return Identifier{Type: IdentifierMobile, Value: "+967" + n}, nil
+	}
+	if len(n) == 10 && !plus {
+		return Identifier{Type: IdentifierAlias, Value: n}, nil
 	}
 	if strings.HasPrefix(n, "00967") && len(n) == 14 {
 		n = n[2:]

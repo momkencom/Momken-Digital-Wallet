@@ -50,6 +50,10 @@ func (a *WalletAuthorizer) ResolveRecipientWallet(ctx context.Context, identifie
 		query = `SELECT w.id FROM wallets w JOIN wallet_users u ON u.id=w.owner_user_id
 			WHERE u.account_number=$1 AND u.status='active' AND u.role='customer' AND w.currency=$2
 			AND w.status='active' AND w.provisioning_state='ready' AND w.blnk_balance_id IS NOT NULL`
+	case recipients.IdentifierAlias:
+		query = `SELECT w.id FROM wallets w JOIN wallet_users u ON u.id=w.owner_user_id
+			WHERE u.alternate_number=$1 AND u.status='active' AND u.role='customer' AND w.currency=$2
+			AND w.status='active' AND w.provisioning_state='ready' AND w.blnk_balance_id IS NOT NULL`
 	case recipients.IdentifierWallet:
 		query = `SELECT w.id FROM wallets w JOIN wallet_users u ON u.id=w.owner_user_id
 			WHERE w.id=$1 AND u.status='active' AND u.role='customer' AND w.currency=$2
@@ -106,6 +110,8 @@ func (a *WalletAuthorizer) LookupRecipient(ctx context.Context, actorID string, 
 		predicate = "u.phone_e164=$1 AND u.phone_verified_at IS NOT NULL"
 	case recipients.IdentifierAccount:
 		predicate = "u.account_number=$1"
+	case recipients.IdentifierAlias:
+		predicate = "u.alternate_number=$1"
 	case recipients.IdentifierWallet:
 		predicate = "w.id=$1"
 	default:

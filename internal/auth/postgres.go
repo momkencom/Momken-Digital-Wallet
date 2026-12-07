@@ -19,11 +19,14 @@ func (s *PostgresStore) CreateUserWithSession(ctx context.Context, u User, sessi
 		return User{}, err
 	}
 	defer tx.Rollback(ctx)
-	var phone *string
+	var phone, alternate *string
 	err = tx.QueryRow(ctx, `INSERT INTO wallet_users(id,email,password_hash,role,status,created_at,display_name)
-		VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING account_number,phone_e164,phone_verified_at`, u.ID, u.Email, u.PasswordHash, u.Role, u.Status, u.CreatedAt, u.DisplayName).Scan(&u.AccountNumber, &phone, &u.PhoneVerifiedAt)
+		VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING account_number,phone_e164,phone_verified_at,alternate_number`, u.ID, u.Email, u.PasswordHash, u.Role, u.Status, u.CreatedAt, u.DisplayName).Scan(&u.AccountNumber, &phone, &u.PhoneVerifiedAt, &alternate)
 	if phone != nil {
 		u.PhoneE164 = *phone
+	}
+	if alternate != nil {
+		u.AlternateNumber = *alternate
 	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "wallet_users_email_lower_unique" {
@@ -45,17 +48,20 @@ func (s *PostgresStore) CreateUserWithSession(ctx context.Context, u User, sessi
 }
 
 func (s *PostgresStore) UserByEmail(ctx context.Context, email string) (User, error) {
-	return scanUser(s.pool.QueryRow(ctx, `SELECT id,email,password_hash,role,status,created_at,account_number,phone_e164,phone_verified_at,display_name FROM wallet_users WHERE lower(email)=$1`, email))
+	return scanUser(s.pool.QueryRow(ctx, `SELECT id,email,password_hash,role,status,created_at,account_number,phone_e164,phone_verified_at,display_name,alternate_number FROM wallet_users WHERE lower(email)=$1`, email))
 }
 func (s *PostgresStore) UserByID(ctx context.Context, id string) (User, error) {
-	return scanUser(s.pool.QueryRow(ctx, `SELECT id,email,password_hash,role,status,created_at,account_number,phone_e164,phone_verified_at,display_name FROM wallet_users WHERE id=$1`, id))
+	return scanUser(s.pool.QueryRow(ctx, `SELECT id,email,password_hash,role,status,created_at,account_number,phone_e164,phone_verified_at,display_name,alternate_number FROM wallet_users WHERE id=$1`, id))
 }
 func scanUser(row pgx.Row) (User, error) {
 	var u User
-	var phone *string
-	err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Role, &u.Status, &u.CreatedAt, &u.AccountNumber, &phone, &u.PhoneVerifiedAt, &u.DisplayName)
+	var phone, alternate *string
+	err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Role, &u.Status, &u.CreatedAt, &u.AccountNumber, &phone, &u.PhoneVerifiedAt, &u.DisplayName, &alternate)
 	if phone != nil {
 		u.PhoneE164 = *phone
+	}
+	if alternate != nil {
+		u.AlternateNumber = *alternate
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrInvalidCredentials
@@ -83,11 +89,11 @@ func (s *PostgresStore) UpdateDisplayNameWithAudit(ctx context.Context, userID, 
 	}
 	defer tx.Rollback(ctx)
 	var u User
-	var phone *string
+	var phone, alternate *string
 	err = tx.QueryRow(ctx, `UPDATE wallet_users SET display_name=$2,updated_at=now()
 		WHERE id=$1 AND role='customer' AND status='active'
-		RETURNING id,email,password_hash,role,status,created_at,account_number,phone_e164,phone_verified_at,display_name`, userID, displayName).
-		Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Role, &u.Status, &u.CreatedAt, &u.AccountNumber, &phone, &u.PhoneVerifiedAt, &u.DisplayName)
+		RETURNING id,email,password_hash,role,status,created_at,account_number,phone_e164,phone_verified_at,display_name,alternate_number`, userID, displayName).
+		Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Role, &u.Status, &u.CreatedAt, &u.AccountNumber, &phone, &u.PhoneVerifiedAt, &u.DisplayName, &alternate)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrUnauthenticated
 	}
@@ -97,8 +103,53 @@ func (s *PostgresStore) UpdateDisplayNameWithAudit(ctx context.Context, userID, 
 	if phone != nil {
 		u.PhoneE164 = *phone
 	}
+	if alternate != nil {
+		u.AlternateNumber = *alternate
+	}
 	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id)
 		VALUES($1,'customer.profile.updated','user',$1)`, userID); err != nil {
+		return User{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return User{}, err
+	}
+	return u, nil
+}
+
+func (s *PostgresStore) SetAlternateNumberWithAudit(ctx context.Context, userID, number string) (User, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return User{}, err
+	}
+	defer tx.Rollback(ctx)
+	var existing *string
+	err = tx.QueryRow(ctx, `SELECT alternate_number FROM wallet_users WHERE id=$1 AND role='customer' AND status='active' FOR UPDATE`, userID).Scan(&existing)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return User{}, ErrUnauthenticated
+	}
+	if err != nil {
+		return User{}, err
+	}
+	if existing != nil {
+		return User{}, ErrAlternateNumberAlreadySet
+	}
+	var u User
+	var phone, alternate *string
+	err = tx.QueryRow(ctx, `UPDATE wallet_users SET alternate_number=$2,updated_at=now() WHERE id=$1 AND alternate_number IS NULL RETURNING id,email,password_hash,role,status,created_at,account_number,phone_e164,phone_verified_at,display_name,alternate_number`, userID, number).Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Role, &u.Status, &u.CreatedAt, &u.AccountNumber, &phone, &u.PhoneVerifiedAt, &u.DisplayName, &alternate)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "wallet_users_alternate_number_unique" {
+		return User{}, ErrAlternateNumberTaken
+	}
+	if err != nil {
+		return User{}, err
+	}
+	if phone != nil {
+		u.PhoneE164 = *phone
+	}
+	if alternate != nil {
+		u.AlternateNumber = *alternate
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id) VALUES($1,'customer.alternate_number.created','user',$1)`, userID); err != nil {
 		return User{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {

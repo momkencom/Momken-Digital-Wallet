@@ -32,7 +32,7 @@ func TestHandlerServesSwaggerUIAndOpenAPI(t *testing.T) {
 	if err := json.Unmarshal([]byte("{}"), &document); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(spec.Body.String(), "openapi: 3.1.0") || !strings.Contains(spec.Body.String(), "/v1/transfers") || !strings.Contains(spec.Body.String(), "bearerAuth") {
+	if !strings.Contains(spec.Body.String(), "openapi: 3.1.0") || !strings.Contains(spec.Body.String(), "/v1/transfers") || !strings.Contains(spec.Body.String(), "/v1/auth/me/alternate-number") || !strings.Contains(spec.Body.String(), "bearerAuth") {
 		t.Fatalf("OpenAPI document is missing required API contract sections")
 	}
 }

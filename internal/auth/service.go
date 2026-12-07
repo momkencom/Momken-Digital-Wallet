@@ -20,10 +20,12 @@ import (
 )
 
 var (
-	ErrEmailAlreadyRegistered = errors.New("email already registered")
-	ErrInvalidCredentials     = errors.New("invalid email or password")
-	ErrUnauthenticated        = errors.New("authentication required")
-	ErrInvalidInput           = errors.New("invalid authentication input")
+	ErrEmailAlreadyRegistered    = errors.New("email already registered")
+	ErrInvalidCredentials        = errors.New("invalid email or password")
+	ErrUnauthenticated           = errors.New("authentication required")
+	ErrInvalidInput              = errors.New("invalid authentication input")
+	ErrAlternateNumberTaken      = errors.New("alternate number is already in use")
+	ErrAlternateNumberAlreadySet = errors.New("alternate number cannot be changed")
 )
 
 const (
@@ -43,6 +45,7 @@ type User struct {
 	Role            string     `json:"role"`
 	Status          string     `json:"status"`
 	AccountNumber   string     `json:"account_number,omitempty"`
+	AlternateNumber string     `json:"alternate_number,omitempty"`
 	PhoneE164       string     `json:"phone_e164,omitempty"`
 	PhoneVerifiedAt *time.Time `json:"phone_verified_at,omitempty"`
 	PasswordHash    string     `json:"-"`
@@ -67,6 +70,9 @@ type Store interface {
 }
 type ProfileStore interface {
 	UpdateDisplayNameWithAudit(context.Context, string, string) (User, error)
+}
+type AlternateNumberStore interface {
+	SetAlternateNumberWithAudit(context.Context, string, string) (User, error)
 }
 type PasswordStore interface {
 	ChangePasswordAndRevokeSessions(context.Context, string, string, string) error
@@ -302,6 +308,45 @@ func normalizeDisplayName(value string) (string, error) {
 		return "", ErrInvalidInput
 	}
 	return value, nil
+}
+
+func (s *Service) SetAlternateNumber(ctx context.Context, token, alternateNumber string) (User, error) {
+	if s == nil || s.store == nil {
+		return User{}, errors.New("authentication service is not configured")
+	}
+	user, err := s.Authenticate(ctx, token)
+	if err != nil {
+		return User{}, err
+	}
+	alternateNumber, err = normalizeAlternateNumber(alternateNumber)
+	if err != nil {
+		return User{}, ErrInvalidInput
+	}
+	store, ok := s.store.(AlternateNumberStore)
+	if !ok {
+		return User{}, errors.New("alternate number service is not configured")
+	}
+	return store.SetAlternateNumberWithAudit(ctx, user.ID, alternateNumber)
+}
+
+func normalizeAlternateNumber(value string) (string, error) {
+	var normalized strings.Builder
+	for _, digit := range strings.TrimSpace(value) {
+		switch {
+		case digit >= '0' && digit <= '9':
+			normalized.WriteRune(digit)
+		case digit >= '\u0660' && digit <= '\u0669':
+			normalized.WriteRune('0' + digit - '\u0660')
+		case digit >= '\u06f0' && digit <= '\u06f9':
+			normalized.WriteRune('0' + digit - '\u06f0')
+		default:
+			return "", ErrInvalidInput
+		}
+	}
+	if normalized.Len() != 10 {
+		return "", ErrInvalidInput
+	}
+	return normalized.String(), nil
 }
 
 func (s *Service) ChangePassword(ctx context.Context, token, currentPassword, newPassword string) error {

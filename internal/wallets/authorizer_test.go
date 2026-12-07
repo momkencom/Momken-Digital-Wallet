@@ -72,6 +72,18 @@ func TestRecipientResolverUsesNormalizedVerifiedMobile(t *testing.T) {
 		t.Fatalf("unexpected recipient resolution %q %v", got, err)
 	}
 }
+func TestRecipientResolverSupportsTenDigitAlternateNumber(t *testing.T) {
+	a := NewWalletAuthorizer(fakeQueryer{rows: map[string]fakeRow{"1234567890:YER": {id: "wallet-alias"}}})
+	id, err := recipients.NormalizeIdentifier("1234567890")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := a.ResolveRecipientWallet(context.Background(), id, "YER")
+	if err != nil || got != "wallet-alias" {
+		t.Fatalf("unexpected alternate number resolution %q %v", got, err)
+	}
+}
+
 func TestRecipientResolverSupportsAccountNumber(t *testing.T) {
 	a := NewWalletAuthorizer(fakeQueryer{rows: map[string]fakeRow{"123456789012:YER": {id: "wallet-recipient"}}})
 	id, err := recipients.NormalizeIdentifier("1234-5678-9012")
@@ -159,6 +171,17 @@ func TestRecipientLookupExcludesSelfRequiresVerifiedPhoneAndRateLimits(t *testin
 	}
 	if q.args[1][2] != "sender-user" {
 		t.Fatalf("actor must be excluded from recipient lookup: %#v", q.args[1])
+	}
+}
+
+func TestAlternateNumberLookupUsesImmutableAliasColumn(t *testing.T) {
+	q := &querySequenceCapture{rows: []pgx.Row{fakeRow{id: "attempt-1"}, fakeRecipientDetailsRow{name: "Alias Recipient", account: "123456789012", currency: "YER"}}}
+	_, err := NewWalletAuthorizer(q).LookupRecipient(context.Background(), "sender", recipients.Identifier{Type: recipients.IdentifierAlias, Value: "1234567890"}, "YER")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(q.queries) != 2 || !strings.Contains(q.queries[1], "u.alternate_number=$1") {
+		t.Fatalf("expected alias lookup predicate, got %+v", q.queries)
 	}
 }
 

@@ -49,6 +49,7 @@ func DefaultRules() []Rule {
 		{Name: "auth-register", Method: http.MethodPost, Path: "/v1/auth/register", Limit: 5, Window: time.Hour},
 		{Name: "auth-refresh", Method: http.MethodPost, Path: "/v1/auth/refresh", Limit: 30, Window: time.Minute},
 		{Name: "auth-password-change", Method: http.MethodPost, Path: "/v1/auth/change-password", Limit: 5, Window: time.Hour},
+		{Name: "customer-alternate-number", Method: http.MethodPost, Path: "/v1/auth/me/alternate-number", Limit: 5, Window: time.Hour},
 		{Name: "phone-otp-request", Method: http.MethodPost, Path: "/v1/auth/phone/otp", Limit: 3, Window: time.Minute},
 		{Name: "phone-otp-verify", Method: http.MethodPost, Path: "/v1/auth/phone/verify", Limit: 10, Window: 5 * time.Minute},
 		{Name: "recipient-lookup", Method: http.MethodPost, Path: "/v1/recipients/lookup", Limit: 30, Window: time.Minute},

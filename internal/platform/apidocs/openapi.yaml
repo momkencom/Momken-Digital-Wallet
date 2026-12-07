@@ -69,6 +69,26 @@ paths:
       summary: Update display name
       responses:
         '200': {description: Profile updated}
+  /v1/auth/me/alternate-number:
+    post:
+      tags: [Profile]
+      summary: Set the customer ten-digit alternate number once
+      description: The value is unique and immutable after the first successful assignment.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [alternate_number]
+              properties:
+                alternate_number: {type: string, pattern: '^[0-9]{10}$'}
+      responses:
+        '200': {description: Alternate number assigned}
+        '400': {description: Invalid alternate number}
+        '401': {description: Authentication required}
+        '409': {description: Number already in use or customer already chose one}
+        '429': {description: Rate limit exceeded}
   /v1/auth/phone/otp:
     post:
       tags: [Authentication]

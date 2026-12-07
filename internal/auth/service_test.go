@@ -113,6 +113,26 @@ func (m *memoryStore) UpdateDisplayNameWithAudit(_ context.Context, userID, name
 	return User{}, ErrUnauthenticated
 }
 
+func (m *memoryStore) SetAlternateNumberWithAudit(_ context.Context, userID, number string) (User, error) {
+	for _, u := range m.usersByEmail {
+		if u.AlternateNumber == number {
+			return User{}, ErrAlternateNumberTaken
+		}
+	}
+	for email, u := range m.usersByEmail {
+		if u.ID == userID && u.Role == "customer" && u.Status == "active" {
+			if u.AlternateNumber != "" {
+				return User{}, ErrAlternateNumberAlreadySet
+			}
+			u.AlternateNumber = number
+			m.usersByEmail[email] = u
+			m.audits = append(m.audits, "customer.alternate_number.created")
+			return u, nil
+		}
+	}
+	return User{}, ErrUnauthenticated
+}
+
 func (m *memoryStore) ChangePasswordAndRevokeSessions(_ context.Context, userID, oldHash, newHash string) error {
 	for email, user := range m.usersByEmail {
 		if user.ID == userID {
@@ -170,6 +190,38 @@ func TestRegisterCreatesCustomerAndOpaqueSession(t *testing.T) {
 		t.Fatal("registration must record an audit event")
 	}
 }
+func TestAlternateNumberCanBeChosenOnlyOnceAndMustBeUnique(t *testing.T) {
+	store := newMemoryStore()
+	svc := NewService(store, testClock{time.Now().UTC()})
+	a, err := svc.Register(context.Background(), "alias-a@example.com", "a-long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := svc.Register(context.Background(), "alias-b@example.com", "a-long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SetAlternateNumber(context.Background(), a.Token, "123456789"); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("expected invalid length, got %v", err)
+	}
+	updated, err := svc.SetAlternateNumber(context.Background(), a.Token, "1234567890")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.AlternateNumber != "1234567890" {
+		t.Fatalf("alias missing: %+v", updated)
+	}
+	if _, err := svc.SetAlternateNumber(context.Background(), b.Token, "١٢٣٤٥٦٧٨٩٠"); !errors.Is(err, ErrAlternateNumberTaken) {
+		t.Fatalf("Arabic-Indic digits should normalize to the same alias, got %v", err)
+	}
+	if _, err := svc.SetAlternateNumber(context.Background(), b.Token, "1234567890"); !errors.Is(err, ErrAlternateNumberTaken) {
+		t.Fatalf("expected uniqueness conflict, got %v", err)
+	}
+	if _, err := svc.SetAlternateNumber(context.Background(), a.Token, "0987654321"); !errors.Is(err, ErrAlternateNumberAlreadySet) {
+		t.Fatalf("expected immutable value, got %v", err)
+	}
+}
+
 func TestLoginAuthenticatesAndRejectsWrongPassword(t *testing.T) {
 	store := newMemoryStore()
 	svc := NewService(store, testClock{time.Now().UTC()})

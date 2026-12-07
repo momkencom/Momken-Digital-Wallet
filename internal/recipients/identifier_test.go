@@ -24,6 +24,16 @@ func TestNormalizeAccountNumber(t *testing.T) {
 	}
 }
 
+func TestNormalizeTenDigitAlternateNumber(t *testing.T) {
+	got, err := NormalizeIdentifier("1234567890")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Type != IdentifierAlias || got.Value != "1234567890" {
+		t.Fatalf("unexpected alias identifier: %+v", got)
+	}
+}
+
 func TestNormalizeWalletID(t *testing.T) {
 	got, err := NormalizeIdentifier("wlt_Abcdefghijklmnop")
 	if err != nil {

@@ -62,6 +62,35 @@ func TestMeEndpointRequiresBearerAndReturnsAuthenticatedUser(t *testing.T) {
 	}
 }
 
+func TestAlternateNumberEndpointRequiresAuthAndIsOneTime(t *testing.T) {
+	store := newMemoryStore()
+	service := NewService(store, testClock{time.Now().UTC()})
+	created, err := service.Register(t.Context(), "alias-http@example.com", "a-long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := NewHandler(service)
+	unauth := httptest.NewRecorder()
+	h.ServeHTTP(unauth, httptest.NewRequest(http.MethodPost, "/v1/auth/me/alternate-number", bytes.NewBufferString(`{"alternate_number":"1234567890"}`)))
+	if unauth.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401, got %d", unauth.Code)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/v1/auth/me/alternate-number", bytes.NewBufferString(`{"alternate_number":"1234567890"}`))
+	req.Header.Set("Authorization", "Bearer "+created.Token)
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"alternate_number":"1234567890"`) {
+		t.Fatalf("expected saved alias, got %d: %s", res.Code, res.Body.String())
+	}
+	req = httptest.NewRequest(http.MethodPost, "/v1/auth/me/alternate-number", bytes.NewBufferString(`{"alternate_number":"0987654321"}`))
+	req.Header.Set("Authorization", "Bearer "+created.Token)
+	res = httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusConflict {
+		t.Fatalf("expected 409 for immutable alias, got %d: %s", res.Code, res.Body.String())
+	}
+}
+
 func TestRefreshEndpointRotatesTokens(t *testing.T) {
 	service := NewService(newMemoryStore(), testClock{time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)})
 	initial, err := service.Register(t.Context(), "refresh-http@example.com", "a-long-password-123")

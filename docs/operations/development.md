@@ -60,6 +60,8 @@ Wallet provisioning:
 - This development provisioning flow is not production KYC. Before production, require verified contact details, approved KYC/AML policy, consent and privacy review, and an operations-approved reconciliation procedure.
 
 API:
+- Interactive Swagger UI: https://dev.wallet.momken.com/docs/ (OpenAPI 3.1: https://dev.wallet.momken.com/openapi.yaml).
+- Alternate number: `POST /v1/auth/me/alternate-number` with bearer auth and JSON `{"alternate_number":"1234567890"}`. It is globally unique, exactly 10 digits, and can be selected once only.
 - Register: `POST /v1/auth/register` with JSON `{"email":"user@example.com","password":"at-least-12-chars","display_name":"Customer Name"}`; display_name is optional.
 - Update profile: `PATCH /v1/auth/me` with `Authorization: Bearer <access_token>` and JSON `{"display_name":"Customer Name"}`.
 - Login: `POST /v1/auth/login` with the same credential fields
