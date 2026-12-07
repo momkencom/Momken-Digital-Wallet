@@ -44,3 +44,19 @@ See wallet-transfers.md for exact amount, currency-policy, idempotency, recipien
 These routes provide the customer app's current identity, wallet, transfer, and statement foundations. They do not by themselves establish production authorization for real-money deposits, withdrawals, card payments, remittances, or cash-out. Those require approved providers, compliance controls, operational reconciliation, and explicit release authorization. Blnk remains authoritative for balances; the application database is not a balance ledger.
 
 Customer profile display names are presentation data, not identity proof. The customer cannot change email, role, status, account number, or phone verification through this endpoint. Apply migration 0019 before deploying profile support.
+
+Sensitive write/authentication endpoints are also rate-limited per client IP at the API layer using Redis:
+
+| Endpoint | Limit |
+|---|---:|
+| Login | 10/minute |
+| Registration | 5/hour |
+| Refresh | 30/minute |
+| Password change | 5/hour |
+| Phone OTP request | 3/minute |
+| Phone OTP verification | 10/5 minutes |
+| Recipient lookup | 30/minute per IP, plus 10/minute and 100/day per customer |
+| Transfer creation | 10/minute |
+| Wallet provisioning | 3/hour |
+
+Exceeded limits return HTTP 429 with Retry-After. If Redis protection is unavailable, these sensitive requests fail closed with HTTP 503. Client IP is taken from the trusted local reverse proxy header only when the Go API connection itself is loopback.

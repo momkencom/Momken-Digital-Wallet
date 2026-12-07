@@ -20,6 +20,7 @@ import (
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/phoneverification"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/platform/config"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/platform/httpserver"
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/platform/ratelimit"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/reconciliation"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/statements"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/syntheticfunding"
@@ -218,7 +219,8 @@ func main() {
 		)
 		mux.Handle("/v1/admin/synthetic-fundings", syntheticfunding.NewHandlerWithAuthorization(authService, fundingService, walletStore))
 	}
-	server := &http.Server{Addr: cfg.HTTPAddress, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	rateLimiter := ratelimit.New(ratelimit.NewRedisCounter(cache), ratelimit.DefaultRules())
+	server := &http.Server{Addr: cfg.HTTPAddress, Handler: rateLimiter.Wrap(mux), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		log.Printf("API listening on %s", cfg.HTTPAddress)
 		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

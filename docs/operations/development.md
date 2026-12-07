@@ -88,7 +88,7 @@ sudo systemctl stop momken-digital-wallet-api.service
 docker compose stop app-postgres blnk-postgres redis blnk-server blnk-worker
 ```
 
-The API is a native `systemd` process in development. Nginx routes `https://dev.wallet.momken.com/v1/*` directly to `127.0.0.1:18080`; all other paths continue to the Next.js admin app on port 3002. Keep the versioned API location ahead of the catch-all frontend location. Docker Compose retains an API service for production deployment only. PostgreSQL, Redis and Blnk are the only development containers. Redis is published on loopback at `127.0.0.1:16379`; it is not exposed publicly.
+The API is a native `systemd` process in development. Nginx routes `https://dev.wallet.momken.com/v1/*` directly to `127.0.0.1:18080`; all other paths continue to the Next.js admin app on port 3002. Keep the versioned API location ahead of the catch-all frontend location. Docker Compose retains an API service for production deployment only. PostgreSQL, Redis and Blnk are the only development containers. Redis is published on loopback at `127.0.0.1:16379`; it is not exposed publicly. Redis-backed API rate limiting protects login, registration, refresh, password changes, OTP, recipient lookup, transfer creation, and wallet provisioning.
 
 To remove development data volumes as well (destructive):
 
