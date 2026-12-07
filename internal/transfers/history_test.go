@@ -117,3 +117,82 @@ func TestTransferDetailReturnsNotFoundForOtherActors(t *testing.T) {
 		t.Fatalf("expected 404 to avoid confirming another user's transfer, got %d", response.Code)
 	}
 }
+
+func TestTransferHistoryReturnsDirectionAndMaskedCounterparty(t *testing.T) {
+	created := time.Date(2026, 12, 7, 8, 0, 0, 0, time.UTC)
+	history := &fakeHistoryStore{list: []Transfer{{
+		ID: "tr_incoming", Amount: "500", Currency: "YER", Status: StatusApplied,
+		CreatedAt: created, Direction: "incoming", CounterpartyName: "Sender Name",
+		CounterpartyAccountNumber: "123456789012",
+	}}}
+	handler, token := historyHandler(t, history)
+	req := httptest.NewRequest(http.MethodGet, "/v1/transfers", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, req)
+	if response.Code != http.StatusOK {
+		t.Fatalf("unexpected status %d: %s", response.Code, response.Body.String())
+	}
+	var body struct {
+		Transfers []struct {
+			Direction    string `json:"direction"`
+			Counterparty struct {
+				DisplayName         string `json:"display_name"`
+				AccountNumberMasked string `json:"account_number_masked"`
+			} `json:"counterparty"`
+		} `json:"transfers"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Transfers) != 1 {
+		t.Fatalf("expected one transfer, got %d", len(body.Transfers))
+	}
+	item := body.Transfers[0]
+	if item.Direction != "incoming" || item.Counterparty.DisplayName != "Sender Name" || item.Counterparty.AccountNumberMasked != "••••••••9012" {
+		t.Fatalf("unexpected customer-facing transfer details: %+v", item)
+	}
+	if strings.Contains(response.Body.String(), "123456789012") {
+		t.Fatal("full counterparty account number must not be exposed")
+	}
+}
+
+func TestTransferHistoryRejectsNonCustomerAccounts(t *testing.T) {
+	store := &transferAuthStore{}
+	authService := auth.NewService(store, nil)
+	login, err := authService.Register(context.Background(), "admin-history@example.com", "long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.user.Role = "admin"
+	handler := NewHandler(authService, nil, nil, &fakeHistoryStore{})
+	for _, target := range []string{"/v1/transfers", "/v1/transfers/tr_any"} {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		req.Header.Set("Authorization", "Bearer "+login.Token)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, req)
+		if response.Code != http.StatusForbidden {
+			t.Fatalf("%s: expected 403, got %d", target, response.Code)
+		}
+	}
+}
+
+func TestCustomerHistoryRemainsAvailableWhenLedgerTransfersAreDisabled(t *testing.T) {
+	history := &fakeHistoryStore{list: []Transfer{{ID: "tr_history_only", Amount: "100", Currency: "YER", Status: StatusApplied}}}
+	handler, token := historyHandler(t, history)
+	get := httptest.NewRequest(http.MethodGet, "/v1/transfers", nil)
+	get.Header.Set("Authorization", "Bearer "+token)
+	getResponse := httptest.NewRecorder()
+	handler.ServeHTTP(getResponse, get)
+	if getResponse.Code != http.StatusOK {
+		t.Fatalf("history should remain available: %d %s", getResponse.Code, getResponse.Body.String())
+	}
+	post := httptest.NewRequest(http.MethodPost, "/v1/transfers", strings.NewReader(`{}`))
+	post.Header.Set("Authorization", "Bearer "+token)
+	post.Header.Set("Idempotency-Key", "disabled-ledger")
+	postResponse := httptest.NewRecorder()
+	handler.ServeHTTP(postResponse, post)
+	if postResponse.Code != http.StatusServiceUnavailable {
+		t.Fatalf("money movement must stay disabled: %d %s", postResponse.Code, postResponse.Body.String())
+	}
+}

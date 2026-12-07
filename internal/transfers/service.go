@@ -41,23 +41,26 @@ type Request struct {
 }
 
 type Transfer struct {
-	ID                    string
-	ActorID               string
-	IdempotencyKey        string
-	RequestFingerprint    string
-	Reference             string
-	SourceWalletID        string
-	DestinationWalletID   string
-	SourceBalanceID       string
-	DestinationBalanceID  string
-	Amount                string
-	Precision             int64
-	CurrencyPolicyVersion int64
-	Currency              string
-	Description           string
-	CreatedAt             time.Time
-	Status                string
-	BlnkTransactionID     string
+	ID                        string
+	ActorID                   string
+	IdempotencyKey            string
+	RequestFingerprint        string
+	Reference                 string
+	SourceWalletID            string
+	DestinationWalletID       string
+	SourceBalanceID           string
+	DestinationBalanceID      string
+	Amount                    string
+	Precision                 int64
+	CurrencyPolicyVersion     int64
+	Currency                  string
+	Description               string
+	CreatedAt                 time.Time
+	Status                    string
+	BlnkTransactionID         string
+	Direction                 string
+	CounterpartyName          string
+	CounterpartyAccountNumber string
 }
 
 type Store interface {

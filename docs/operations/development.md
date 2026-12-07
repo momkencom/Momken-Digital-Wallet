@@ -115,7 +115,7 @@ unset AUTH_BOOTSTRAP_PASSWORD
 The bootstrap command refuses to run once any user exists. Do not expose its password through source files or committed environment files.
 - Registration, login, and logout audit events are committed in the same PostgreSQL transaction as their associated user/session change.
 - Wallet transfer authorization resolves Blnk balance IDs server-side. The sender must own the source wallet; the recipient may be another active customer with a ready wallet in the same currency. The transfer route is disabled unless a dedicated `BLNK_TRANSFER_API_KEY` is configured. Customer wallet balances and statements require a separate read-only `BLNK_BALANCE_READ_API_KEY` scoped to balance reads only.
-- Apply all migrations in lexical order (0001–0019) before starting the API. The API does not automatically migrate the database. Registration returns the server-assigned 12-digit Momken account number; it is also returned by login and `/v1/auth/me`.
+- Apply all migrations in lexical order (0001–0020) before starting the API. The API does not automatically migrate the database. Registration returns the server-assigned 12-digit Momken account number; it is also returned by login and `/v1/auth/me`.
 
 ## Internal transfers and recipient lookup
 

@@ -31,8 +31,10 @@ The balance endpoint is registered only when the separately scoped BLNK_BALANCE_
 ## Transfers
 
 - POST /v1/transfers — create a customer-to-customer transfer. Requires Idempotency-Key.
-- GET /v1/transfers — list the authenticated customer's transfer history with opaque cursor pagination.
-- GET /v1/transfers/{id} — read one transfer owned by the authenticated customer.
+- GET /v1/transfers — list incoming and outgoing transfers involving the authenticated customer's wallets with opaque cursor pagination.
+- GET /v1/transfers/{id} — read one incoming or outgoing transfer involving the authenticated customer's wallets.
+
+History responses include direction and counterparty display name; the counterparty account number is masked to its last four digits. Migration 0020 adds source/destination history indexes for bounded pagination. A customer can read a transfer only when they own its source or destination wallet. Ledger identifiers and internal references are never returned.
 
 See wallet-transfers.md for exact amount, currency-policy, idempotency, recipient-resolution, and ambiguous-outcome rules.
 

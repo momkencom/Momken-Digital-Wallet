@@ -93,10 +93,19 @@ func (s *PostgresStore) ListByActor(ctx context.Context, actorID string, limit i
 		before, beforeID = cursor.CreatedAt, cursor.ID
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, precise_amount::text, currency, description, status, created_at
-		FROM wallet_transfers
-		WHERE actor_id=$1 AND ($2::timestamptz IS NULL OR (created_at,id) < ($2,$3))
-		ORDER BY created_at DESC, id DESC LIMIT $4
+		SELECT t.id, t.precise_amount::text, t.currency, t.description, t.status, t.created_at,
+			CASE WHEN source_wallet.owner_user_id=$1 THEN 'outgoing' ELSE 'incoming' END AS direction,
+			COALESCE(NULLIF(counterparty.display_name,''),'Momken customer') AS counterparty_name,
+			counterparty.account_number
+		FROM wallet_transfers t
+		JOIN wallets source_wallet ON source_wallet.id=t.source_wallet_id
+		JOIN wallets destination_wallet ON destination_wallet.id=t.destination_wallet_id
+		JOIN wallet_users counterparty ON counterparty.id=CASE
+			WHEN source_wallet.owner_user_id=$1 THEN destination_wallet.owner_user_id
+			ELSE source_wallet.owner_user_id END
+		WHERE (source_wallet.owner_user_id=$1 OR destination_wallet.owner_user_id=$1)
+		AND ($2::timestamptz IS NULL OR (t.created_at,t.id) < ($2,$3))
+		ORDER BY t.created_at DESC, t.id DESC LIMIT $4
 	`, actorID, nullableTime(cursor, before), nullableString(cursor, beforeID), limit)
 	if err != nil {
 		return nil, err
@@ -105,7 +114,7 @@ func (s *PostgresStore) ListByActor(ctx context.Context, actorID string, limit i
 	result := make([]Transfer, 0, limit)
 	for rows.Next() {
 		var item Transfer
-		if err := rows.Scan(&item.ID, &item.Amount, &item.Currency, &item.Description, &item.Status, &item.CreatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.Amount, &item.Currency, &item.Description, &item.Status, &item.CreatedAt, &item.Direction, &item.CounterpartyName, &item.CounterpartyAccountNumber); err != nil {
 			return nil, err
 		}
 		result = append(result, item)
@@ -116,9 +125,18 @@ func (s *PostgresStore) ListByActor(ctx context.Context, actorID string, limit i
 func (s *PostgresStore) GetByActor(ctx context.Context, actorID, id string) (Transfer, bool, error) {
 	var item Transfer
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, precise_amount::text, currency, description, status, created_at
-		FROM wallet_transfers WHERE actor_id=$1 AND id=$2
-	`, actorID, id).Scan(&item.ID, &item.Amount, &item.Currency, &item.Description, &item.Status, &item.CreatedAt)
+		SELECT t.id, t.precise_amount::text, t.currency, t.description, t.status, t.created_at,
+			CASE WHEN source_wallet.owner_user_id=$1 THEN 'outgoing' ELSE 'incoming' END AS direction,
+			COALESCE(NULLIF(counterparty.display_name,''),'Momken customer') AS counterparty_name,
+			counterparty.account_number
+		FROM wallet_transfers t
+		JOIN wallets source_wallet ON source_wallet.id=t.source_wallet_id
+		JOIN wallets destination_wallet ON destination_wallet.id=t.destination_wallet_id
+		JOIN wallet_users counterparty ON counterparty.id=CASE
+			WHEN source_wallet.owner_user_id=$1 THEN destination_wallet.owner_user_id
+			ELSE source_wallet.owner_user_id END
+		WHERE (source_wallet.owner_user_id=$1 OR destination_wallet.owner_user_id=$1) AND t.id=$2
+	`, actorID, id).Scan(&item.ID, &item.Amount, &item.Currency, &item.Description, &item.Status, &item.CreatedAt, &item.Direction, &item.CounterpartyName, &item.CounterpartyAccountNumber)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Transfer{}, false, nil
 	}

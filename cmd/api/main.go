@@ -82,6 +82,8 @@ func main() {
 		statementService = statements.NewService(statements.NewPostgresStore(db), statements.NewBlnkLedger(balanceClient))
 	}
 	walletAuthorizer := wallets.NewWalletAuthorizer(db)
+	transferStore := transfers.NewPostgresStore(db)
+	var transferService *transfers.Service
 
 	mux := http.NewServeMux()
 	mux.Handle("/health/", httpserver.NewHealthHandler(db, cache))
@@ -110,11 +112,7 @@ func main() {
 		if clientErr != nil {
 			log.Fatalf("configure transfer ledger client: %v", clientErr)
 		}
-		transferStore := transfers.NewPostgresStore(db)
-		transferService := transfers.NewService(transferStore, transferLedger, walletAuthorizer, transfers.NewPostgresPolicyProvider(db))
-		transferHandler := transfers.NewHandler(authService, transferService, walletAuthorizer, transferStore)
-		mux.Handle("/v1/transfers", transferHandler)
-		mux.Handle("/v1/transfers/", transferHandler)
+		transferService = transfers.NewService(transferStore, transferLedger, walletAuthorizer, transfers.NewPostgresPolicyProvider(db))
 		reconciliationService := reconciliation.NewPreviewService(reconciliation.NewPostgresSource(db), reconciliation.NewBlnkSource(transferLedger))
 		reconciliationRunStore := reconciliation.NewPostgresRunStore(db)
 		reconciliationRuns := reconciliation.NewRunService(reconciliationService, reconciliationRunStore)
@@ -178,6 +176,12 @@ func main() {
 		mux.Handle("/v1/admin/transfers/reconciliation", transfers.NewReconciliationHandlerWithAuthorization(authService, transfers.NewReconciliationService(transferStore, transferLedger), walletStore))
 		mux.Handle("/v1/admin/transfers/reconciliation/", transfers.NewReconciliationHandlerWithAuthorization(authService, transfers.NewReconciliationService(transferStore, transferLedger), walletStore))
 	}
+	// Customer history is a database read and stays available when Blnk money
+	// movement is disabled. POST returns service unavailable until configured.
+	transferHandler := transfers.NewHandler(authService, transferService, walletAuthorizer, transferStore)
+	mux.Handle("/v1/transfers", transferHandler)
+	mux.Handle("/v1/transfers/", transferHandler)
+
 	if statementService != nil {
 		statementHandler := statements.NewHandler(authService, statementService)
 		mux.Handle("GET /v1/wallets/{id}/statement", statementHandler)

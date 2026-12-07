@@ -58,12 +58,18 @@ type createTransferRequest struct {
 }
 
 type transferResponse struct {
-	ID          string     `json:"id"`
-	Amount      string     `json:"amount"`
-	Currency    string     `json:"currency"`
-	Status      string     `json:"status"`
-	Description string     `json:"description,omitempty"`
-	CreatedAt   *time.Time `json:"created_at,omitempty"`
+	ID           string                `json:"id"`
+	Amount       string                `json:"amount"`
+	Currency     string                `json:"currency"`
+	Status       string                `json:"status"`
+	Direction    string                `json:"direction,omitempty"`
+	Counterparty *counterpartyResponse `json:"counterparty,omitempty"`
+	Description  string                `json:"description,omitempty"`
+	CreatedAt    *time.Time            `json:"created_at,omitempty"`
+}
+type counterpartyResponse struct {
+	DisplayName         string `json:"display_name"`
+	AccountNumberMasked string `json:"account_number_masked,omitempty"`
 }
 
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
@@ -146,6 +152,10 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if user.Role != "customer" {
+		writeTransferJSON(w, http.StatusForbidden, map[string]string{"error": "customer account required"})
+		return
+	}
 	for key, values := range r.URL.Query() {
 		if (key != "limit" && key != "cursor") || len(values) != 1 {
 			writeTransferJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid query parameters"})
@@ -197,6 +207,10 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if user.Role != "customer" {
+		writeTransferJSON(w, http.StatusForbidden, map[string]string{"error": "customer account required"})
+		return
+	}
 	id := r.PathValue("id")
 	if id == "" || len(id) > 128 {
 		writeTransferJSON(w, http.StatusNotFound, map[string]string{"error": "transfer not found"})
@@ -216,7 +230,18 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 
 func publicTransfer(row Transfer) transferResponse {
 	createdAt := row.CreatedAt
-	return transferResponse{ID: row.ID, Amount: row.Amount, Currency: row.Currency, Status: row.Status, Description: row.Description, CreatedAt: &createdAt}
+	response := transferResponse{ID: row.ID, Amount: row.Amount, Currency: row.Currency, Status: row.Status, Direction: row.Direction, Description: row.Description, CreatedAt: &createdAt}
+	if row.CounterpartyName != "" {
+		response.Counterparty = &counterpartyResponse{DisplayName: row.CounterpartyName, AccountNumberMasked: maskAccountNumber(row.CounterpartyAccountNumber)}
+	}
+	return response
+}
+
+func maskAccountNumber(value string) string {
+	if len(value) < 4 {
+		return ""
+	}
+	return "••••••••" + value[len(value)-4:]
 }
 
 func encodePageCursor(cursor PageCursor) string {
