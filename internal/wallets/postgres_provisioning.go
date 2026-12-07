@@ -232,3 +232,53 @@ func (s *PostgresProvisioningStore) ListAdminAuditEvents(ctx context.Context, li
 	}
 	return items, rows.Err()
 }
+
+// ListAdminCustomers returns a bounded customer-only index with wallet counts.
+func (s *PostgresProvisioningStore) ListAdminCustomers(ctx context.Context, limit int) ([]AdminCustomer, error) {
+	if limit < 1 || limit > 100 {
+		return nil, errors.New("invalid admin customer limit")
+	}
+	rows, err := s.pool.Query(ctx, `SELECT u.id,u.email,u.role,u.status,u.account_number,COALESCE(u.phone_e164,''),u.phone_verified_at,u.created_at,COUNT(w.id)::int
+ FROM wallet_users u LEFT JOIN wallets w ON w.owner_user_id=u.id
+ WHERE u.role='customer' GROUP BY u.id ORDER BY u.created_at DESC,u.id DESC LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]AdminCustomer, 0, limit)
+	for rows.Next() {
+		var item AdminCustomer
+		if err := rows.Scan(&item.ID, &item.Email, &item.Role, &item.Status, &item.AccountNumber, &item.PhoneE164, &item.PhoneVerifiedAt, &item.CreatedAt, &item.WalletCount); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+// GetAdminCustomer returns one customer and safe wallet metadata, never ledger IDs.
+func (s *PostgresProvisioningStore) GetAdminCustomer(ctx context.Context, id string) (AdminCustomerDetail, error) {
+	var item AdminCustomerDetail
+	err := s.pool.QueryRow(ctx, `SELECT id,email,role,status,account_number,COALESCE(phone_e164,''),phone_verified_at,created_at
+ FROM wallet_users WHERE id=$1 AND role='customer'`, id).Scan(&item.ID, &item.Email, &item.Role, &item.Status, &item.AccountNumber, &item.PhoneE164, &item.PhoneVerifiedAt, &item.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return AdminCustomerDetail{}, ErrAdminCustomerNotFound
+	}
+	if err != nil {
+		return AdminCustomerDetail{}, err
+	}
+	rows, err := s.pool.Query(ctx, `SELECT id,owner_user_id,currency,status,provisioning_state,created_at,updated_at FROM wallets WHERE owner_user_id=$1 ORDER BY created_at DESC,id DESC`, id)
+	if err != nil {
+		return AdminCustomerDetail{}, err
+	}
+	defer rows.Close()
+	item.Wallets = make([]AdminWallet, 0)
+	for rows.Next() {
+		var wallet AdminWallet
+		if err := rows.Scan(&wallet.ID, &wallet.OwnerUserID, &wallet.Currency, &wallet.Status, &wallet.ProvisioningState, &wallet.CreatedAt, &wallet.UpdatedAt); err != nil {
+			return AdminCustomerDetail{}, err
+		}
+		item.Wallets = append(item.Wallets, wallet)
+	}
+	return item, rows.Err()
+}
