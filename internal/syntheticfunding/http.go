@@ -4,19 +4,23 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/auth"
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/wallets"
 	"io"
 	"math/big"
 	"net/http"
-	"strings"
 )
 
 type Handler struct {
 	auth    *auth.Service
 	service *Service
+	checker wallets.AdminPermissionChecker
 }
 
 func NewHandler(a *auth.Service, s *Service) http.Handler {
-	h := &Handler{auth: a, service: s}
+	return NewHandlerWithAuthorization(a, s, nil)
+}
+func NewHandlerWithAuthorization(a *auth.Service, s *Service, checker wallets.AdminPermissionChecker) http.Handler {
+	h := &Handler{auth: a, service: s, checker: checker}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/admin/synthetic-fundings", h.fund)
 	return mux
@@ -33,18 +37,8 @@ func (h *Handler) fund(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusServiceUnavailable, map[string]string{"error": "synthetic funding is unavailable"})
 		return
 	}
-	parts := strings.Fields(r.Header.Get("Authorization"))
-	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
-		write(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
-		return
-	}
-	user, err := h.auth.Authenticate(r.Context(), parts[1])
-	if err != nil {
-		write(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
-		return
-	}
-	if user.Role != "admin" {
-		write(w, http.StatusForbidden, map[string]string{"error": "administrator role required"})
+	user, ok := wallets.AuthorizeAdminPermission(w, r, h.auth, h.checker, "admin.funding.execute", "synthetic funding authorization unavailable")
+	if !ok {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)

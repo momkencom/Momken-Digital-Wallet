@@ -47,7 +47,7 @@ func authToken(t *testing.T, role string) (*auth.Service, string) {
 func TestFundingEndpointRequiresAdministrator(t *testing.T) {
 	authSvc, token := authToken(t, "customer")
 	s, _, _ := setup()
-	handler := NewHandler(authSvc, s)
+	handler := NewHandlerWithAuthorization(authSvc, s, syntheticAdminPermission{})
 	req := httptest.NewRequest(http.MethodPost, "/v1/admin/synthetic-fundings", strings.NewReader(`{"wallet_id":"wallet-1","currency":"YER","amount":"250"}`))
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Idempotency-Key", "fund-001")
@@ -60,7 +60,7 @@ func TestFundingEndpointRequiresAdministrator(t *testing.T) {
 func TestFundingEndpointRequiresAuthentication(t *testing.T) {
 	authSvc, _ := authToken(t, "admin")
 	s, _, _ := setup()
-	handler := NewHandler(authSvc, s)
+	handler := NewHandlerWithAuthorization(authSvc, s, syntheticAdminPermission{})
 	req := httptest.NewRequest(http.MethodPost, "/v1/admin/synthetic-fundings", strings.NewReader(`{"wallet_id":"wallet-1","currency":"YER","amount":"250"}`))
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -71,7 +71,7 @@ func TestFundingEndpointRequiresAuthentication(t *testing.T) {
 func TestFundingEndpointAllowsAdminAndReturnsNoInternalBalanceIDs(t *testing.T) {
 	authSvc, token := authToken(t, "admin")
 	s, _, _ := setup()
-	handler := NewHandler(authSvc, s)
+	handler := NewHandlerWithAuthorization(authSvc, s, syntheticAdminPermission{})
 	req := httptest.NewRequest(http.MethodPost, "/v1/admin/synthetic-fundings", strings.NewReader(`{"wallet_id":"wallet-1","currency":"YER","amount":"250"}`))
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Idempotency-Key", "fund-001")
@@ -82,5 +82,29 @@ func TestFundingEndpointAllowsAdminAndReturnsNoInternalBalanceIDs(t *testing.T) 
 	}
 	if strings.Contains(rec.Body.String(), "source-yer") || strings.Contains(rec.Body.String(), "customer-1") {
 		t.Fatal("response leaked internal Blnk balance IDs")
+	}
+}
+
+type syntheticAdminPermission struct{}
+
+func (syntheticAdminPermission) HasAdminPermission(_ context.Context, role, permission string) (bool, error) {
+	return role == "admin" && permission == "admin.funding.execute", nil
+}
+
+type denySyntheticPermission struct{}
+
+func (denySyntheticPermission) HasAdminPermission(context.Context, string, string) (bool, error) {
+	return false, nil
+}
+func TestSyntheticFundingRequiresExplicitExecutePermission(t *testing.T) {
+	service, token := authToken(t, "admin")
+	fundingService, _, _ := setup()
+	handler := NewHandlerWithAuthorization(service, fundingService, denySyntheticPermission{})
+	req := httptest.NewRequest(http.MethodPost, "/v1/admin/synthetic-fundings", strings.NewReader(`{}`))
+	req.Header.Set("Authorization", "Bearer "+token)
+	res := httptest.NewRecorder()
+	handler.ServeHTTP(res, req)
+	if res.Code != http.StatusForbidden {
+		t.Fatalf("admin without execute grant must be denied, got %d: %s", res.Code, res.Body.String())
 	}
 }

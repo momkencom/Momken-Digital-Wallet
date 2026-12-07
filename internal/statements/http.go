@@ -10,12 +10,14 @@ import (
 	"time"
 
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/auth"
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/wallets"
 )
 
 type Handler struct {
 	auth      *auth.Service
 	service   *Service
 	adminOnly bool
+	checker   wallets.AdminPermissionChecker
 }
 
 func NewHandler(a *auth.Service, s *Service) http.Handler {
@@ -25,7 +27,10 @@ func NewHandler(a *auth.Service, s *Service) http.Handler {
 	return mux
 }
 func NewAdminHandler(a *auth.Service, s *Service) http.Handler {
-	h := &Handler{auth: a, service: s, adminOnly: true}
+	return NewAdminHandlerWithAuthorization(a, s, nil)
+}
+func NewAdminHandlerWithAuthorization(a *auth.Service, s *Service, checker wallets.AdminPermissionChecker) http.Handler {
+	h := &Handler{auth: a, service: s, adminOnly: true, checker: checker}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/admin/wallets/{id}/statement", h.statement)
 	return mux
@@ -46,9 +51,12 @@ func (h *Handler) statement(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
 		return
 	}
-	if h.adminOnly && user.Role != "admin" {
-		write(w, http.StatusForbidden, map[string]string{"error": "administrator role required"})
-		return
+	if h.adminOnly {
+		authorizedUser, ok := wallets.AuthorizeAdminPermission(w, r, h.auth, h.checker, "admin.wallets.read", "admin statement authorization unavailable")
+		if !ok {
+			return
+		}
+		user = authorizedUser
 	}
 	if h.service == nil {
 		write(w, http.StatusServiceUnavailable, map[string]string{"error": "statement unavailable"})

@@ -40,7 +40,8 @@ func NewAdminAccessHandler(authService *auth.Service, store AdminAccessStore) ht
 }
 
 func (h *AdminAccessHandler) authorize(w http.ResponseWriter, r *http.Request, permission string) bool {
-	return authorizeAdminPermission(w, r, h.auth, h.store, permission, "access catalog unavailable")
+	_, ok := AuthorizeAdminPermission(w, r, h.auth, h.store, permission, "access catalog unavailable")
+	return ok
 }
 
 func (h *AdminAccessHandler) roles(w http.ResponseWriter, r *http.Request) {

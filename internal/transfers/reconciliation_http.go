@@ -5,34 +5,34 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/auth"
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/wallets"
 )
 
 type ReconciliationHandler struct {
 	auth    *auth.Service
 	service *ReconciliationService
+	checker wallets.AdminPermissionChecker
 }
 
 func NewReconciliationHandler(a *auth.Service, s *ReconciliationService) http.Handler {
-	h := &ReconciliationHandler{auth: a, service: s}
+	return NewReconciliationHandlerWithAuthorization(a, s, nil)
+}
+func NewReconciliationHandlerWithAuthorization(a *auth.Service, s *ReconciliationService, checker wallets.AdminPermissionChecker) http.Handler {
+	h := &ReconciliationHandler{auth: a, service: s, checker: checker}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/admin/transfers/reconciliation", h.list)
 	mux.HandleFunc("POST /v1/admin/transfers/reconciliation/{id}", h.reconcile)
 	return mux
 }
-func (h *ReconciliationHandler) admin(w http.ResponseWriter, r *http.Request) bool {
-	token := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
-	u, err := h.auth.Authenticate(r.Context(), token)
-	if err != nil || u.Role != "admin" {
-		http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
-		return false
-	}
-	return true
+func (h *ReconciliationHandler) admin(w http.ResponseWriter, r *http.Request, permission string) bool {
+	_, ok := wallets.AuthorizeAdminPermission(w, r, h.auth, h.checker, permission, "transfer reconciliation authorization unavailable")
+	return ok
 }
+
 func (h *ReconciliationHandler) list(w http.ResponseWriter, r *http.Request) {
-	if !h.admin(w, r) {
+	if !h.admin(w, r, "admin.reconciliation.read") {
 		return
 	}
 	limit := 50
@@ -62,7 +62,7 @@ func (h *ReconciliationHandler) list(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"transfers": out})
 }
 func (h *ReconciliationHandler) reconcile(w http.ResponseWriter, r *http.Request) {
-	if !h.admin(w, r) {
+	if !h.admin(w, r, "admin.reconciliation.manage") {
 		return
 	}
 	item, err := h.service.Reconcile(r.Context(), r.PathValue("id"))

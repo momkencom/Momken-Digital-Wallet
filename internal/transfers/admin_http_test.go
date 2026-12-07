@@ -61,6 +61,9 @@ type adminTransferListFake struct {
 	err   error
 }
 
+func (s *adminTransferListFake) HasAdminPermission(_ context.Context, role, permission string) (bool, error) {
+	return role == "admin", nil
+}
 func (s *adminTransferListFake) ListAdminTransfers(_ context.Context, limit int) ([]AdminTransfer, error) {
 	s.limit = limit
 	return s.rows, s.err
@@ -128,5 +131,22 @@ func TestAdminTransferListRejectsInvalidLimit(t *testing.T) {
 	h.ServeHTTP(r, req)
 	if r.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400, got %d: %s", r.Code, r.Body.String())
+	}
+}
+
+type denyTransferPermission struct{}
+
+func (denyTransferPermission) HasAdminPermission(context.Context, string, string) (bool, error) {
+	return false, nil
+}
+func TestAdminTransferListRequiresExplicitPermissionEvenForAdminRole(t *testing.T) {
+	svc, token := adminTransferAuth(t, "admin")
+	handler := NewAdminTransferHandlerWithAuthorization(svc, &adminTransferListFake{}, denyTransferPermission{})
+	req := httptest.NewRequest(http.MethodGet, "/v1/admin/transfers", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	res := httptest.NewRecorder()
+	handler.ServeHTTP(res, req)
+	if res.Code != http.StatusForbidden {
+		t.Fatalf("admin without explicit transfer permission must be denied, got %d: %s", res.Code, res.Body.String())
 	}
 }

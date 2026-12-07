@@ -4,48 +4,35 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/auth"
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/wallets"
 	"io"
 	"net/http"
 	"strconv"
-	"strings"
 )
 
 type Handler struct {
 	auth    *auth.Service
 	service *Service
+	checker wallets.AdminPermissionChecker
 }
 
 func NewHandler(a *auth.Service, s *Service) http.Handler {
-	h := &Handler{auth: a, service: s}
+	return NewHandlerWithAuthorization(a, s, nil)
+}
+func NewHandlerWithAuthorization(a *auth.Service, s *Service, checker wallets.AdminPermissionChecker) http.Handler {
+	h := &Handler{auth: a, service: s, checker: checker}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/admin/currency-policies", h.list)
 	mux.HandleFunc("POST /v1/admin/currency-policies", h.create)
 	mux.HandleFunc("POST /v1/admin/currency-policies/{currency}/{version}/approve", h.approve)
 	return mux
 }
-func (h *Handler) admin(w http.ResponseWriter, r *http.Request) (auth.User, bool) {
-	if h.auth == nil {
-		write(w, http.StatusServiceUnavailable, map[string]string{"error": "currency policy service unavailable"})
-		return auth.User{}, false
-	}
-	parts := strings.Fields(r.Header.Get("Authorization"))
-	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
-		write(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
-		return auth.User{}, false
-	}
-	u, err := h.auth.Authenticate(r.Context(), parts[1])
-	if err != nil {
-		write(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
-		return auth.User{}, false
-	}
-	if u.Role != "admin" {
-		write(w, http.StatusForbidden, map[string]string{"error": "administrator role required"})
-		return auth.User{}, false
-	}
-	return u, true
+func (h *Handler) admin(w http.ResponseWriter, r *http.Request, permission string) (auth.User, bool) {
+	return wallets.AuthorizeAdminPermission(w, r, h.auth, h.checker, permission, "currency policy authorization unavailable")
 }
+
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.admin(w, r); !ok {
+	if _, ok := h.admin(w, r, "admin.currency_policies.read"); !ok {
 		return
 	}
 	items, err := h.service.List(r.Context(), r.URL.Query().Get("currency"))
@@ -56,7 +43,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	write(w, http.StatusOK, map[string]any{"policies": items})
 }
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
-	u, ok := h.admin(w, r)
+	u, ok := h.admin(w, r, "admin.currency_policies.manage")
 	if !ok {
 		return
 	}
@@ -84,7 +71,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	write(w, http.StatusCreated, map[string]any{"policy": p})
 }
 func (h *Handler) approve(w http.ResponseWriter, r *http.Request) {
-	u, ok := h.admin(w, r)
+	u, ok := h.admin(w, r, "admin.currency_policies.manage")
 	if !ok {
 		return
 	}

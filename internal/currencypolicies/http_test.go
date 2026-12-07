@@ -10,6 +10,12 @@ import (
 	"time"
 )
 
+type policyPermissionChecker struct{}
+
+func (policyPermissionChecker) HasAdminPermission(_ context.Context, role, permission string) (bool, error) {
+	return role == "admin", nil
+}
+
 type authStore struct {
 	user    auth.User
 	session auth.Session
@@ -48,7 +54,7 @@ func TestPolicyAPIRejectsCustomerAndUnauthenticatedUsers(t *testing.T) {
 		want        int
 	}{{"customer", "", http.StatusUnauthorized}} {
 		a, _ := tokenFor(t, "admin")
-		h := NewHandler(a, NewService(&memoryStore{}, nil))
+		h := NewHandlerWithAuthorization(a, NewService(&memoryStore{}, nil), policyPermissionChecker{})
 		req := httptest.NewRequest(http.MethodGet, "/v1/admin/currency-policies", nil)
 		req.Header.Set("Authorization", "Bearer "+tc.token)
 		rr := httptest.NewRecorder()
@@ -58,7 +64,7 @@ func TestPolicyAPIRejectsCustomerAndUnauthenticatedUsers(t *testing.T) {
 		}
 	}
 	a, token := tokenFor(t, "customer")
-	h := NewHandler(a, NewService(&memoryStore{}, nil))
+	h := NewHandlerWithAuthorization(a, NewService(&memoryStore{}, nil), policyPermissionChecker{})
 	req := httptest.NewRequest(http.MethodGet, "/v1/admin/currency-policies", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	rr := httptest.NewRecorder()
@@ -70,7 +76,7 @@ func TestPolicyAPIRejectsCustomerAndUnauthenticatedUsers(t *testing.T) {
 func TestPolicyAPIAdminCanCreateDraftButCannotApproveOwnDraft(t *testing.T) {
 	a, token := tokenFor(t, "admin")
 	s := NewService(&memoryStore{}, nil)
-	h := NewHandler(a, s)
+	h := NewHandlerWithAuthorization(a, s, policyPermissionChecker{})
 	req := httptest.NewRequest(http.MethodPost, "/v1/admin/currency-policies", strings.NewReader(`{"currency":"YER","precision":2,"min_amount":"1","max_amount":"9999","rounding_mode":"reject"}`))
 	req.Header.Set("Authorization", "Bearer "+token)
 	rr := httptest.NewRecorder()
@@ -88,12 +94,29 @@ func TestPolicyAPIAdminCanCreateDraftButCannotApproveOwnDraft(t *testing.T) {
 }
 func TestPolicyAPIRejectsMalformedDraftBody(t *testing.T) {
 	a, token := tokenFor(t, "admin")
-	h := NewHandler(a, NewService(&memoryStore{}, nil))
+	h := NewHandlerWithAuthorization(a, NewService(&memoryStore{}, nil), policyPermissionChecker{})
 	req := httptest.NewRequest(http.MethodPost, "/v1/admin/currency-policies", strings.NewReader(`{"currency":"YER","precision":2,"min_amount":"1","max_amount":"9999","rounding_mode":"reject","approved":true}`))
 	req.Header.Set("Authorization", "Bearer "+token)
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, req)
 	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400, got %d", rr.Code)
+	}
+}
+
+type denyPolicyPermission struct{}
+
+func (denyPolicyPermission) HasAdminPermission(context.Context, string, string) (bool, error) {
+	return false, nil
+}
+func TestCurrencyPolicyAPIRequiresExplicitPermissionForAdministrator(t *testing.T) {
+	a, token := tokenFor(t, "admin")
+	h := NewHandlerWithAuthorization(a, NewService(&memoryStore{}, nil), denyPolicyPermission{})
+	req := httptest.NewRequest(http.MethodGet, "/v1/admin/currency-policies", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusForbidden {
+		t.Fatalf("administrator without read grant must be denied, got %d: %s", res.Code, res.Body.String())
 	}
 }

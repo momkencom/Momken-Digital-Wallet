@@ -4,10 +4,10 @@ import (
 	"context"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/auth"
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/wallets"
 )
 
 // AdminTransfer is a read-only operational view. Amount remains in the currency's
@@ -31,37 +31,32 @@ type AdminTransferListStore interface {
 }
 
 type AdminTransferHandler struct {
-	auth  *auth.Service
-	store AdminTransferListStore
+	auth    *auth.Service
+	store   AdminTransferListStore
+	checker wallets.AdminPermissionChecker
 }
 
 func NewAdminTransferHandler(authService *auth.Service, store AdminTransferListStore) http.Handler {
-	h := &AdminTransferHandler{auth: authService, store: store}
+	return NewAdminTransferHandlerWithAuthorization(authService, store, checkerFromTransferStore(store))
+}
+
+func checkerFromTransferStore(store AdminTransferListStore) wallets.AdminPermissionChecker {
+	checker, _ := store.(wallets.AdminPermissionChecker)
+	return checker
+}
+
+func NewAdminTransferHandlerWithAuthorization(authService *auth.Service, store AdminTransferListStore, checker wallets.AdminPermissionChecker) http.Handler {
+	h := &AdminTransferHandler{auth: authService, store: store, checker: checker}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/admin/transfers", h.list)
 	return mux
 }
 
 func (h *AdminTransferHandler) list(w http.ResponseWriter, r *http.Request) {
+	if _, ok := wallets.AuthorizeAdminPermission(w, r, h.auth, h.checker, "admin.transfers.read", "admin transfer listing unavailable"); !ok {
+		return
+	}
 	write := func(status int, body any) { writeTransferJSON(w, status, body) }
-	if h.auth == nil || h.store == nil {
-		write(http.StatusServiceUnavailable, map[string]string{"error": "admin transfer listing unavailable"})
-		return
-	}
-	parts := strings.Fields(r.Header.Get("Authorization"))
-	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
-		write(http.StatusUnauthorized, map[string]string{"error": "authentication required"})
-		return
-	}
-	user, err := h.auth.Authenticate(r.Context(), parts[1])
-	if err != nil {
-		write(http.StatusUnauthorized, map[string]string{"error": "authentication required"})
-		return
-	}
-	if user.Role != "admin" {
-		write(http.StatusForbidden, map[string]string{"error": "administrator role required"})
-		return
-	}
 	for key, values := range r.URL.Query() {
 		if key != "limit" || len(values) != 1 {
 			write(http.StatusBadRequest, map[string]string{"error": "invalid query parameters"})

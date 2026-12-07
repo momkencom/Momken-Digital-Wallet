@@ -35,8 +35,8 @@ func registerAdminReconciliationReadRoutes(mux *http.ServeMux, authService *auth
 	// Database-backed admin read endpoints remain available when Blnk transfer
 	// integration is not configured. Preview/run creation stay unavailable then.
 	runs := reconciliation.NewRunService(nil, runStore)
-	mux.Handle("/v1/admin/reconciliation/", reconciliation.NewHandlerWithNotifications(
-		authService, nil, runs, scheduleStore, alertStore, notificationStore,
+	mux.Handle("/v1/admin/reconciliation/", reconciliation.NewHandlerWithNotificationsAndAuthorization(
+		authService, nil, runs, scheduleStore, alertStore, notificationStore, wallets.NewPostgresProvisioningStore(db),
 	))
 }
 
@@ -82,7 +82,7 @@ func main() {
 	mux.Handle("/v1/admin/roles", wallets.NewAdminAccessHandler(authService, walletStore))
 	mux.Handle("/v1/admin/permissions", wallets.NewAdminAccessHandler(authService, walletStore))
 	mux.Handle("/v1/admin/audit-events", wallets.NewAdminAuditHandler(authService, walletStore))
-	mux.Handle("/v1/admin/transfers", transfers.NewAdminTransferHandler(authService, transfers.NewPostgresStore(db)))
+	mux.Handle("/v1/admin/transfers", transfers.NewAdminTransferHandlerWithAuthorization(authService, transfers.NewPostgresStore(db), walletStore))
 	registerAdminReconciliationReadRoutes(mux, authService, db)
 	var statementService *statements.Service
 	if cfg.BlnkTransferAPIKey != "" {
@@ -161,10 +161,10 @@ func main() {
 				}
 			}()
 		}
-		mux.Handle("/v1/admin/transfers/reconciliation", transfers.NewReconciliationHandler(authService, transfers.NewReconciliationService(transferStore, transferLedger)))
-		mux.Handle("/v1/admin/transfers/reconciliation/", transfers.NewReconciliationHandler(authService, transfers.NewReconciliationService(transferStore, transferLedger)))
+		mux.Handle("/v1/admin/transfers/reconciliation", transfers.NewReconciliationHandlerWithAuthorization(authService, transfers.NewReconciliationService(transferStore, transferLedger), walletStore))
+		mux.Handle("/v1/admin/transfers/reconciliation/", transfers.NewReconciliationHandlerWithAuthorization(authService, transfers.NewReconciliationService(transferStore, transferLedger), walletStore))
 	}
-	mux.Handle("GET /v1/admin/wallets/{id}/statement", statements.NewAdminHandler(authService, statementService))
+	mux.Handle("GET /v1/admin/wallets/{id}/statement", statements.NewAdminHandlerWithAuthorization(authService, statementService, walletStore))
 	var phoneSender phoneverification.Sender
 	if cfg.WAMomkenAPIKey != "" {
 		phoneSender, err = phoneverification.NewWAClient(cfg.WAMomkenBaseURL, cfg.WAMomkenAPIKey)
@@ -175,8 +175,8 @@ func main() {
 	phoneService := phoneverification.NewService(phoneverification.NewPostgresStore(db), phoneSender, []byte(cfg.PhoneOTPHashSecret), nil)
 	mux.Handle("/v1/auth/phone/", phoneverification.NewHandler(authService, phoneService))
 	mux.Handle("/v1/auth/", auth.NewHandler(authService))
-	mux.Handle("/v1/admin/currency-policies", currencypolicies.NewHandler(authService, currencypolicies.NewService(currencypolicies.NewPostgresStore(db), nil)))
-	mux.Handle("/v1/admin/currency-policies/", currencypolicies.NewHandler(authService, currencypolicies.NewService(currencypolicies.NewPostgresStore(db), nil)))
+	mux.Handle("/v1/admin/currency-policies", currencypolicies.NewHandlerWithAuthorization(authService, currencypolicies.NewService(currencypolicies.NewPostgresStore(db), nil), walletStore))
+	mux.Handle("/v1/admin/currency-policies/", currencypolicies.NewHandlerWithAuthorization(authService, currencypolicies.NewService(currencypolicies.NewPostgresStore(db), nil), walletStore))
 	if cfg.SyntheticFundingEnabled {
 		fundingURL, parseErr := url.Parse(cfg.BlnkBaseURL)
 		if parseErr != nil {
@@ -192,7 +192,7 @@ func main() {
 			transfers.NewPostgresPolicyProvider(db),
 			syntheticfunding.Settings{Enabled: true, LedgerID: cfg.BlnkSyntheticLedgerID, SourceBalances: cfg.BlnkSyntheticSourceBalances},
 		)
-		mux.Handle("/v1/admin/synthetic-fundings", syntheticfunding.NewHandler(authService, fundingService))
+		mux.Handle("/v1/admin/synthetic-fundings", syntheticfunding.NewHandlerWithAuthorization(authService, fundingService, walletStore))
 	}
 	server := &http.Server{Addr: cfg.HTTPAddress, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/auth"
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/wallets"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -23,6 +24,7 @@ type Handler struct {
 	}
 	alerts        AlertStore
 	notifications NotificationStore
+	checker       wallets.AdminPermissionChecker
 }
 
 func NewHandler(a *auth.Service, p *PreviewService) http.Handler {
@@ -44,7 +46,12 @@ func NewHandlerWithAlerts(a *auth.Service, p *PreviewService, runs *RunService, 
 func NewHandlerWithNotifications(a *auth.Service, p *PreviewService, runs *RunService, scheduleHistory interface {
 	List(context.Context, int) ([]ScheduleRun, error)
 }, alerts AlertStore, notifications NotificationStore) http.Handler {
-	h := &Handler{auth: a, preview: p, runs: runs, scheduleHistory: scheduleHistory, alerts: alerts, notifications: notifications}
+	return NewHandlerWithNotificationsAndAuthorization(a, p, runs, scheduleHistory, alerts, notifications, nil)
+}
+func NewHandlerWithNotificationsAndAuthorization(a *auth.Service, p *PreviewService, runs *RunService, scheduleHistory interface {
+	List(context.Context, int) ([]ScheduleRun, error)
+}, alerts AlertStore, notifications NotificationStore, checker wallets.AdminPermissionChecker) http.Handler {
+	h := &Handler{auth: a, preview: p, runs: runs, scheduleHistory: scheduleHistory, alerts: alerts, notifications: notifications, checker: checker}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/admin/reconciliation/preview", h.get)
 	mux.HandleFunc("POST /v1/admin/reconciliation/runs", h.createRun)
@@ -65,25 +72,12 @@ func NewHandlerWithNotifications(a *auth.Service, p *PreviewService, runs *RunSe
 	mux.HandleFunc("POST /v1/admin/reconciliation/notifications/deliveries/{id}/retry", h.retryNotificationDelivery)
 	return mux
 }
-func (h *Handler) admin(w http.ResponseWriter, r *http.Request) (auth.User, bool) {
-	parts := strings.Fields(r.Header.Get("Authorization"))
-	if h.auth == nil || len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
-		http.Error(w, `{"error":"authentication required"}`, http.StatusUnauthorized)
-		return auth.User{}, false
-	}
-	u, err := h.auth.Authenticate(r.Context(), parts[1])
-	if err != nil {
-		http.Error(w, `{"error":"authentication required"}`, http.StatusUnauthorized)
-		return auth.User{}, false
-	}
-	if u.Role != "admin" {
-		http.Error(w, `{"error":"administrator role required"}`, http.StatusForbidden)
-		return auth.User{}, false
-	}
-	return u, true
+func (h *Handler) admin(w http.ResponseWriter, r *http.Request, permission string) (auth.User, bool) {
+	return wallets.AuthorizeAdminPermission(w, r, h.auth, h.checker, permission, "admin authorization service unavailable")
 }
+
 func (h *Handler) createRun(w http.ResponseWriter, r *http.Request) {
-	u, ok := h.admin(w, r)
+	u, ok := h.admin(w, r, "admin.reconciliation.manage")
 	if !ok {
 		return
 	}
@@ -104,7 +98,7 @@ func (h *Handler) createRun(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(run)
 }
 func (h *Handler) listRuns(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.admin(w, r); !ok {
+	if _, ok := h.admin(w, r, "admin.reconciliation.read"); !ok {
 		return
 	}
 	if h.runs == nil {
@@ -123,7 +117,7 @@ func (h *Handler) listRuns(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(runs)
 }
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.admin(w, r); !ok {
+	if _, ok := h.admin(w, r, "admin.reconciliation.read"); !ok {
 		return
 	}
 	if h.preview == nil {
@@ -151,7 +145,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) dailyReport(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.admin(w, r); !ok {
+	if _, ok := h.admin(w, r, "admin.reconciliation.read"); !ok {
 		return
 	}
 	if h.runs == nil {
@@ -182,7 +176,7 @@ func (h *Handler) dailyReport(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(report)
 }
 func (h *Handler) compareRuns(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.admin(w, r); !ok {
+	if _, ok := h.admin(w, r, "admin.reconciliation.read"); !ok {
 		return
 	}
 	if h.runs == nil {
@@ -212,7 +206,7 @@ func (h *Handler) compareRuns(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) listScheduleRuns(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.admin(w, r); !ok {
+	if _, ok := h.admin(w, r, "admin.reconciliation.read"); !ok {
 		return
 	}
 	if h.scheduleHistory == nil {
@@ -232,7 +226,7 @@ func (h *Handler) listScheduleRuns(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) listAlerts(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.admin(w, r); !ok {
+	if _, ok := h.admin(w, r, "admin.reconciliation.read"); !ok {
 		return
 	}
 	if h.alerts == nil {
@@ -256,7 +250,7 @@ func (h *Handler) listAlerts(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(items)
 }
 func (h *Handler) alertPolicies(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.admin(w, r); !ok {
+	if _, ok := h.admin(w, r, "admin.reconciliation.read"); !ok {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -264,7 +258,7 @@ func (h *Handler) alertPolicies(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(AlertPolicies())
 }
 func (h *Handler) acknowledgeAlert(w http.ResponseWriter, r *http.Request) {
-	u, ok := h.admin(w, r)
+	u, ok := h.admin(w, r, "admin.reconciliation.manage")
 	if !ok {
 		return
 	}
@@ -289,7 +283,7 @@ func (h *Handler) acknowledgeAlert(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) listNotificationRecipients(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.admin(w, r); !ok {
+	if _, ok := h.admin(w, r, "admin.notifications.read"); !ok {
 		return
 	}
 	if h.notifications == nil {
@@ -308,7 +302,7 @@ func (h *Handler) listNotificationRecipients(w http.ResponseWriter, r *http.Requ
 	_ = json.NewEncoder(w).Encode(items)
 }
 func (h *Handler) createNotificationRecipient(w http.ResponseWriter, r *http.Request) {
-	u, ok := h.admin(w, r)
+	u, ok := h.admin(w, r, "admin.notifications.manage")
 	if !ok {
 		return
 	}
@@ -355,7 +349,7 @@ func (h *Handler) createNotificationRecipient(w http.ResponseWriter, r *http.Req
 	_ = json.NewEncoder(w).Encode(created)
 }
 func (h *Handler) disableNotificationRecipient(w http.ResponseWriter, r *http.Request) {
-	u, ok := h.admin(w, r)
+	u, ok := h.admin(w, r, "admin.notifications.manage")
 	if !ok {
 		return
 	}
@@ -377,7 +371,7 @@ func (h *Handler) disableNotificationRecipient(w http.ResponseWriter, r *http.Re
 	w.WriteHeader(http.StatusNoContent)
 }
 func (h *Handler) listNotificationDeliveries(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.admin(w, r); !ok {
+	if _, ok := h.admin(w, r, "admin.notifications.read"); !ok {
 		return
 	}
 	if h.notifications == nil {
@@ -409,7 +403,7 @@ func (h *Handler) listNotificationDeliveries(w http.ResponseWriter, r *http.Requ
 }
 
 func (h *Handler) enableNotificationRecipient(w http.ResponseWriter, r *http.Request) {
-	u, ok := h.admin(w, r)
+	u, ok := h.admin(w, r, "admin.notifications.manage")
 	if !ok {
 		return
 	}
@@ -432,7 +426,7 @@ func (h *Handler) enableNotificationRecipient(w http.ResponseWriter, r *http.Req
 }
 
 func (h *Handler) notificationDeliveryStats(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.admin(w, r); !ok {
+	if _, ok := h.admin(w, r, "admin.notifications.read"); !ok {
 		return
 	}
 	if h.notifications == nil {
@@ -451,7 +445,7 @@ func (h *Handler) notificationDeliveryStats(w http.ResponseWriter, r *http.Reque
 	_ = json.NewEncoder(w).Encode(stats)
 }
 func (h *Handler) listNotificationAttempts(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.admin(w, r); !ok {
+	if _, ok := h.admin(w, r, "admin.notifications.read"); !ok {
 		return
 	}
 	if h.notifications == nil {
@@ -470,7 +464,7 @@ func (h *Handler) listNotificationAttempts(w http.ResponseWriter, r *http.Reques
 	_ = json.NewEncoder(w).Encode(items)
 }
 func (h *Handler) retryNotificationDelivery(w http.ResponseWriter, r *http.Request) {
-	u, ok := h.admin(w, r)
+	u, ok := h.admin(w, r, "admin.notifications.manage")
 	if !ok {
 		return
 	}

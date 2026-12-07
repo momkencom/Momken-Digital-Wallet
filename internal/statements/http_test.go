@@ -115,7 +115,7 @@ func TestAdminStatementHandlerRequiresAdministratorRole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := NewAdminHandler(service, nil)
+	handler := NewAdminHandlerWithAuthorization(service, nil, statementAdminPermissionChecker{})
 	request := httptest.NewRequest(http.MethodGet, "/v1/admin/wallets/wallet-1/statement", nil)
 	request.Header.Set("Authorization", "Bearer "+login.Token)
 	response := httptest.NewRecorder()
@@ -133,12 +133,41 @@ func TestAdminStatementHandlerFailsClosedWhenLedgerIntegrationIsUnavailable(t *t
 		t.Fatal(err)
 	}
 	authDB.user.Role = "admin"
-	handler := NewAdminHandler(service, nil)
+	handler := NewAdminHandlerWithAuthorization(service, nil, statementAdminPermissionChecker{})
 	request := httptest.NewRequest(http.MethodGet, "/v1/admin/wallets/wallet-1/statement", nil)
 	request.Header.Set("Authorization", "Bearer "+login.Token)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 	if response.Code != http.StatusServiceUnavailable {
 		t.Fatalf("admin statement without ledger must return 503, got %d: %s", response.Code, response.Body.String())
+	}
+}
+
+type statementAdminPermissionChecker struct{}
+
+func (statementAdminPermissionChecker) HasAdminPermission(_ context.Context, role, permission string) (bool, error) {
+	return role == "admin", nil
+}
+
+type denyStatementPermission struct{}
+
+func (denyStatementPermission) HasAdminPermission(context.Context, string, string) (bool, error) {
+	return false, nil
+}
+func TestAdminStatementRequiresExplicitWalletReadPermission(t *testing.T) {
+	authDB := &statementAuthStore{}
+	service := auth.NewService(authDB, nil)
+	login, err := service.Register(context.Background(), "statement-denied@example.com", "long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	authDB.user.Role = "admin"
+	handler := NewAdminHandlerWithAuthorization(service, nil, denyStatementPermission{})
+	req := httptest.NewRequest(http.MethodGet, "/v1/admin/wallets/wallet-1/statement", nil)
+	req.Header.Set("Authorization", "Bearer "+login.Token)
+	res := httptest.NewRecorder()
+	handler.ServeHTTP(res, req)
+	if res.Code != http.StatusForbidden {
+		t.Fatalf("admin without wallet read permission must be denied, got %d: %s", res.Code, res.Body.String())
 	}
 }
