@@ -267,3 +267,75 @@ func TestCustomerStatementAndBalancesRemainRegisteredWithoutLedgerIntegration(t 
 		}
 	}
 }
+
+func TestStatementRejectsUnknownAndRepeatedQueryParameters(t *testing.T) {
+	authDB := &statementAuthStore{}
+	a := auth.NewService(authDB, nil)
+	login, err := a.Register(context.Background(), "statement-strict-query@example.com", "long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(a, NewService(&fakeStore{balanceID: "b1", currency: "YER"}, &fakeLedger{balance: &Balance{Amount: "0", Precision: 2, Currency: "YER"}}))
+	for _, target := range []string{
+		"/v1/wallets/w1/statement?limit=10&owner_id=other",
+		"/v1/wallets/w1/statement?limit=10&limit=20",
+		"/v1/wallets/w1/statement?format=csv&format=json",
+		"/v1/wallets/w1/statement?from=2026-12-01T00:00:00Z&from=2026-12-02T00:00:00Z",
+		"/v1/wallets/w1/statement?format=xlsx",
+	} {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		req.Header.Set("Authorization", "Bearer "+login.Token)
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != http.StatusBadRequest {
+			t.Fatalf("%s: expected 400, got %d %s", target, res.Code, res.Body.String())
+		}
+	}
+}
+
+func TestStatementCSVNeutralizesSpreadsheetFormulaCells(t *testing.T) {
+	authDB := &statementAuthStore{}
+	a := auth.NewService(authDB, nil)
+	login, err := a.Register(context.Background(), "statement-csv-injection@example.com", "long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &fakeStore{balanceID: "b1", currency: "YER", entries: []Entry{{
+		ID: "tr_safe", Direction: "debit", Amount: "100", Precision: 2, Currency: "YER",
+		Description: "=HYPERLINK(\"https://evil.example\")", CounterpartyName: "@SUM(1+1)",
+		CounterpartyAccountNumberMasked: "••••••••1234", Status: "applied",
+	}}}
+	handler := NewHandler(a, NewService(store, &fakeLedger{balance: &Balance{Amount: "0", Precision: 2, Currency: "YER"}}))
+	req := httptest.NewRequest(http.MethodGet, "/v1/wallets/w1/statement?format=csv", nil)
+	req.Header.Set("Authorization", "Bearer "+login.Token)
+	res := httptest.NewRecorder()
+	handler.ServeHTTP(res, req)
+	body := res.Body.String()
+	if res.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", res.Code, body)
+	}
+	if strings.Contains(body, `,"=HYPERLINK`) || strings.Contains(body, ",@SUM") {
+		t.Fatalf("CSV formula payload was not neutralized: %s", body)
+	}
+	if !strings.Contains(body, `,"'=HYPERLINK`) || !strings.Contains(body, ",'@SUM") {
+		t.Fatalf("CSV text cells should be prefixed with apostrophe: %s", body)
+	}
+}
+
+func TestCustomerStatementEndpointRequiresCustomerRole(t *testing.T) {
+	authDB := &statementAuthStore{}
+	a := auth.NewService(authDB, nil)
+	login, err := a.Register(context.Background(), "staff-statement@example.com", "long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	authDB.user.Role = "operations"
+	handler := NewHandler(a, NewService(&fakeStore{balanceID: "b1", currency: "YER"}, &fakeLedger{balance: &Balance{Amount: "0", Precision: 2, Currency: "YER"}}))
+	req := httptest.NewRequest(http.MethodGet, "/v1/wallets/w1/statement", nil)
+	req.Header.Set("Authorization", "Bearer "+login.Token)
+	res := httptest.NewRecorder()
+	handler.ServeHTTP(res, req)
+	if res.Code != http.StatusForbidden {
+		t.Fatalf("non-customer statement access must be denied, got %d: %s", res.Code, res.Body.String())
+	}
+}

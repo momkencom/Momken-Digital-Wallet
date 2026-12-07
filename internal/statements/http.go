@@ -80,6 +80,15 @@ func (h *Handler) authenticatedUser(w http.ResponseWriter, r *http.Request) (aut
 }
 
 func (h *Handler) statement(w http.ResponseWriter, r *http.Request) {
+	if !validStatementQueryKeys(r.URL.Query()) {
+		write(w, http.StatusBadRequest, map[string]string{"error": "invalid query parameters"})
+		return
+	}
+	format := r.URL.Query().Get("format")
+	if format != "" && format != "json" && format != "csv" {
+		write(w, http.StatusBadRequest, map[string]string{"error": "unsupported statement format"})
+		return
+	}
 	user, ok := h.authenticatedUser(w, r)
 	if !ok {
 		return
@@ -91,6 +100,9 @@ func (h *Handler) statement(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		user = authorizedUser
+	} else if user.Role != "customer" {
+		write(w, http.StatusForbidden, map[string]string{"error": "customer account required"})
+		return
 	}
 	if h.service == nil {
 		write(w, http.StatusServiceUnavailable, map[string]string{"error": "statement unavailable"})
@@ -149,18 +161,41 @@ func (h *Handler) statement(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		writer := csv.NewWriter(w)
 		_ = writer.Write([]string{"record_type", "id", "direction", "precise_amount", "precision", "currency", "description", "counterparty_display_name", "counterparty_account_number_masked", "status", "created_at"})
-		_ = writer.Write([]string{"balance_snapshot", "", "snapshot", result.Balance.Amount, strconv.Itoa(result.Balance.Precision), result.Balance.Currency, "current posted balance", "", "", "current", ""})
+		_ = writer.Write([]string{safeCSVText("balance_snapshot"), "", safeCSVText("snapshot"), result.Balance.Amount, strconv.Itoa(result.Balance.Precision), safeCSVText(result.Balance.Currency), safeCSVText("current posted balance"), "", "", safeCSVText("current"), ""})
 		for _, entry := range result.Entries {
-			_ = writer.Write([]string{"movement", entry.ID, entry.Direction, entry.Amount, strconv.Itoa(entry.Precision), entry.Currency, entry.Description, entry.CounterpartyName, entry.CounterpartyAccountNumberMasked, entry.Status, entry.CreatedAt.UTC().Format(time.RFC3339Nano)})
+			_ = writer.Write([]string{safeCSVText("movement"), safeCSVText(entry.ID), safeCSVText(entry.Direction), entry.Amount, strconv.Itoa(entry.Precision), safeCSVText(entry.Currency), safeCSVText(entry.Description), safeCSVText(entry.CounterpartyName), safeCSVText(entry.CounterpartyAccountNumberMasked), safeCSVText(entry.Status), safeCSVText(entry.CreatedAt.UTC().Format(time.RFC3339Nano))})
 		}
 		writer.Flush()
-		return
-	} else if format != "" && format != "json" {
-		write(w, http.StatusBadRequest, map[string]string{"error": "unsupported statement format"})
 		return
 	}
 	write(w, http.StatusOK, result)
 }
+
+func validStatementQueryKeys(query map[string][]string) bool {
+	allowed := map[string]struct{}{"limit": {}, "offset": {}, "from": {}, "to": {}, "format": {}}
+	for key, values := range query {
+		if _, ok := allowed[key]; !ok || len(values) != 1 {
+			return false
+		}
+	}
+	return true
+}
+
+// safeCSVText prevents spreadsheet applications from interpreting untrusted
+// statement text as a formula when a customer opens an exported CSV.
+func safeCSVText(value string) string {
+	trimmed := strings.TrimLeft(value, " \t\r\n")
+	if trimmed == "" {
+		return value
+	}
+	switch trimmed[0] {
+	case '=', '+', '-', '@', '\t', '\r', '\n':
+		return "'" + value
+	default:
+		return value
+	}
+}
+
 func write(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
