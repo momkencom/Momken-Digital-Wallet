@@ -15,6 +15,8 @@ var (
 	ErrAdminRoleNotFound            = errors.New("admin role not found")
 	ErrAdminPermissionNotFound      = errors.New("admin permission not found")
 	ErrAdminRolePermissionProtected = errors.New("protected role permission")
+	ErrAdminAccessActorUnavailable  = errors.New("admin access actor unavailable")
+	ErrAdminRolePermissionDenied    = errors.New("admin role permission denied")
 )
 
 type AdminRole struct {
@@ -128,6 +130,8 @@ func (h *AdminAccessHandler) setRolePermission(w http.ResponseWriter, r *http.Re
 		writeWalletJSON(w, 404, map[string]string{"error": "permission not found"})
 	case errors.Is(err, ErrAdminRolePermissionProtected):
 		writeWalletJSON(w, 409, map[string]string{"error": "this permission is protected to prevent administrator lockout"})
+	case errors.Is(err, ErrAdminAccessActorUnavailable), errors.Is(err, ErrAdminRolePermissionDenied):
+		writeWalletJSON(w, http.StatusForbidden, map[string]string{"error": "role management permission is no longer available"})
 	case err != nil:
 		writeWalletJSON(w, 500, map[string]string{"error": "role permission could not be updated"})
 	default:

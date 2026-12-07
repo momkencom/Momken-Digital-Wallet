@@ -370,9 +370,25 @@ func (s *PostgresProvisioningStore) SetAdminRolePermission(ctx context.Context, 
 		return false, err
 	}
 	defer tx.Rollback(ctx)
-	// Serialize grant changes so concurrent updates cannot race the lockout guard.
+	// Serialize permission changes and revalidate the actor inside the same
+	// transaction to prevent a stale preflight authorization from being reused.
 	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(731904221)`); err != nil {
 		return false, err
+	}
+	var actorRole string
+	err = tx.QueryRow(ctx, `SELECT role FROM wallet_users WHERE id=$1 AND status='active' FOR UPDATE`, actorID).Scan(&actorRole)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrAdminAccessActorUnavailable
+	}
+	if err != nil {
+		return false, err
+	}
+	var actorCanManage bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM wallet_role_permissions WHERE role_key=$1 AND permission_key='admin.roles.manage')`, actorRole).Scan(&actorCanManage); err != nil {
+		return false, err
+	}
+	if !actorCanManage {
+		return false, ErrAdminRolePermissionDenied
 	}
 	var roleExists bool
 	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM wallet_roles WHERE role_key=$1)`, role).Scan(&roleExists); err != nil {
@@ -406,7 +422,7 @@ func (s *PostgresProvisioningStore) SetAdminRolePermission(ctx context.Context, 
 	if err != nil {
 		return false, err
 	}
-	details, err := json.Marshal(map[string]any{"permission_key": permission, "granted_before": before, "granted_after": granted, "reason_code": reason})
+	details, err := json.Marshal(map[string]any{"actor_role": actorRole, "authority_permission": "admin.roles.manage", "permission_key": permission, "granted_before": before, "granted_after": granted, "reason_code": reason})
 	if err != nil {
 		return false, err
 	}
@@ -415,6 +431,84 @@ func (s *PostgresProvisioningStore) SetAdminRolePermission(ctx context.Context, 
 		action = "admin.role_permission.revoked"
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id,correlation_id,details) VALUES($1,$2,'role',$3,$4,$5)`, actorID, action, role, correlationID, details); err != nil {
+		return false, err
+	}
+	return true, tx.Commit(ctx)
+}
+
+// SetAdminStaffRole changes a non-customer account role and appends the audit
+// event in the same transaction. A shared advisory lock serializes admin
+// membership changes with role-permission mutations.
+func (s *PostgresProvisioningStore) SetAdminStaffRole(ctx context.Context, actorID, targetID, role, reason, correlationID string) (bool, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(731904221)`); err != nil {
+		return false, err
+	}
+	// Re-check actor authority after acquiring the shared lock. This prevents
+	// concurrent role demotion or grant revocation from racing authorization.
+	var actorRole string
+	err = tx.QueryRow(ctx, `SELECT role FROM wallet_users WHERE id=$1 AND status='active' FOR UPDATE`, actorID).Scan(&actorRole)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrAdminStaffActorUnavailable
+	}
+	if err != nil {
+		return false, err
+	}
+	var actorCanManage bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM wallet_role_permissions WHERE role_key=$1 AND permission_key='admin.users.manage')`, actorRole).Scan(&actorCanManage); err != nil {
+		return false, err
+	}
+	if !actorCanManage {
+		return false, ErrAdminStaffPermissionDenied
+	}
+	if role == "admin" {
+		var actorCanElevate bool
+		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM wallet_role_permissions WHERE role_key=$1 AND permission_key='admin.roles.manage')`, actorRole).Scan(&actorCanElevate); err != nil {
+			return false, err
+		}
+		if !actorCanElevate {
+			return false, ErrAdminStaffElevationDenied
+		}
+	}
+	var beforeRole, status string
+	err = tx.QueryRow(ctx, `SELECT role,status FROM wallet_users WHERE id=$1 AND role IN ('merchant','agent','operations','admin') AND status <> 'closed' FOR UPDATE`, targetID).Scan(&beforeRole, &status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrAdminStaffNotFound
+	}
+	if err != nil {
+		return false, err
+	}
+	if actorID == targetID {
+		return false, ErrAdminStaffSelfChange
+	}
+	if beforeRole == role {
+		return false, tx.Commit(ctx)
+	}
+	if beforeRole == "admin" && role != "admin" && status == "active" {
+		var remaining int
+		if err = tx.QueryRow(ctx, `SELECT count(*) FROM wallet_users WHERE role='admin' AND status='active' AND id<>$1`, targetID).Scan(&remaining); err != nil {
+			return false, err
+		}
+		if remaining == 0 {
+			return false, ErrAdminLastAdministrator
+		}
+	}
+	if _, err = tx.Exec(ctx, `UPDATE wallet_users SET role=$2,updated_at=now() WHERE id=$1`, targetID, role); err != nil {
+		return false, err
+	}
+	authority := []string{"admin.users.manage"}
+	if role == "admin" {
+		authority = append(authority, "admin.roles.manage")
+	}
+	details, err := json.Marshal(map[string]any{"actor_role": actorRole, "authority_permissions": authority, "role_before": beforeRole, "role_after": role, "reason_code": reason})
+	if err != nil {
+		return false, err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id,correlation_id,details) VALUES($1,'admin.staff.role_changed','user',$2,$3,$4)`, actorID, targetID, correlationID, details); err != nil {
 		return false, err
 	}
 	return true, tx.Commit(ctx)

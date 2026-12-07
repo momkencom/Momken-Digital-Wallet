@@ -206,3 +206,16 @@ func TestAdminRolePermissionMutationDropsUnsafeCorrelationMetadata(t *testing.T)
 		t.Fatalf("unsafe correlation metadata must be omitted: %d %q %s", res.Code, store.correlation, res.Body.String())
 	}
 }
+
+func TestAdminRolePermissionMutationRechecksAuthorityInsideStoreTransaction(t *testing.T) {
+	service, token := adminWalletAuth(t, "admin")
+	store := &adminAccessStoreFake{grants: map[string]bool{"admin:admin.roles.manage": true}, mutationErr: ErrAdminRolePermissionDenied}
+	h := NewAdminAccessHandler(service, store)
+	req := httptest.NewRequest(http.MethodPost, "/v1/admin/roles/operations/permissions", strings.NewReader("{\"permission_key\":\"admin.staff.read\",\"granted\":true,\"reason\":\"access_review\"}"))
+	req.Header.Set("Authorization", "Bearer "+token)
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusForbidden {
+		t.Fatalf("stale role-management authority must be denied: %d %s", res.Code, res.Body.String())
+	}
+}
