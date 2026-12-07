@@ -282,3 +282,26 @@ func (s *PostgresProvisioningStore) GetAdminCustomer(ctx context.Context, id str
 	}
 	return item, rows.Err()
 }
+
+// ListAdminStaff returns non-customer accounts using only fields safe for the admin index.
+func (s *PostgresProvisioningStore) ListAdminStaff(ctx context.Context, limit int) ([]AdminStaff, error) {
+	if limit < 1 || limit > 100 {
+		return nil, errors.New("invalid admin staff limit")
+	}
+	rows, err := s.pool.Query(ctx, `SELECT id,email,role,status,created_at
+ FROM wallet_users WHERE role IN ('merchant','agent','operations','admin')
+ ORDER BY created_at DESC,id DESC LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]AdminStaff, 0, limit)
+	for rows.Next() {
+		var item AdminStaff
+		if err := rows.Scan(&item.ID, &item.Email, &item.Role, &item.Status, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
