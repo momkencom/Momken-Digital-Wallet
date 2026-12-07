@@ -64,6 +64,68 @@ func (a *WalletAuthorizer) ResolveRecipientWallet(ctx context.Context, identifie
 	return walletID, nil
 }
 
+func (a *WalletAuthorizer) LookupRecipient(ctx context.Context, actorID string, identifier recipients.Identifier, currency string) (recipients.Details, error) {
+	if a == nil || a.db == nil || strings.TrimSpace(actorID) == "" || (currency != "YER" && currency != "SAR" && currency != "USD") {
+		return recipients.Details{}, ErrWalletAccessDenied
+	}
+	var attemptID string
+	err := a.db.QueryRow(ctx, `
+		WITH actor_lock AS MATERIALIZED (
+			SELECT pg_advisory_xact_lock(hashtextextended('wallet-recipient-lookup:' || $1, 0))
+		),
+		pruned AS (
+			DELETE FROM wallet_recipient_lookup_attempts
+			WHERE actor_user_id=$1 AND created_at < now() - interval '30 days'
+			RETURNING id
+		),
+		recent AS MATERIALIZED (
+			SELECT
+				count(*) FILTER (WHERE created_at >= now() - interval '1 minute') AS minute_count,
+				count(*) FILTER (WHERE created_at >= now() - interval '24 hours') AS day_count
+			FROM wallet_recipient_lookup_attempts
+			CROSS JOIN actor_lock
+			CROSS JOIN (SELECT count(*) FROM pruned) AS cleanup
+			WHERE actor_user_id=$1
+		),
+		claim AS (
+			INSERT INTO wallet_recipient_lookup_attempts(actor_user_id)
+			SELECT $1 FROM recent WHERE minute_count < 10 AND day_count < 100
+			RETURNING id
+		)
+		SELECT id::text FROM claim`, actorID).Scan(&attemptID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return recipients.Details{}, recipients.ErrLookupRateLimited
+	}
+	if err != nil {
+		return recipients.Details{}, err
+	}
+
+	var predicate string
+	switch identifier.Type {
+	case recipients.IdentifierMobile:
+		predicate = "u.phone_e164=$1 AND u.phone_verified_at IS NOT NULL"
+	case recipients.IdentifierAccount:
+		predicate = "u.account_number=$1"
+	case recipients.IdentifierWallet:
+		predicate = "w.id=$1"
+	default:
+		return recipients.Details{}, recipients.ErrInvalidIdentifier
+	}
+	query := `SELECT COALESCE(u.display_name,''),u.account_number,w.currency
+		FROM wallets w JOIN wallet_users u ON u.id=w.owner_user_id
+		WHERE ` + predicate + ` AND u.id<>$3 AND u.status='active' AND u.role='customer'
+		AND w.currency=$2 AND w.status='active' AND w.provisioning_state='ready' AND w.blnk_balance_id IS NOT NULL`
+	var details recipients.Details
+	err = a.db.QueryRow(ctx, query, identifier.Value, currency, actorID).Scan(&details.DisplayName, &details.AccountNumber, &details.Currency)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return recipients.Details{}, recipients.ErrRecipientNotFound
+	}
+	if err != nil {
+		return recipients.Details{}, err
+	}
+	return details, nil
+}
+
 func (a *WalletAuthorizer) resolveSource(ctx context.Context, actorID, walletID string) (string, string, error) {
 	var balanceID, currency string
 	err := a.db.QueryRow(ctx, `SELECT w.blnk_balance_id,w.currency FROM wallets w

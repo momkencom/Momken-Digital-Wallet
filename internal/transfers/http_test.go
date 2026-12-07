@@ -35,11 +35,25 @@ func (s *transferAuthStore) SessionByTokenHash(context.Context, string) (auth.Se
 }
 func (s *transferAuthStore) RevokeSessionWithAudit(context.Context, string, string) error { return nil }
 
-type fakeRecipientResolver struct{ got recipients.Identifier }
+type fakeRecipientResolver struct {
+	got           recipients.Identifier
+	lookupErr     error
+	lookupDetails recipients.Details
+}
 
 func (r *fakeRecipientResolver) ResolveRecipientWallet(_ context.Context, id recipients.Identifier, _ string) (string, error) {
 	r.got = id
 	return "wallet-b", nil
+}
+func (r *fakeRecipientResolver) LookupRecipient(_ context.Context, actorID string, id recipients.Identifier, currency string) (recipients.Details, error) {
+	r.got = id
+	if r.lookupErr != nil {
+		return recipients.Details{}, r.lookupErr
+	}
+	if r.lookupDetails.DisplayName != "" {
+		return r.lookupDetails, nil
+	}
+	return recipients.Details{DisplayName: "Recipient Name", AccountNumber: "123456789012", Currency: currency}, nil
 }
 
 func TestTransferHandlerAcceptsYemenNineDigitMobileAndHidesLedgerIDs(t *testing.T) {
@@ -86,5 +100,120 @@ func TestTransferHandlerRequiresAuthentication(t *testing.T) {
 	handler.ServeHTTP(response, req)
 	if response.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401, got %d", response.Code)
+	}
+}
+
+func TestRecipientLookupReturnsOnlySafeConfirmationDetails(t *testing.T) {
+	store := &transferAuthStore{}
+	authService := auth.NewService(store, nil)
+	login, err := authService.Register(context.Background(), "recipient-lookup@example.com", "long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolver := &fakeRecipientResolver{}
+	handler := NewHandler(authService, nil, resolver)
+	req := httptest.NewRequest(http.MethodPost, "/v1/recipients/lookup", strings.NewReader(`{"identifier":"712345678","currency":"YER"}`))
+	req.Header.Set("Authorization", "Bearer "+login.Token)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, req)
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", response.Code, response.Body.String())
+	}
+	if resolver.got.Type != recipients.IdentifierMobile || resolver.got.Value != "+967712345678" {
+		t.Fatalf("recipient identifier was not normalized: %+v", resolver.got)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	encoded, _ := json.Marshal(body)
+	for _, forbidden := range []string{"123456789012", "wallet_id", "email", "phone_e164", "balance_id"} {
+		if strings.Contains(string(encoded), forbidden) {
+			t.Fatalf("lookup response exposed %q: %s", forbidden, encoded)
+		}
+	}
+	var recipient struct {
+		Recipient struct {
+			DisplayName         string `json:"display_name"`
+			AccountNumberMasked string `json:"account_number_masked"`
+			Currency            string `json:"currency"`
+		} `json:"recipient"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &recipient); err != nil {
+		t.Fatal(err)
+	}
+	if recipient.Recipient.DisplayName != "Recipient Name" || recipient.Recipient.AccountNumberMasked != "••••••••9012" || recipient.Recipient.Currency != "YER" {
+		t.Fatalf("unexpected recipient confirmation: %+v", recipient.Recipient)
+	}
+}
+
+func TestRecipientLookupRequiresCustomerAuthenticationAndStrictInput(t *testing.T) {
+	handler := NewHandler(auth.NewService(&transferAuthStore{}, nil), nil, &fakeRecipientResolver{})
+	unauthorized := httptest.NewRequest(http.MethodPost, "/v1/recipients/lookup", strings.NewReader(`{"identifier":"123456789012","currency":"YER"}`))
+	unauthorizedResponse := httptest.NewRecorder()
+	handler.ServeHTTP(unauthorizedResponse, unauthorized)
+	if unauthorizedResponse.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401, got %d", unauthorizedResponse.Code)
+	}
+	store := &transferAuthStore{}
+	authService := auth.NewService(store, nil)
+	login, err := authService.Register(context.Background(), "recipient-admin@example.com", "long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.user.Role = "admin"
+	adminHandler := NewHandler(authService, nil, &fakeRecipientResolver{})
+	adminRequest := httptest.NewRequest(http.MethodPost, "/v1/recipients/lookup", strings.NewReader(`{"identifier":"123456789012","currency":"YER"}`))
+	adminRequest.Header.Set("Authorization", "Bearer "+login.Token)
+	adminResponse := httptest.NewRecorder()
+	adminHandler.ServeHTTP(adminResponse, adminRequest)
+	if adminResponse.Code != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d", adminResponse.Code)
+	}
+	customerStore := &transferAuthStore{}
+	customerAuth := auth.NewService(customerStore, nil)
+	customerLogin, err := customerAuth.Register(context.Background(), "recipient-customer@example.com", "long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	customerHandler := NewHandler(customerAuth, nil, &fakeRecipientResolver{})
+	for _, body := range []string{`{"identifier":"bad","currency":"YER"}`, `{"identifier":"123456789012","currency":"BTC"}`, `{"identifier":"123456789012","currency":"YER","user_id":"victim"}`} {
+		req := httptest.NewRequest(http.MethodPost, "/v1/recipients/lookup", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+customerLogin.Token)
+		response := httptest.NewRecorder()
+		customerHandler.ServeHTTP(response, req)
+		if response.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for %s, got %d", body, response.Code)
+		}
+	}
+}
+
+func TestRecipientLookupMapsNotFoundRateLimitAndDependencyFailure(t *testing.T) {
+	store := &transferAuthStore{}
+	authService := auth.NewService(store, nil)
+	login, err := authService.Register(context.Background(), "recipient-errors@example.com", "long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name      string
+		lookupErr error
+		want      int
+	}{
+		{name: "not found", lookupErr: recipients.ErrRecipientNotFound, want: http.StatusNotFound},
+		{name: "rate limited", lookupErr: recipients.ErrLookupRateLimited, want: http.StatusTooManyRequests},
+		{name: "dependency unavailable", lookupErr: context.DeadlineExceeded, want: http.StatusServiceUnavailable},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			handler := NewHandler(authService, nil, &fakeRecipientResolver{lookupErr: tc.lookupErr})
+			req := httptest.NewRequest(http.MethodPost, "/v1/recipients/lookup", strings.NewReader(`{"identifier":"123456789012","currency":"YER"}`))
+			req.Header.Set("Authorization", "Bearer "+login.Token)
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, req)
+			if response.Code != tc.want {
+				t.Fatalf("expected %d, got %d: %s", tc.want, response.Code, response.Body.String())
+			}
+		})
 	}
 }

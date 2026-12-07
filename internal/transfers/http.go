@@ -19,6 +19,9 @@ import (
 type RecipientResolver interface {
 	ResolveRecipientWallet(ctx context.Context, identifier recipients.Identifier, currency string) (string, error)
 }
+type RecipientLookupResolver interface {
+	LookupRecipient(ctx context.Context, actorID string, identifier recipients.Identifier, currency string) (recipients.Details, error)
+}
 
 type PageCursor struct {
 	CreatedAt time.Time `json:"created_at"`
@@ -46,6 +49,7 @@ func NewHandler(authService *auth.Service, service *Service, resolver RecipientR
 	mux.HandleFunc("POST /v1/transfers", h.create)
 	mux.HandleFunc("GET /v1/transfers", h.list)
 	mux.HandleFunc("GET /v1/transfers/{id}", h.get)
+	mux.HandleFunc("POST /v1/recipients/lookup", h.lookupRecipient)
 	return mux
 }
 
@@ -70,6 +74,70 @@ type transferResponse struct {
 type counterpartyResponse struct {
 	DisplayName         string `json:"display_name"`
 	AccountNumberMasked string `json:"account_number_masked,omitempty"`
+}
+
+type recipientLookupRequest struct {
+	Identifier string `json:"identifier"`
+	Currency   string `json:"currency"`
+}
+
+func (h *Handler) lookupRecipient(w http.ResponseWriter, r *http.Request) {
+	if h.auth == nil || h.recipients == nil {
+		writeTransferJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "recipient lookup unavailable"})
+		return
+	}
+	user, ok := h.currentUser(w, r)
+	if !ok {
+		return
+	}
+	if user.Role != "customer" {
+		writeTransferJSON(w, http.StatusForbidden, map[string]string{"error": "customer account required"})
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	var body recipientLookupRequest
+	if err := decoder.Decode(&body); err != nil || body.Identifier == "" || body.Currency != strings.TrimSpace(body.Currency) || (body.Currency != "YER" && body.Currency != "SAR" && body.Currency != "USD") {
+		writeTransferJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid recipient lookup request"})
+		return
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		writeTransferJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid recipient lookup request"})
+		return
+	}
+	identifier, err := recipients.NormalizeIdentifier(body.Identifier)
+	if err != nil {
+		writeTransferJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid recipient identifier"})
+		return
+	}
+	resolver, ok := h.recipients.(RecipientLookupResolver)
+	if !ok {
+		writeTransferJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "recipient lookup unavailable"})
+		return
+	}
+	details, err := resolver.LookupRecipient(r.Context(), user.ID, identifier, body.Currency)
+	if errors.Is(err, recipients.ErrRecipientNotFound) {
+		writeTransferJSON(w, http.StatusNotFound, map[string]string{"error": "recipient not found or unavailable"})
+		return
+	}
+	if errors.Is(err, recipients.ErrLookupRateLimited) {
+		writeTransferJSON(w, http.StatusTooManyRequests, map[string]string{"error": "recipient lookup rate limit exceeded"})
+		return
+	}
+	if err != nil {
+		writeTransferJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "recipient lookup unavailable"})
+		return
+	}
+	name := strings.TrimSpace(details.DisplayName)
+	if name == "" {
+		name = "Momken customer"
+	}
+	writeTransferJSON(w, http.StatusOK, map[string]any{"recipient": map[string]string{
+		"display_name":          name,
+		"account_number_masked": maskAccountNumber(details.AccountNumber),
+		"currency":              details.Currency,
+	}})
 }
 
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {

@@ -6,7 +6,17 @@ import (
 	"unicode"
 )
 
-var ErrInvalidIdentifier = errors.New("invalid recipient identifier")
+var (
+	ErrInvalidIdentifier = errors.New("invalid recipient identifier")
+	ErrRecipientNotFound = errors.New("eligible recipient not found")
+	ErrLookupRateLimited = errors.New("recipient lookup rate limited")
+)
+
+type Details struct {
+	DisplayName   string
+	AccountNumber string
+	Currency      string
+}
 
 const (
 	IdentifierMobile  = "mobile"

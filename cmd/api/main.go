@@ -181,6 +181,7 @@ func main() {
 	transferHandler := transfers.NewHandler(authService, transferService, walletAuthorizer, transferStore)
 	mux.Handle("/v1/transfers", transferHandler)
 	mux.Handle("/v1/transfers/", transferHandler)
+	mux.Handle("POST /v1/recipients/lookup", transferHandler)
 
 	if statementService != nil {
 		statementHandler := statements.NewHandler(authService, statementService)

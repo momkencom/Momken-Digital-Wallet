@@ -105,3 +105,70 @@ func TestMobileRecipientLookupRequiresVerifiedPhoneAndReadyWallet(t *testing.T) 
 		t.Fatalf("recipient lookup must require a verified phone and provisioned wallet: %s", q.query)
 	}
 }
+
+type fakeRecipientDetailsRow struct {
+	name, account, currency string
+	err                     error
+}
+
+func (r fakeRecipientDetailsRow) Scan(dest ...any) error {
+	if r.err != nil {
+		return r.err
+	}
+	*(dest[0].(*string)) = r.name
+	*(dest[1].(*string)) = r.account
+	*(dest[2].(*string)) = r.currency
+	return nil
+}
+
+type querySequenceCapture struct {
+	queries []string
+	args    [][]any
+	rows    []pgx.Row
+}
+
+func (q *querySequenceCapture) QueryRow(_ context.Context, query string, args ...any) pgx.Row {
+	q.queries = append(q.queries, query)
+	q.args = append(q.args, args)
+	row := q.rows[0]
+	q.rows = q.rows[1:]
+	return row
+}
+
+func TestRecipientLookupExcludesSelfRequiresVerifiedPhoneAndRateLimits(t *testing.T) {
+	q := &querySequenceCapture{rows: []pgx.Row{
+		fakeRow{id: "attempt-1"},
+		fakeRecipientDetailsRow{name: "Recipient Name", account: "123456789012", currency: "YER"},
+	}}
+	a := NewWalletAuthorizer(q)
+	details, err := a.LookupRecipient(context.Background(), "sender-user", recipients.Identifier{Type: recipients.IdentifierMobile, Value: "+967712345678"}, "YER")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if details.DisplayName != "Recipient Name" || details.AccountNumber != "123456789012" || details.Currency != "YER" {
+		t.Fatalf("unexpected details: %+v", details)
+	}
+	if len(q.queries) != 2 || !strings.Contains(q.queries[0], "pg_advisory_xact_lock") || !strings.Contains(q.queries[0], "interval '1 minute'") || !strings.Contains(q.queries[0], "interval '24 hours'") {
+		t.Fatalf("recipient lookup must use serialized per-customer rate limiting: %+v", q.queries)
+	}
+	lookupSQL := q.queries[1]
+	for _, required := range []string{"phone_verified_at IS NOT NULL", "u.id<>$3", "provisioning_state='ready'", "u.status='active'", "u.role='customer'"} {
+		if !strings.Contains(lookupSQL, required) {
+			t.Fatalf("lookup query missing %q: %s", required, lookupSQL)
+		}
+	}
+	if q.args[1][2] != "sender-user" {
+		t.Fatalf("actor must be excluded from recipient lookup: %#v", q.args[1])
+	}
+}
+
+func TestRecipientLookupMapsMissingRecipientAndRateLimit(t *testing.T) {
+	missing := &querySequenceCapture{rows: []pgx.Row{fakeRow{id: "attempt-1"}, fakeRecipientDetailsRow{err: pgx.ErrNoRows}}}
+	if _, err := NewWalletAuthorizer(missing).LookupRecipient(context.Background(), "sender", recipients.Identifier{Type: recipients.IdentifierAccount, Value: "123456789012"}, "YER"); !errors.Is(err, recipients.ErrRecipientNotFound) {
+		t.Fatalf("expected not found, got %v", err)
+	}
+	limited := &querySequenceCapture{rows: []pgx.Row{fakeRow{err: pgx.ErrNoRows}}}
+	if _, err := NewWalletAuthorizer(limited).LookupRecipient(context.Background(), "sender", recipients.Identifier{Type: recipients.IdentifierAccount, Value: "123456789012"}, "YER"); !errors.Is(err, recipients.ErrLookupRateLimited) {
+		t.Fatalf("expected rate limit, got %v", err)
+	}
+}
