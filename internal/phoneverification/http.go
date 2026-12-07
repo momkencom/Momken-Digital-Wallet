@@ -33,6 +33,10 @@ type verifyRequest struct {
 }
 
 func (h *Handler) requestOTP(w http.ResponseWriter, r *http.Request) {
+	if h.service == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "phone verification unavailable"})
+		return
+	}
 	user, ok := h.currentUser(w, r)
 	if !ok {
 		return
@@ -49,6 +53,10 @@ func (h *Handler) requestOTP(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, result)
 }
 func (h *Handler) verifyOTP(w http.ResponseWriter, r *http.Request) {
+	if h.service == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "phone verification unavailable"})
+		return
+	}
 	user, ok := h.currentUser(w, r)
 	if !ok {
 		return
@@ -65,6 +73,10 @@ func (h *Handler) verifyOTP(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "verified", "phone_e164": identifier.Value})
 }
 func (h *Handler) currentUser(w http.ResponseWriter, r *http.Request) (auth.User, bool) {
+	if h.auth == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "phone verification authentication unavailable"})
+		return auth.User{}, false
+	}
 	parts := strings.Fields(r.Header.Get("Authorization"))
 	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") || parts[1] == "" {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
@@ -73,6 +85,10 @@ func (h *Handler) currentUser(w http.ResponseWriter, r *http.Request) (auth.User
 	user, err := h.auth.Authenticate(r.Context(), parts[1])
 	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		return auth.User{}, false
+	}
+	if user.Role != "customer" || user.Status != "active" {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "customer account required"})
 		return auth.User{}, false
 	}
 	return user, true

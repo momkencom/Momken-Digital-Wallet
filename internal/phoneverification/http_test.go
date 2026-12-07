@@ -80,3 +80,38 @@ func TestPhoneOTPHTTPRejectsUnauthenticatedRequests(t *testing.T) {
 		t.Fatalf("expected 401, got %d", response.Code)
 	}
 }
+
+func TestPhoneVerificationEndpointsRequireCustomerRole(t *testing.T) {
+	authDB := &authStore{sessions: map[string]auth.Session{}}
+	authService := auth.NewService(authDB, nil)
+	login, err := authService.Register(context.Background(), "staff-phone@example.com", "a-long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	authDB.user.Role = "operations"
+	service := NewService(&fakeStore{}, &fakeSender{messageID: "wa-staff"}, []byte("0123456789abcdef0123456789abcdef"), nil)
+	handler := NewHandler(authService, service)
+	for _, target := range []struct{ path, body string }{
+		{"/v1/auth/phone/otp", `{"phone":"712345678"}`},
+		{"/v1/auth/phone/verify", `{"phone":"712345678","code":"123456"}`},
+	} {
+		req := httptest.NewRequest(http.MethodPost, target.path, strings.NewReader(target.body))
+		req.Header.Set("Authorization", "Bearer "+login.Token)
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != http.StatusForbidden {
+			t.Fatalf("%s: expected 403, got %d %s", target.path, res.Code, res.Body.String())
+		}
+	}
+}
+
+func TestPhoneVerificationHandlerFailsClosedWhenDependenciesAreMissing(t *testing.T) {
+	for _, target := range []string{"/v1/auth/phone/otp", "/v1/auth/phone/verify"} {
+		req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(`{"phone":"712345678","code":"123456"}`))
+		res := httptest.NewRecorder()
+		NewHandler(nil, nil).ServeHTTP(res, req)
+		if res.Code != http.StatusServiceUnavailable {
+			t.Fatalf("%s: expected 503, got %d %s", target, res.Code, res.Body.String())
+		}
+	}
+}
