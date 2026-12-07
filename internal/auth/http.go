@@ -228,7 +228,7 @@ func decodeCredentials(w http.ResponseWriter, r *http.Request, dst *credentials)
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(dst); err != nil {
+	if err := decoder.Decode(dst); err != nil || dst.Email == "" || len(dst.Email) > 254 || dst.Password == "" || len(dst.Password) > 128 {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return false
 	}

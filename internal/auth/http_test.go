@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -155,6 +156,23 @@ func TestProfileUpdateRequiresAuthenticationAndStrictBody(t *testing.T) {
 		handler.ServeHTTP(response, req)
 		if response.Code != http.StatusBadRequest {
 			t.Fatalf("expected 400, got %d for %s", response.Code, body)
+		}
+	}
+}
+
+func TestLoginRejectsMissingAndOversizedCredentialsAsBadRequest(t *testing.T) {
+	handler := NewHandler(NewService(newMemoryStore(), nil))
+	for _, body := range []string{
+		`{}`,
+		`{"email":"user@example.com"}`,
+		`{"password":"long-password-123"}`,
+		`{"email":"user@example.com","password":"` + strings.Repeat("x", 129) + `"}`,
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/v1/auth/login", bytes.NewBufferString(body))
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, req)
+		if response.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for invalid credential shape, got %d: %s", response.Code, response.Body.String())
 		}
 	}
 }
