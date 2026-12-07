@@ -14,14 +14,16 @@ import (
 var ErrWalletNotFound = errors.New("wallet not found")
 
 type Entry struct {
-	ID          string    `json:"id"`
-	Direction   string    `json:"direction"`
-	Amount      string    `json:"precise_amount"`
-	Precision   int       `json:"precision"`
-	Currency    string    `json:"currency"`
-	Description string    `json:"description"`
-	Status      string    `json:"status"`
-	CreatedAt   time.Time `json:"created_at"`
+	ID                              string    `json:"id"`
+	Direction                       string    `json:"direction"`
+	Amount                          string    `json:"precise_amount"`
+	Precision                       int       `json:"precision"`
+	Currency                        string    `json:"currency"`
+	Description                     string    `json:"description"`
+	CounterpartyName                string    `json:"counterparty_display_name,omitempty"`
+	CounterpartyAccountNumberMasked string    `json:"counterparty_account_number_masked,omitempty"`
+	Status                          string    `json:"status"`
+	CreatedAt                       time.Time `json:"created_at"`
 }
 type Balance struct {
 	Amount    string `json:"precise_amount"`

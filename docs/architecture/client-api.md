@@ -26,7 +26,7 @@ The balances response contains a wallets array. Each item contains wallet_id, cu
 
 The balance endpoint reads Blnk's posted balance (with_queued=false); queued amounts are not included. It fails the entire request if any listed wallet's authoritative balance cannot be read or does not match its configured currency. It never returns Blnk balance identifiers.
 
-The balance and statement routes remain registered when the ledger read integration is disabled and return HTTP 503 until BLNK_BALANCE_READ_API_KEY is configured with balances:read scope as a dedicated read-only credential. It is intentionally separate from the provisioning and transfer keys. No new migration is required for wallet balances. Apply migration 0018 before deploying refresh-token support.
+Statement movements include debit/credit direction and counterparty display name with a masked account number; the full account number and internal ledger IDs are never returned. The balance and statement routes remain registered when the ledger read integration is disabled and return HTTP 503 until BLNK_BALANCE_READ_API_KEY is configured with balances:read scope as a dedicated read-only credential. It is intentionally separate from the provisioning and transfer keys. No new migration is required for wallet balances. Apply migration 0018 before deploying refresh-token support.
 
 ## Transfers
 

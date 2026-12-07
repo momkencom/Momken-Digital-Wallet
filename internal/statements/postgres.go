@@ -39,10 +39,26 @@ func (s *PostgresStore) ListWalletsForOwner(ctx context.Context, actor string) (
 }
 
 func (s *PostgresStore) ListEntries(ctx context.Context, actor, wallet string, limit, offset int, from, to time.Time) ([]Entry, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id,direction,precise_amount,amount_precision,currency,description,status,created_at FROM (
- SELECT id,'debit'::text AS direction,precise_amount::text AS precise_amount,amount_precision::int AS amount_precision,currency,description,status,created_at FROM wallet_transfers WHERE actor_id=$1 AND source_wallet_id=$2 AND status='applied'
+	rows, err := s.pool.Query(ctx, `SELECT id,direction,precise_amount,amount_precision,currency,description,counterparty_name,counterparty_account_number_masked,status,created_at FROM (
+ SELECT t.id,'debit'::text AS direction,t.precise_amount::text AS precise_amount,t.amount_precision::int AS amount_precision,t.currency,t.description,
+ COALESCE(NULLIF(u.display_name,''),'Momken customer') AS counterparty_name,
+ CASE WHEN length(u.account_number)>=4 THEN '••••••••' || right(u.account_number,4) ELSE '' END AS counterparty_account_number_masked,
+ t.status,t.created_at
+ FROM wallet_transfers t
+ JOIN wallets source_wallet ON source_wallet.id=t.source_wallet_id AND source_wallet.owner_user_id=$1
+ JOIN wallets destination_wallet ON destination_wallet.id=t.destination_wallet_id
+ JOIN wallet_users u ON u.id=destination_wallet.owner_user_id
+ WHERE t.actor_id=$1 AND t.source_wallet_id=$2 AND t.status='applied'
  UNION ALL
- SELECT id,'credit'::text AS direction,precise_amount::text AS precise_amount,amount_precision::int AS amount_precision,currency,description,status,created_at FROM wallet_transfers WHERE destination_wallet_id=$2 AND status='applied' AND destination_wallet_id IN (SELECT id FROM wallets WHERE id=$2 AND owner_user_id=$1)
+ SELECT t.id,'credit'::text AS direction,t.precise_amount::text AS precise_amount,t.amount_precision::int AS amount_precision,t.currency,t.description,
+ COALESCE(NULLIF(u.display_name,''),'Momken customer') AS counterparty_name,
+ CASE WHEN length(u.account_number)>=4 THEN '••••••••' || right(u.account_number,4) ELSE '' END AS counterparty_account_number_masked,
+ t.status,t.created_at
+ FROM wallet_transfers t
+ JOIN wallets destination_wallet ON destination_wallet.id=t.destination_wallet_id AND destination_wallet.owner_user_id=$1
+ JOIN wallets source_wallet ON source_wallet.id=t.source_wallet_id
+ JOIN wallet_users u ON u.id=source_wallet.owner_user_id
+ WHERE t.destination_wallet_id=$2 AND t.status='applied'
  ) movements WHERE ($3::timestamptz IS NULL OR created_at >= $3) AND ($4::timestamptz IS NULL OR created_at <= $4) ORDER BY created_at DESC,id DESC,direction ASC LIMIT $5 OFFSET $6`, actor, wallet, nullableDate(from), nullableDate(to), limit, offset)
 	if err != nil {
 		return nil, err
@@ -51,7 +67,7 @@ func (s *PostgresStore) ListEntries(ctx context.Context, actor, wallet string, l
 	result := make([]Entry, 0, limit)
 	for rows.Next() {
 		var e Entry
-		if err := rows.Scan(&e.ID, &e.Direction, &e.Amount, &e.Precision, &e.Currency, &e.Description, &e.Status, &e.CreatedAt); err != nil {
+		if err := rows.Scan(&e.ID, &e.Direction, &e.Amount, &e.Precision, &e.Currency, &e.Description, &e.CounterpartyName, &e.CounterpartyAccountNumberMasked, &e.Status, &e.CreatedAt); err != nil {
 			return nil, err
 		}
 		result = append(result, e)

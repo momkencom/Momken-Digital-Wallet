@@ -83,7 +83,7 @@ This is a bounded status reconciliation control, not a complete settlement/finan
 
 ## Wallet statements and balance reporting (Phase 12)
 
-`GET /v1/wallets/{id}/statement?limit=50&offset=0&from=<RFC3339>&to=<RFC3339>` returns a wallet owner's statement page; add `format=csv` for a CSV export containing a clearly labelled current-balance snapshot and the returned movement page. The query is owner-scoped; only completed (`applied`) internal wallet transfers are included, with debit/credit direction and exact integer amount plus historical precision. Date bounds are inclusive. Limits are 1–100 and offsets are bounded.
+`GET /v1/wallets/{id}/statement?limit=50&offset=0&from=<RFC3339>&to=<RFC3339>` returns a wallet owner's statement page; add `format=csv` for a CSV export containing a clearly labelled current-balance snapshot and the returned movement page. The query is owner-scoped; only completed (`applied`) internal wallet transfers are included, with debit/credit direction, counterparty display name, masked counterparty account number, and exact integer amount plus historical precision. Date bounds are inclusive. Limits are 1–100 and offsets are bounded.
 
 The current balance is read directly from the authoritative Blnk balance snapshot (posted balance; queued amounts are excluded). Opening/closing balances are not derived from the paginated movement list. `entries_source` identifies the limited movement source as `applied_internal_wallet_transfers`.
 

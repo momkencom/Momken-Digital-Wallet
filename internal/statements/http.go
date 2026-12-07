@@ -148,10 +148,10 @@ func (h *Handler) statement(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Disposition", "attachment; filename=wallet-statement.csv")
 		w.Header().Set("Cache-Control", "no-store")
 		writer := csv.NewWriter(w)
-		_ = writer.Write([]string{"record_type", "id", "direction", "precise_amount", "precision", "currency", "description", "status", "created_at"})
-		_ = writer.Write([]string{"balance_snapshot", "", "snapshot", result.Balance.Amount, strconv.Itoa(result.Balance.Precision), result.Balance.Currency, "current posted balance", "current", ""})
+		_ = writer.Write([]string{"record_type", "id", "direction", "precise_amount", "precision", "currency", "description", "counterparty_display_name", "counterparty_account_number_masked", "status", "created_at"})
+		_ = writer.Write([]string{"balance_snapshot", "", "snapshot", result.Balance.Amount, strconv.Itoa(result.Balance.Precision), result.Balance.Currency, "current posted balance", "", "", "current", ""})
 		for _, entry := range result.Entries {
-			_ = writer.Write([]string{"movement", entry.ID, entry.Direction, entry.Amount, strconv.Itoa(entry.Precision), entry.Currency, entry.Description, entry.Status, entry.CreatedAt.UTC().Format(time.RFC3339Nano)})
+			_ = writer.Write([]string{"movement", entry.ID, entry.Direction, entry.Amount, strconv.Itoa(entry.Precision), entry.Currency, entry.Description, entry.CounterpartyName, entry.CounterpartyAccountNumberMasked, entry.Status, entry.CreatedAt.UTC().Format(time.RFC3339Nano)})
 		}
 		writer.Flush()
 		return

@@ -79,7 +79,7 @@ func TestStatementHandlerReturnsOwnedWalletStatementWithoutLedgerIdentifiers(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := &fakeStore{balanceID: "private-blnk-balance", currency: "SAR", entries: []Entry{{ID: "tr_public", Direction: "debit", Amount: "12500", Precision: 2, Currency: "SAR", Status: "applied"}}}
+	store := &fakeStore{balanceID: "private-blnk-balance", currency: "SAR", entries: []Entry{{ID: "tr_public", Direction: "debit", Amount: "12500", Precision: 2, Currency: "SAR", Status: "applied", CounterpartyName: "Recipient Name", CounterpartyAccountNumberMasked: "••••••••9012"}}}
 	service := NewService(store, &fakeLedger{balance: &Balance{Amount: "7500", Precision: 2, Currency: "SAR"}})
 	handler := NewHandler(a, service)
 	req := httptest.NewRequest(http.MethodGet, "/v1/wallets/wallet-owner/statement?limit=10&offset=0", nil)
@@ -92,8 +92,11 @@ func TestStatementHandlerReturnsOwnedWalletStatementWithoutLedgerIdentifiers(t *
 	if store.actor != login.User.ID || store.wallet != "wallet-owner" {
 		t.Fatalf("statement was not scoped to authenticated owner: %+v", store)
 	}
-	if strings.Contains(response.Body.String(), "private-blnk-balance") || strings.Contains(response.Body.String(), "blnk_balance_id") {
-		t.Fatal("response leaked internal ledger identifiers")
+	if strings.Contains(response.Body.String(), "private-blnk-balance") || strings.Contains(response.Body.String(), "blnk_balance_id") || strings.Contains(response.Body.String(), "123456789012") {
+		t.Fatal("response leaked internal ledger identifiers or full counterparty account number")
+	}
+	if !strings.Contains(response.Body.String(), "Recipient Name") || !strings.Contains(response.Body.String(), "••••••••9012") {
+		t.Fatalf("statement should include counterparty confirmation details: %s", response.Body.String())
 	}
 }
 
@@ -104,13 +107,13 @@ func TestStatementHandlerExportsCSVWithBalanceSnapshotAndMovements(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := &fakeStore{balanceID: "internal", currency: "USD", entries: []Entry{{ID: "tr_csv", Direction: "credit", Amount: "250", Precision: 2, Currency: "USD", Status: "applied"}}}
+	store := &fakeStore{balanceID: "internal", currency: "USD", entries: []Entry{{ID: "tr_csv", Direction: "credit", Amount: "250", Precision: 2, Currency: "USD", Status: "applied", CounterpartyName: "Sender Name", CounterpartyAccountNumberMasked: "••••••••9012"}}}
 	handler := NewHandler(a, NewService(store, &fakeLedger{balance: &Balance{Amount: "250", Precision: 2, Currency: "USD"}}))
 	req := httptest.NewRequest(http.MethodGet, "/v1/wallets/wallet-csv/statement?format=csv", nil)
 	req.Header.Set("Authorization", "Bearer "+login.Token)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, req)
-	if response.Code != http.StatusOK || !strings.Contains(response.Header().Get("Content-Type"), "text/csv") || !strings.Contains(response.Body.String(), "balance_snapshot") || !strings.Contains(response.Body.String(), "tr_csv") {
+	if response.Code != http.StatusOK || !strings.Contains(response.Header().Get("Content-Type"), "text/csv") || !strings.Contains(response.Body.String(), "balance_snapshot") || !strings.Contains(response.Body.String(), "tr_csv") || !strings.Contains(response.Body.String(), "counterparty_display_name") || !strings.Contains(response.Body.String(), "Sender Name") {
 		t.Fatalf("unexpected CSV response: %d %s %s", response.Code, response.Header().Get("Content-Type"), response.Body.String())
 	}
 }
