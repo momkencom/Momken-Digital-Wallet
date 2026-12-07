@@ -47,7 +47,9 @@ func NewAdminStaffHandler(authService *auth.Service, store AdminStaffStore) http
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/admin/staff", h.list)
 	mux.HandleFunc("PATCH /v1/admin/staff/{id}/role", h.setRole)
+	mux.HandleFunc("GET /v1/admin/staff/invitations", h.listInvitations)
 	mux.HandleFunc("POST /v1/admin/staff/invitations", h.createInvitation)
+	mux.HandleFunc("POST /v1/admin/staff/invitations/{id}/revoke", h.revokeInvitation)
 	mux.HandleFunc("PATCH /v1/admin/staff/{id}/status", h.changeStatus)
 	mux.HandleFunc("POST /v1/auth/accept-invitation", h.acceptInvitation)
 	return mux

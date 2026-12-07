@@ -557,6 +557,9 @@ func (s *PostgresProvisioningStore) AcceptAdminStaffInvitation(ctx context.Conte
 		return "", err
 	}
 	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(731904221)`); err != nil {
+		return "", err
+	}
 	var email, role, actor string
 	err = tx.QueryRow(ctx, `SELECT email,role,invited_by FROM wallet_staff_invitations WHERE token_hash=$1 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at>now() FOR UPDATE`, tokenHash).Scan(&email, &role, &actor)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -564,6 +567,21 @@ func (s *PostgresProvisioningStore) AcceptAdminStaffInvitation(ctx context.Conte
 	}
 	if err != nil {
 		return "", err
+	}
+	// An invitation is not a durable grant of authority: the inviter must still
+	// be active and retain the permissions that authorized the invitation.
+	var inviterRole string
+	if err = tx.QueryRow(ctx, `SELECT role FROM wallet_users WHERE id=$1 AND status=$$active$$ FOR UPDATE`, actor).Scan(&inviterRole); err != nil {
+		return "", ErrStaffInvitationInvalid
+	}
+	var canManage, canElevate bool
+	if err = tx.QueryRow(ctx, `SELECT
+		EXISTS(SELECT 1 FROM wallet_role_permissions WHERE role_key=$1 AND permission_key=$$admin.users.manage$$),
+		EXISTS(SELECT 1 FROM wallet_role_permissions WHERE role_key=$1 AND permission_key=$$admin.roles.manage$$)`, inviterRole).Scan(&canManage, &canElevate); err != nil {
+		return "", err
+	}
+	if !canManage || (role == "admin" && !canElevate) {
+		return "", ErrStaffInvitationInvalid
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO wallet_users(id,email,password_hash,role,status,created_at) VALUES($1,$2,$3,$4,$$active$$,now())`, userID, email, passwordHash, role); err != nil {
 		return "", ErrStaffInvitationEmailExists
@@ -637,6 +655,71 @@ func (s *PostgresProvisioningStore) SetAdminStaffStatus(ctx context.Context, act
 		action = "admin.staff.suspended"
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id,correlation_id,details) VALUES($1,$2,chr(117)||chr(115)||chr(101)||chr(114),$3,$4,jsonb_build_object($$status_before$$,$5,$$status_after$$,$6,$$reason_code$$,$7,$$sessions_revoked$$,$8))`, actorID, action, targetID, correlationID, before, status, reason, status == "suspended"); err != nil {
+		return false, err
+	}
+	return true, tx.Commit(ctx)
+}
+
+func (s *PostgresProvisioningStore) ListAdminStaffInvitations(ctx context.Context, limit int) ([]AdminStaffInvitation, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id,email,role,expires_at,created_at
+		FROM wallet_staff_invitations
+		WHERE accepted_at IS NULL AND revoked_at IS NULL AND expires_at>now()
+		ORDER BY created_at DESC,id DESC LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]AdminStaffInvitation, 0)
+	for rows.Next() {
+		var item AdminStaffInvitation
+		if err := rows.Scan(&item.ID, &item.Email, &item.Role, &item.ExpiresAt, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s *PostgresProvisioningStore) RevokeAdminStaffInvitation(ctx context.Context, actorID, invitationID, reason, correlationID string) (bool, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(731904221)`); err != nil {
+		return false, err
+	}
+	var actorRole string
+	err = tx.QueryRow(ctx, `SELECT role FROM wallet_users WHERE id=$1 AND status=$$active$$ FOR UPDATE`, actorID).Scan(&actorRole)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrAdminStaffActorUnavailable
+	}
+	if err != nil {
+		return false, err
+	}
+	var allowed bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM wallet_role_permissions WHERE role_key=$1 AND permission_key=$$admin.users.manage$$)`, actorRole).Scan(&allowed); err != nil {
+		return false, err
+	}
+	if !allowed {
+		return false, ErrAdminStaffPermissionDenied
+	}
+	var email, role string
+	err = tx.QueryRow(ctx, `UPDATE wallet_staff_invitations SET revoked_at=now()
+		WHERE id=$1 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at>now()
+		RETURNING email,role`, invitationID).Scan(&email, &role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrStaffInvitationNotFound
+	}
+	if err != nil {
+		return false, err
+	}
+	details, err := json.Marshal(map[string]any{"email": email, "role": role, "reason_code": reason})
+	if err != nil {
+		return false, err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id,correlation_id,details)
+		VALUES($1,$$admin.staff.invitation_revoked$$,$$staff_invitation$$,$2,$3,$4)`, actorID, invitationID, correlationID, details); err != nil {
 		return false, err
 	}
 	return true, tx.Commit(ctx)

@@ -13,6 +13,7 @@ type staffLifecycleFake struct {
 	adminStaffStoreFake
 	email, role, hash, actor   string
 	statusID, status, reason   string
+	revokedID                  string
 	acceptedHash, passwordHash string
 }
 
@@ -23,6 +24,13 @@ func (s *staffLifecycleFake) CreateAdminStaffInvitation(_ context.Context, actor
 func (s *staffLifecycleFake) AcceptAdminStaffInvitation(_ context.Context, hash, passwordHash, userID string) (string, error) {
 	s.acceptedHash, s.passwordHash = hash, passwordHash
 	return "usr_created", nil
+}
+func (s *staffLifecycleFake) ListAdminStaffInvitations(context.Context, int) ([]AdminStaffInvitation, error) {
+	return []AdminStaffInvitation{}, nil
+}
+func (s *staffLifecycleFake) RevokeAdminStaffInvitation(_ context.Context, actor, id, reason, _ string) (bool, error) {
+	s.actor, s.statusID, s.reason, s.revokedID = actor, id, reason, id
+	return true, nil
 }
 func (s *staffLifecycleFake) SetAdminStaffStatus(_ context.Context, actor, target, status, reason, _ string) (bool, error) {
 	s.actor, s.statusID, s.status, s.reason = actor, target, status, reason
@@ -74,5 +82,80 @@ func TestInvitationAcceptanceRejectsWeakPasswordBeforeStore(t *testing.T) {
 	h.ServeHTTP(res, req)
 	if res.Code != http.StatusBadRequest || store.acceptedHash != "" {
 		t.Fatalf("weak password accepted: %d %s", res.Code, res.Body.String())
+	}
+}
+
+func TestStaffInvitationListRequiresReadPermission(t *testing.T) {
+	service, token := adminWalletAuth(t, "admin")
+	store := &staffLifecycleFake{adminStaffStoreFake: adminStaffStoreFake{grants: map[string]bool{"admin:admin.users.manage": true}}}
+	h := NewAdminStaffHandler(service, store)
+	req := httptest.NewRequest(http.MethodGet, "/v1/admin/staff/invitations", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusForbidden {
+		t.Fatalf("expected read permission denial, got %d %s", res.Code, res.Body.String())
+	}
+}
+
+func TestStaffInvitationRevocationRequiresReasonAndAuthenticatedActor(t *testing.T) {
+	service, token := adminWalletAuth(t, "admin")
+	store := &staffLifecycleFake{adminStaffStoreFake: adminStaffStoreFake{grants: map[string]bool{"admin:admin.users.manage": true}}}
+	h := NewAdminStaffHandler(service, store)
+	req := httptest.NewRequest(http.MethodPost, "/v1/admin/staff/invitations/inv_123/revoke", strings.NewReader(`{"reason":"staff_offboarding"}`))
+	req.Header.Set("Authorization", "Bearer "+token)
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusOK || store.statusID != "inv_123" || store.actor == "" || store.reason != "staff_offboarding" {
+		t.Fatalf("unexpected invitation revoke: %d %s", res.Code, res.Body.String())
+	}
+}
+
+func TestStaffInvitationListReturnsOnlySafeInvitationFields(t *testing.T) {
+	service, token := adminWalletAuth(t, "admin")
+	store := &staffLifecycleFake{adminStaffStoreFake: adminStaffStoreFake{grants: map[string]bool{"admin:admin.staff.read": true}}}
+	h := NewAdminStaffHandler(service, store)
+	req := httptest.NewRequest(http.MethodGet, "/v1/admin/staff/invitations?limit=25", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "\"invitations\"") || strings.Contains(res.Body.String(), "token_hash") {
+		t.Fatalf("unexpected invitation list response: %d %s", res.Code, res.Body.String())
+	}
+}
+
+func TestStaffInvitationListRejectsOutOfRangeLimit(t *testing.T) {
+	service, token := adminWalletAuth(t, "admin")
+	store := &staffLifecycleFake{adminStaffStoreFake: adminStaffStoreFake{grants: map[string]bool{"admin:admin.staff.read": true}}}
+	h := NewAdminStaffHandler(service, store)
+	req := httptest.NewRequest(http.MethodGet, "/v1/admin/staff/invitations?limit=101", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusBadRequest {
+		t.Fatalf("expected invalid limit rejection, got %d %s", res.Code, res.Body.String())
+	}
+}
+
+func TestStaffInvitationRevocationRejectsMissingReason(t *testing.T) {
+	service, token := adminWalletAuth(t, "admin")
+	store := &staffLifecycleFake{adminStaffStoreFake: adminStaffStoreFake{grants: map[string]bool{"admin:admin.users.manage": true}}}
+	h := NewAdminStaffHandler(service, store)
+	req := httptest.NewRequest(http.MethodPost, "/v1/admin/staff/invitations/inv_123/revoke", strings.NewReader(`{}`))
+	req.Header.Set("Authorization", "Bearer "+token)
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusBadRequest {
+		t.Fatalf("expected reason requirement, got %d %s", res.Code, res.Body.String())
+	}
+}
+
+func TestStaffRandomUserIDUsesCryptographicRandomness(t *testing.T) {
+	id, err := staffRandomUserID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(id, "usr_") || len(id) != 40 {
+		t.Fatalf("unexpected generated staff id: %q", id)
 	}
 }
