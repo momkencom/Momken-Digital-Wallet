@@ -76,6 +76,7 @@ func main() {
 	mux.Handle("/v1/wallets", wallets.NewProvisioningHandler(authService, provisioningService))
 	mux.Handle("/v1/wallets/", wallets.NewProvisioningHandler(authService, provisioningService))
 	mux.Handle("/v1/admin/wallets", wallets.NewAdminWalletHandler(authService, walletStore))
+	mux.Handle("/v1/admin/audit-events", wallets.NewAdminAuditHandler(authService, walletStore))
 	mux.Handle("/v1/admin/transfers", transfers.NewAdminTransferHandler(authService, transfers.NewPostgresStore(db)))
 	registerAdminReconciliationReadRoutes(mux, authService, db)
 	var statementService *statements.Service

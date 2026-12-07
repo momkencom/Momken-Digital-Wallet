@@ -208,3 +208,27 @@ func (s *PostgresProvisioningStore) ListAdminWallets(ctx context.Context, limit 
 	}
 	return items, rows.Err()
 }
+
+// ListAdminAuditEvents returns a bounded, read-only audit timeline. It deliberately
+// omits request payloads, credentials, and other sensitive metadata.
+func (s *PostgresProvisioningStore) ListAdminAuditEvents(ctx context.Context, limit int) ([]AdminAuditEvent, error) {
+	if limit < 1 || limit > 100 {
+		return nil, errors.New("invalid admin audit limit")
+	}
+	rows, err := s.pool.Query(ctx, `SELECT a.id,COALESCE(a.actor_user_id,''),COALESCE(u.email,''),a.action,a.target_type,a.target_id,a.correlation_id,a.occurred_at
+ FROM wallet_security_audit a LEFT JOIN wallet_users u ON u.id=a.actor_user_id
+ ORDER BY a.occurred_at DESC,a.id DESC LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]AdminAuditEvent, 0, limit)
+	for rows.Next() {
+		var item AdminAuditEvent
+		if err := rows.Scan(&item.ID, &item.ActorUserID, &item.ActorEmail, &item.Action, &item.TargetType, &item.TargetID, &item.CorrelationID, &item.OccurredAt); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}

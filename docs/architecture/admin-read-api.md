@@ -28,3 +28,12 @@ Both endpoints are GET-only and read directly from the application PostgreSQL da
 - Returns the authoritative current balance from Blnk plus applied movements from the application database.
 - Returns HTTP 503 when the ledger integration is not configured; it does not fall back to an application-only balance.
 - The internal Blnk balance identifier is never included in the response.
+
+## Audit timeline
+
+- `GET /v1/admin/audit-events?limit=50`
+- Requires an active authenticated user with role `admin`.
+- `limit` is optional and bounded to 1–100 (default 50).
+- Returns the event ID, actor user ID and email (when the actor still exists), action, target type and ID, correlation ID, and occurrence timestamp.
+- Reads `wallet_security_audit` with a left join to `wallet_users`, ordered newest-first by timestamp and event ID.
+- Does not expose credentials, request payloads, password hashes, or other private metadata. The endpoint is read-only.
