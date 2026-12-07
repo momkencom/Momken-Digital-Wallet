@@ -171,3 +171,70 @@ func TestAdminStatementRequiresExplicitWalletReadPermission(t *testing.T) {
 		t.Fatalf("admin without wallet read permission must be denied, got %d: %s", res.Code, res.Body.String())
 	}
 }
+
+func TestCustomerBalancesEndpointReturnsOnlyOwnedPostedBalanceSnapshots(t *testing.T) {
+	authDB := &statementAuthStore{}
+	a := auth.NewService(authDB, nil)
+	login, err := a.Register(context.Background(), "wallet-balances@example.com", "long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &fakeStore{wallets: []WalletReference{{ID: "wallet-yer", Currency: "YER", BalanceID: "private-blnk-yer"}, {ID: "wallet-sar", Currency: "SAR", BalanceID: "private-blnk-sar"}}}
+	ledger := &multiBalanceLedger{balances: map[string]*Balance{"private-blnk-yer": {Amount: "100250", Precision: 2, Currency: "YER"}, "private-blnk-sar": {Amount: "750", Precision: 2, Currency: "SAR"}}}
+	handler := NewHandler(a, NewService(store, ledger))
+	req := httptest.NewRequest(http.MethodGet, "/v1/wallets/balances", nil)
+	req.Header.Set("Authorization", "Bearer "+login.Token)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, req)
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", response.Code, response.Body.String())
+	}
+	for _, expected := range []string{"wallet-yer", "wallet-sar", "100250", "750", "blnk_posted_balance"} {
+		if !strings.Contains(response.Body.String(), expected) {
+			t.Fatalf("response missing %q: %s", expected, response.Body.String())
+		}
+	}
+	for _, secret := range []string{"private-blnk-yer", "private-blnk-sar", "balance_id"} {
+		if strings.Contains(response.Body.String(), secret) {
+			t.Fatalf("response leaked internal field %q: %s", secret, response.Body.String())
+		}
+	}
+	if store.actor != login.User.ID {
+		t.Fatalf("wallet lookup was not scoped to authenticated user: %q", store.actor)
+	}
+}
+
+func TestCustomerBalancesEndpointRequiresCustomerRole(t *testing.T) {
+	authDB := &statementAuthStore{}
+	a := auth.NewService(authDB, nil)
+	login, err := a.Register(context.Background(), "staff-wallet-balances@example.com", "long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	authDB.user.Role = "operations"
+	handler := NewHandler(a, NewService(&fakeStore{}, &multiBalanceLedger{}))
+	req := httptest.NewRequest(http.MethodGet, "/v1/wallets/balances", nil)
+	req.Header.Set("Authorization", "Bearer "+login.Token)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, req)
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("non-customer should receive 403, got %d", response.Code)
+	}
+}
+
+func TestCustomerBalancesEndpointRejectsUnexpectedQueryParameters(t *testing.T) {
+	authDB := &statementAuthStore{}
+	a := auth.NewService(authDB, nil)
+	login, err := a.Register(context.Background(), "wallet-balances-query@example.com", "long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(a, NewService(&fakeStore{}, &multiBalanceLedger{}))
+	req := httptest.NewRequest(http.MethodGet, "/v1/wallets/balances?with_queued=true", nil)
+	req.Header.Set("Authorization", "Bearer "+login.Token)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, req)
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("unexpected query must receive 400, got %d", response.Code)
+	}
+}

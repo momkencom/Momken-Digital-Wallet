@@ -24,6 +24,7 @@ func NewHandler(a *auth.Service, s *Service) http.Handler {
 	h := &Handler{auth: a, service: s}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/wallets/{id}/statement", h.statement)
+	mux.HandleFunc("GET /v1/wallets/balances", h.balances)
 	return mux
 }
 func NewAdminHandler(a *auth.Service, s *Service) http.Handler {
@@ -35,22 +36,55 @@ func NewAdminHandlerWithAuthorization(a *auth.Service, s *Service, checker walle
 	mux.HandleFunc("GET /v1/admin/wallets/{id}/statement", h.statement)
 	return mux
 }
-func (h *Handler) statement(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) balances(w http.ResponseWriter, r *http.Request) {
+	if len(r.URL.Query()) != 0 {
+		write(w, http.StatusBadRequest, map[string]string{"error": "invalid query parameters"})
+		return
+	}
+	user, ok := h.authenticatedUser(w, r)
+	if !ok {
+		return
+	}
+	if user.Role != "customer" {
+		write(w, http.StatusForbidden, map[string]string{"error": "customer account required"})
+		return
+	}
+	if h.service == nil {
+		write(w, http.StatusServiceUnavailable, map[string]string{"error": "wallet balances unavailable"})
+		return
+	}
+	items, err := h.service.Balances(r.Context(), user.ID)
+	if err != nil {
+		write(w, http.StatusBadGateway, map[string]string{"error": "wallet balances unavailable"})
+		return
+	}
+	write(w, http.StatusOK, map[string]any{"wallets": items, "source": "blnk_posted_balance"})
+}
+
+func (h *Handler) authenticatedUser(w http.ResponseWriter, r *http.Request) (auth.User, bool) {
 	parts := strings.Fields(r.Header.Get("Authorization"))
 	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
 		write(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
-		return
+		return auth.User{}, false
 	}
-	token := parts[1]
 	if h.auth == nil {
 		write(w, http.StatusServiceUnavailable, map[string]string{"error": "statement authentication unavailable"})
-		return
+		return auth.User{}, false
 	}
-	user, err := h.auth.Authenticate(r.Context(), token)
+	user, err := h.auth.Authenticate(r.Context(), parts[1])
 	if err != nil {
 		write(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		return auth.User{}, false
+	}
+	return user, true
+}
+
+func (h *Handler) statement(w http.ResponseWriter, r *http.Request) {
+	user, ok := h.authenticatedUser(w, r)
+	if !ok {
 		return
 	}
+	var err error
 	if h.adminOnly {
 		authorizedUser, ok := wallets.AuthorizeAdminPermission(w, r, h.auth, h.checker, "admin.wallets.read", "admin statement authorization unavailable")
 		if !ok {

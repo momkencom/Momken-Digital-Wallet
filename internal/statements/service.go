@@ -45,6 +45,19 @@ type Store interface {
 	ResolveWallet(context.Context, string, string) (string, string, error)
 	ListEntries(context.Context, string, string, int, int, time.Time, time.Time) ([]Entry, error)
 }
+type WalletReference struct {
+	ID        string
+	Currency  string
+	BalanceID string
+}
+type WalletListStore interface {
+	ListWalletsForOwner(context.Context, string) ([]WalletReference, error)
+}
+type WalletBalance struct {
+	WalletID string  `json:"wallet_id"`
+	Currency string  `json:"currency"`
+	Balance  Balance `json:"balance"`
+}
 type AdminStore interface {
 	ResolveWalletForAdmin(context.Context, string) (string, string, error)
 	ListAdminEntries(context.Context, string, int, int, time.Time, time.Time) ([]Entry, error)
@@ -82,6 +95,47 @@ func statementResult(ctx context.Context, ledger Ledger, walletID, balanceID, cu
 	}
 	return Statement{WalletID: walletID, Currency: currency, Balance: Balance{Amount: amount.String(), Precision: ledgerBalance.Precision, Currency: currency}, Entries: entries, Limit: q.Limit, Offset: q.Offset, Source: "applied_internal_wallet_transfers"}, nil
 }
+func (s *Service) Balances(ctx context.Context, actorID string) ([]WalletBalance, error) {
+	if s == nil || s.store == nil || s.ledger == nil || strings.TrimSpace(actorID) == "" {
+		return nil, errors.New("invalid wallet balances request")
+	}
+	store, ok := s.store.(WalletListStore)
+	if !ok {
+		return nil, errors.New("wallet list store unavailable")
+	}
+	wallets, err := store.ListWalletsForOwner(ctx, actorID)
+	if err != nil {
+		return nil, fmt.Errorf("list customer wallets: %w", err)
+	}
+	if len(wallets) > 3 {
+		return nil, errors.New("customer wallet count exceeds supported currencies")
+	}
+	result := make([]WalletBalance, 0, len(wallets))
+	seen := make(map[string]struct{}, len(wallets))
+	for _, wallet := range wallets {
+		if wallet.ID == "" || wallet.Currency == "" || wallet.BalanceID == "" {
+			return nil, errors.New("customer wallet is not fully provisioned")
+		}
+		if _, exists := seen[wallet.ID]; exists {
+			return nil, errors.New("duplicate customer wallet")
+		}
+		seen[wallet.ID] = struct{}{}
+		balance, err := s.ledger.GetBalance(wallet.BalanceID)
+		if err != nil {
+			return nil, fmt.Errorf("read authoritative balance for %s: %w", wallet.Currency, err)
+		}
+		if balance == nil || balance.Precision <= 0 || balance.Currency != wallet.Currency {
+			return nil, errors.New("ledger returned an invalid wallet balance")
+		}
+		amount, ok := new(big.Int).SetString(balance.Amount, 10)
+		if !ok {
+			return nil, errors.New("ledger returned an invalid precise balance")
+		}
+		result = append(result, WalletBalance{WalletID: wallet.ID, Currency: wallet.Currency, Balance: Balance{Amount: amount.String(), Precision: balance.Precision, Currency: balance.Currency}})
+	}
+	return result, nil
+}
+
 func (s *Service) Statement(ctx context.Context, actorID, walletID string, q Query) (Statement, error) {
 	if s == nil || s.store == nil || s.ledger == nil || strings.TrimSpace(actorID) == "" || !validQuery(walletID, q) {
 		return Statement{}, errors.New("invalid statement request")

@@ -18,6 +18,26 @@ func (s *PostgresStore) ResolveWallet(ctx context.Context, actor, wallet string)
 	}
 	return balanceID, currency, nil
 }
+func (s *PostgresStore) ListWalletsForOwner(ctx context.Context, actor string) ([]WalletReference, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id,currency,blnk_balance_id
+		FROM wallets
+		WHERE owner_user_id=$1 AND status='active' AND provisioning_state='ready' AND blnk_balance_id IS NOT NULL
+		ORDER BY CASE currency WHEN 'YER' THEN 1 WHEN 'SAR' THEN 2 WHEN 'USD' THEN 3 ELSE 4 END,id`, actor)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]WalletReference, 0, 3)
+	for rows.Next() {
+		var item WalletReference
+		if err := rows.Scan(&item.ID, &item.Currency, &item.BalanceID); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
 func (s *PostgresStore) ListEntries(ctx context.Context, actor, wallet string, limit, offset int, from, to time.Time) ([]Entry, error) {
 	rows, err := s.pool.Query(ctx, `SELECT id,direction,precise_amount,amount_precision,currency,description,status,created_at FROM (
  SELECT id,'debit'::text AS direction,precise_amount::text AS precise_amount,amount_precision::int AS amount_precision,currency,description,status,created_at FROM wallet_transfers WHERE actor_id=$1 AND source_wallet_id=$2 AND status='applied'

@@ -1,0 +1,38 @@
+# Customer mobile API
+
+The Flutter customer application uses the versioned /v1 API. All customer resources are scoped to the authenticated bearer-token subject; the client must never submit an owner/user ID as authority.
+
+## Authentication
+
+- POST /v1/auth/register — create a customer account and return a bearer session.
+- POST /v1/auth/login — authenticate with email and password.
+- GET /v1/auth/me — retrieve the current authenticated account, including the immutable Momken account number and verified phone state.
+- POST /v1/auth/logout — revoke the current bearer session.
+- POST /v1/auth/phone/otp and POST /v1/auth/phone/verify — attach and verify a Yemen mobile number through Momken WhatsApp OTP.
+
+Access tokens are bearer credentials. Store them only in platform-protected secure storage; never log them or send them to Blnk or the WhatsApp provider. Registration always creates the customer role; role selection is not a client capability.
+
+## Wallets
+
+- GET /v1/wallets — list the authenticated customer's wallet metadata and provisioning state.
+- POST /v1/wallets/provision — request idempotent wallet provisioning for supported currencies.
+- GET /v1/wallets/balances — return exact posted-balance snapshots for all active, fully provisioned customer wallets in one request.
+- GET /v1/wallets/{id}/statement — read the owner's statement page and authoritative current balance snapshot.
+
+The balances response contains a wallets array. Each item contains wallet_id, currency, and balance with precise_amount, precision, and currency. Amounts are exact integer strings in the currency's configured minor-unit precision. Clients must not parse them through binary floating point.
+
+The balance endpoint reads Blnk's posted balance (with_queued=false); queued amounts are not included. It fails the entire request if any listed wallet's authoritative balance cannot be read or does not match its configured currency. It never returns Blnk balance identifiers.
+
+The balance endpoint is registered only when the separately scoped BLNK_TRANSFER_API_KEY is configured, because that integration provides the required Blnk balance-read authority. It is not enabled with the provisioning-only key. No new migration is required.
+
+## Transfers
+
+- POST /v1/transfers — create a customer-to-customer transfer. Requires Idempotency-Key.
+- GET /v1/transfers — list the authenticated customer's transfer history with opaque cursor pagination.
+- GET /v1/transfers/{id} — read one transfer owned by the authenticated customer.
+
+See wallet-transfers.md for exact amount, currency-policy, idempotency, recipient-resolution, and ambiguous-outcome rules.
+
+## Important production boundary
+
+These routes provide the customer app's current identity, wallet, transfer, and statement foundations. They do not by themselves establish production authorization for real-money deposits, withdrawals, card payments, remittances, or cash-out. Those require approved providers, compliance controls, operational reconciliation, and explicit release authorization. Blnk remains authoritative for balances; the application database is not a balance ledger.

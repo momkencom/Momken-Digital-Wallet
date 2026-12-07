@@ -11,6 +11,7 @@ type fakeStore struct {
 	balanceID, currency string
 	entries             []Entry
 	actor, wallet       string
+	wallets             []WalletReference
 }
 
 func (s *fakeStore) ResolveWallet(_ context.Context, actor, wallet string) (string, string, error) {
@@ -100,4 +101,52 @@ func TestAdminStatementCanReadWalletWithoutImpersonatingItsOwner(t *testing.T) {
 	if err != nil || got.WalletID != "wallet-customer-1" || len(got.Entries) != 1 || store.wallet != "wallet-customer-1" || ledger.id != "blnk_customer_wallet" {
 		t.Fatalf("admin statement should read the selected wallet: %+v %v", got, err)
 	}
+}
+
+func (s *fakeStore) ListWalletsForOwner(_ context.Context, actor string) ([]WalletReference, error) {
+	s.actor = actor
+	return s.wallets, nil
+}
+
+func TestBalancesReturnsAuthoritativeExactBalancesForOwnedReadyWallets(t *testing.T) {
+	store := &fakeStore{wallets: []WalletReference{{ID: "wlt_yer", Currency: "YER", BalanceID: "private_yer"}, {ID: "wlt_usd", Currency: "USD", BalanceID: "private_usd"}}}
+	ledger := &multiBalanceLedger{balances: map[string]*Balance{"private_yer": {Amount: "123456", Precision: 2, Currency: "YER"}, "private_usd": {Amount: "8900", Precision: 2, Currency: "USD"}}}
+	service := NewService(store, ledger)
+	got, err := service.Balances(context.Background(), "customer-1")
+	if err != nil || len(got) != 2 || got[0].Balance.Amount != "123456" || got[1].Balance.Amount != "8900" || store.actor != "customer-1" {
+		t.Fatalf("unexpected wallet balances: %+v, %v", got, err)
+	}
+	if ledger.ids[0] != "private_yer" || ledger.ids[1] != "private_usd" {
+		t.Fatalf("wrong ledger balances requested: %+v", ledger.ids)
+	}
+}
+
+func TestBalancesFailsClosedWhenAnyLedgerBalanceIsUnavailable(t *testing.T) {
+	store := &fakeStore{wallets: []WalletReference{{ID: "wlt_yer", Currency: "YER", BalanceID: "private_yer"}, {ID: "wlt_usd", Currency: "USD", BalanceID: "private_usd"}}}
+	ledger := &multiBalanceLedger{balances: map[string]*Balance{"private_yer": {Amount: "100", Precision: 2, Currency: "YER"}}, errors: map[string]error{"private_usd": errors.New("ledger unavailable")}}
+	if _, err := NewService(store, ledger).Balances(context.Background(), "customer-1"); err == nil {
+		t.Fatal("expected entire balance summary to fail closed")
+	}
+}
+
+func TestBalancesRejectsLedgerCurrencyMismatch(t *testing.T) {
+	store := &fakeStore{wallets: []WalletReference{{ID: "wlt_yer", Currency: "YER", BalanceID: "private_yer"}}}
+	ledger := &multiBalanceLedger{balances: map[string]*Balance{"private_yer": {Amount: "100", Precision: 2, Currency: "USD"}}}
+	if _, err := NewService(store, ledger).Balances(context.Background(), "customer-1"); err == nil {
+		t.Fatal("expected currency mismatch to fail closed")
+	}
+}
+
+type multiBalanceLedger struct {
+	balances map[string]*Balance
+	errors   map[string]error
+	ids      []string
+}
+
+func (l *multiBalanceLedger) GetBalance(id string) (*Balance, error) {
+	l.ids = append(l.ids, id)
+	if err := l.errors[id]; err != nil {
+		return nil, err
+	}
+	return l.balances[id], nil
 }
