@@ -18,6 +18,7 @@ import (
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/currencypolicies"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/ledger"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/phoneverification"
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/platform/apidocs"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/platform/config"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/platform/httpserver"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/platform/ratelimit"
@@ -87,6 +88,9 @@ func main() {
 	var transferService *transfers.Service
 
 	mux := http.NewServeMux()
+	docsHandler := apidocs.NewHandler()
+	mux.Handle("/docs/", docsHandler)
+	mux.Handle("/openapi.yaml", docsHandler)
 	mux.Handle("/health/", httpserver.NewHealthHandler(db, cache))
 	mux.Handle("/v1/wallets", wallets.NewProvisioningHandler(authService, provisioningService))
 	mux.Handle("/v1/wallets/", wallets.NewProvisioningHandler(authService, provisioningService))

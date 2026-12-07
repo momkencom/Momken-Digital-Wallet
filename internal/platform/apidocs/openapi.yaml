@@ -1,0 +1,186 @@
+openapi: 3.1.0
+info:
+  title: Momken Digital Wallet API
+  version: 1.0.0
+  description: Customer API. Amounts are exact decimal strings. Card, gift-card, merchant acquiring and FX operations require approved providers and controls before activation.
+servers:
+  - url: /
+security:
+  - bearerAuth: []
+tags:
+  - name: Authentication
+  - name: Profile
+  - name: Wallets
+  - name: Transfers
+  - name: Recipients
+  - name: Statements
+paths:
+  /health/ready:
+    get:
+      security: []
+      summary: Read API readiness
+      responses:
+        '200': {description: Ready}
+        '503': {description: Dependency unavailable}
+  /v1/auth/register:
+    post:
+      security: []
+      tags: [Authentication]
+      summary: Register customer
+      responses:
+        '201': {description: Customer account and session created}
+        '400': {description: Invalid input}
+  /v1/auth/login:
+    post:
+      security: []
+      tags: [Authentication]
+      summary: Login
+      responses:
+        '200': {description: Session and tokens issued}
+        '401': {description: Invalid credentials}
+  /v1/auth/refresh:
+    post:
+      security: []
+      tags: [Authentication]
+      summary: Rotate refresh token
+      responses:
+        '200': {description: New token pair}
+        '401': {description: Invalid or expired token}
+  /v1/auth/logout:
+    post:
+      tags: [Authentication]
+      summary: Revoke current session
+      responses:
+        '204': {description: Session revoked}
+  /v1/auth/change-password:
+    post:
+      tags: [Authentication]
+      summary: Change password and revoke sessions
+      responses:
+        '204': {description: Password changed}
+  /v1/auth/me:
+    get:
+      tags: [Profile]
+      summary: Get customer profile
+      responses:
+        '200': {description: Customer profile}
+    patch:
+      tags: [Profile]
+      summary: Update display name
+      responses:
+        '200': {description: Profile updated}
+  /v1/auth/phone/otp:
+    post:
+      tags: [Authentication]
+      summary: Request phone verification OTP
+      responses:
+        '202': {description: OTP accepted}
+  /v1/auth/phone/verify:
+    post:
+      tags: [Authentication]
+      summary: Verify customer phone
+      responses:
+        '200': {description: Phone verified}
+  /v1/wallets:
+    get:
+      tags: [Wallets]
+      summary: List customer wallets
+      responses:
+        '200': {description: Wallet list}
+  /v1/wallets/provision:
+    post:
+      tags: [Wallets]
+      summary: Provision wallet
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema: {type: string, minLength: 16, maxLength: 128}
+      responses:
+        '201': {description: Wallet provisioned}
+        '503': {description: Ledger unavailable}
+  /v1/wallets/balances:
+    get:
+      tags: [Wallets]
+      summary: Read posted balances
+      responses:
+        '200': {description: Exact wallet balances}
+        '503': {description: Balance provider unavailable}
+  /v1/wallets/{id}/statement:
+    get:
+      tags: [Statements]
+      summary: Read wallet statement
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: {type: string}
+      responses:
+        '200': {description: Statement and balance}
+        '403': {description: Wallet not owned by caller}
+  /v1/recipients/lookup:
+    post:
+      tags: [Recipients]
+      summary: Resolve eligible customer by phone or account number
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [identifier, currency]
+              properties:
+                identifier: {type: string}
+                currency: {type: string, enum: [YER, SAR, USD]}
+      responses:
+        '200': {description: Recipient details with masked account}
+        '404': {description: Recipient not found or ineligible}
+  /v1/transfers:
+    get:
+      tags: [Transfers]
+      summary: List incoming and outgoing transfers
+      responses:
+        '200': {description: Transfer history page}
+    post:
+      tags: [Transfers]
+      summary: Transfer between customer wallets
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema: {type: string, minLength: 16, maxLength: 128}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [source_wallet_id, destination, amount, currency]
+              properties:
+                source_wallet_id: {type: string}
+                destination: {type: string, description: Yemen mobile number or account number}
+                amount: {type: string, description: Positive integer in currency minor units}
+                currency: {type: string, enum: [YER, SAR, USD]}
+                description: {type: string, maxLength: 280}
+      responses:
+        '201': {description: Transfer accepted}
+        '409': {description: Idempotency or policy conflict}
+        '503': {description: Ledger unavailable}
+  /v1/transfers/{id}:
+    get:
+      tags: [Transfers]
+      summary: Read one customer transfer
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: {type: string}
+      responses:
+        '200': {description: Transfer details}
+        '404': {description: Transfer not found}
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
