@@ -3,6 +3,7 @@ package auth
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -79,5 +80,29 @@ func TestRefreshEndpointRotatesTokens(t *testing.T) {
 	}
 	if result.Token == "" || result.RefreshToken == "" || result.Token == initial.Token || result.RefreshToken == initial.RefreshToken {
 		t.Fatalf("expected rotated credentials, got %+v", result)
+	}
+}
+
+func TestChangePasswordEndpointRequiresBearerAndRevokesSession(t *testing.T) {
+	service := NewService(newMemoryStore(), testClock{time.Now().UTC()})
+	initial, err := service.Register(t.Context(), "password-http@example.com", "old-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(service)
+	unauthorized := httptest.NewRecorder()
+	handler.ServeHTTP(unauthorized, httptest.NewRequest(http.MethodPost, "/v1/auth/change-password", bytes.NewBufferString(`{"current_password":"old-password-123","new_password":"new-password-456"}`)))
+	if unauthorized.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401, got %d", unauthorized.Code)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/v1/auth/change-password", bytes.NewBufferString(`{"current_password":"old-password-123","new_password":"new-password-456"}`))
+	req.Header.Set("Authorization", "Bearer "+initial.Token)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, req)
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("expected 204, got %d: %s", response.Code, response.Body.String())
+	}
+	if _, err := service.Authenticate(t.Context(), initial.Token); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("old session should be revoked: %v", err)
 	}
 }

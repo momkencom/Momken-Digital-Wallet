@@ -26,6 +26,7 @@ func NewHandler(service *Service) http.Handler {
 	mux.HandleFunc("POST /v1/auth/register", h.register)
 	mux.HandleFunc("POST /v1/auth/login", h.login)
 	mux.HandleFunc("POST /v1/auth/refresh", h.refresh)
+	mux.HandleFunc("POST /v1/auth/change-password", h.changePassword)
 	mux.HandleFunc("GET /v1/auth/me", h.me)
 	mux.HandleFunc("POST /v1/auth/logout", h.logout)
 	return mux
@@ -77,6 +78,43 @@ func decodeRefreshRequest(w http.ResponseWriter, r *http.Request, dst *refreshRe
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(dst); err != nil || dst.RefreshToken == "" || len(dst.RefreshToken) > 256 {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return false
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
+type changePasswordRequest struct {
+	CurrentPassword string `json:"current_password"`
+	NewPassword     string `json:"new_password"`
+}
+
+func (h *Handler) changePassword(w http.ResponseWriter, r *http.Request) {
+	var req changePasswordRequest
+	if !decodeChangePasswordRequest(w, r, &req) {
+		return
+	}
+	token, ok := bearerToken(r)
+	if !ok {
+		writeAuthError(w, ErrUnauthenticated)
+		return
+	}
+	if err := h.service.ChangePassword(r.Context(), token, req.CurrentPassword, req.NewPassword); err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func decodeChangePasswordRequest(w http.ResponseWriter, r *http.Request, dst *changePasswordRequest) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(dst); err != nil || dst.CurrentPassword == "" || len(dst.CurrentPassword) > 128 || len(dst.NewPassword) < 12 || len(dst.NewPassword) > 128 {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return false
 	}

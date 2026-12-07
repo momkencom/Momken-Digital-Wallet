@@ -64,6 +64,7 @@ API:
 - Login: `POST /v1/auth/login` with the same credential fields
 - Current user: `GET /v1/auth/me` with `Authorization: Bearer <access_token>`
 - Refresh: `POST /v1/auth/refresh` with JSON `{"refresh_token":"<refresh_token>"}`; refresh tokens rotate once and the previous access token is revoked.
+- Change password: `POST /v1/auth/change-password` with the current bearer token and JSON `{"current_password":"...","new_password":"..."}`; all sessions are revoked and the customer must log in again.
 - Logout: `POST /v1/auth/logout` with the same bearer header
 - Liveness: http://127.0.0.1:18080/health/live
 - Readiness: http://127.0.0.1:18080/health/ready
@@ -96,7 +97,7 @@ docker compose down -v
 ## Authentication and wallet ownership
 
 - Passwords use Argon2id; only the encoded password hash is persisted.
-- Access tokens are random opaque bearer credentials. Only SHA-256 token fingerprints are stored; access tokens expire after 12 hours. Refresh tokens are also random, stored only as SHA-256 fingerprints, rotate atomically on use, and expire after 30 days. Reuse detection revokes the affected session family. Migration 0018 adds refresh-token and family storage. Existing sessions created before that migration must log in again to obtain a refresh token.
+- Access tokens are random opaque bearer credentials. Only SHA-256 token fingerprints are stored; access tokens expire after 12 hours. Refresh tokens are also random, stored only as SHA-256 fingerprints, rotate atomically on use, and expire after 30 days. Reuse detection revokes the affected session family. Migration 0018 adds refresh-token and family storage. Existing sessions created before that migration must log in again to obtain a refresh token. Password changes revoke every active session.
 - Public registration creates the `customer` role only. Privileged roles must be provisioned through a controlled operator process.
 - Create the first administrator only through the one-time bootstrap command after migrations, while `wallet_users` is empty:
 

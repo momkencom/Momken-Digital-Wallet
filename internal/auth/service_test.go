@@ -101,6 +101,26 @@ func (m *memoryStore) RotateSessionWithAudit(_ context.Context, oldRefreshHash s
 	return nil
 }
 
+func (m *memoryStore) ChangePasswordAndRevokeSessions(_ context.Context, userID, oldHash, newHash string) error {
+	for email, user := range m.usersByEmail {
+		if user.ID == userID {
+			if user.PasswordHash != oldHash {
+				return ErrInvalidCredentials
+			}
+			user.PasswordHash = newHash
+			m.usersByEmail[email] = user
+			for hash, session := range m.sessions {
+				if session.UserID == userID {
+					m.revoked[hash] = true
+				}
+			}
+			m.audits = append(m.audits, "auth.password_changed")
+			return nil
+		}
+	}
+	return ErrUnauthenticated
+}
+
 func (m *memoryStore) RevokeSessionFamilyWithAudit(_ context.Context, familyID, userID string) error {
 	for _, session := range m.sessions {
 		if session.UserID == userID && session.FamilyID == familyID {
@@ -254,5 +274,58 @@ func TestRefreshRejectsSuspendedAccount(t *testing.T) {
 	store.usersByEmail[user.Email] = user
 	if _, err := service.Refresh(context.Background(), initial.RefreshToken); !errors.Is(err, ErrUnauthenticated) {
 		t.Fatalf("suspended account must not refresh: %v", err)
+	}
+}
+
+func TestChangePasswordUpdatesHashAndRevokesEverySession(t *testing.T) {
+	store := newMemoryStore()
+	service := NewService(store, testClock{time.Now().UTC()})
+	initial, err := service.Register(context.Background(), "password-change@example.com", "old-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := service.Login(context.Background(), "password-change@example.com", "old-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.ChangePassword(context.Background(), initial.Token, "old-password-123", "new-password-456"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Authenticate(context.Background(), initial.Token); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("password change must revoke current session: %v", err)
+	}
+	if _, err := service.Authenticate(context.Background(), second.Token); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("password change must revoke other sessions: %v", err)
+	}
+	if _, err := service.Login(context.Background(), "password-change@example.com", "old-password-123"); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("old password must stop working: %v", err)
+	}
+	if _, err := service.Login(context.Background(), "password-change@example.com", "new-password-456"); err != nil {
+		t.Fatalf("new password should work: %v", err)
+	}
+	audited := false
+	for _, action := range store.audits {
+		if action == "auth.password_changed" {
+			audited = true
+			break
+		}
+	}
+	if !audited {
+		t.Fatal("password change must be audited")
+	}
+}
+
+func TestChangePasswordRejectsWrongCurrentAndReusedPassword(t *testing.T) {
+	store := newMemoryStore()
+	service := NewService(store, testClock{time.Now().UTC()})
+	initial, err := service.Register(context.Background(), "password-reject@example.com", "old-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.ChangePassword(context.Background(), initial.Token, "wrong-password-123", "new-password-456"); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("wrong current password should be rejected: %v", err)
+	}
+	if err := service.ChangePassword(context.Background(), initial.Token, "old-password-123", "old-password-123"); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("reusing the same password should be rejected: %v", err)
 	}
 }

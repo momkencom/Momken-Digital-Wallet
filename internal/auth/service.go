@@ -62,6 +62,9 @@ type Store interface {
 	SessionByTokenHash(context.Context, string) (Session, error)
 	RevokeSessionWithAudit(context.Context, string, string) error
 }
+type PasswordStore interface {
+	ChangePasswordAndRevokeSessions(context.Context, string, string, string) error
+}
 type RefreshStore interface {
 	SessionByRefreshTokenHash(context.Context, string) (Session, error)
 	RotateSessionWithAudit(context.Context, string, Session, string) error
@@ -232,6 +235,49 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (Result, err
 	}
 	user.PasswordHash = ""
 	return Result{User: user, Token: accessToken, TokenType: "Bearer", ExpiresAt: accessExpires, RefreshToken: newRefreshToken, RefreshExpiresAt: refreshExpires}, nil
+}
+
+func (s *Service) ChangePassword(ctx context.Context, token, currentPassword, newPassword string) error {
+	if s == nil || s.store == nil || token == "" || len(token) > 256 {
+		return ErrUnauthenticated
+	}
+	if len(currentPassword) == 0 || len(currentPassword) > 128 || len(newPassword) < 12 || len(newPassword) > 128 {
+		return ErrInvalidInput
+	}
+	session, err := s.store.SessionByTokenHash(ctx, hashToken(token))
+	if err != nil || !s.clock.Now().Before(session.ExpiresAt) {
+		return ErrUnauthenticated
+	}
+	user, err := s.store.UserByID(ctx, session.UserID)
+	if errors.Is(err, ErrInvalidCredentials) || (err == nil && user.Status != "active") {
+		return ErrUnauthenticated
+	}
+	if err != nil {
+		return fmt.Errorf("load account for password change: %w", err)
+	}
+	valid, err := VerifyPassword(user.PasswordHash, currentPassword)
+	if err != nil || !valid {
+		return ErrInvalidCredentials
+	}
+	same, err := VerifyPassword(user.PasswordHash, newPassword)
+	if err != nil {
+		return fmt.Errorf("verify new password reuse: %w", err)
+	}
+	if same {
+		return ErrInvalidInput
+	}
+	newHash, err := HashPassword(newPassword)
+	if err != nil {
+		return fmt.Errorf("hash new password: %w", err)
+	}
+	store, ok := s.store.(PasswordStore)
+	if !ok {
+		return errors.New("password management is not configured")
+	}
+	if err := store.ChangePasswordAndRevokeSessions(ctx, user.ID, user.PasswordHash, newHash); err != nil {
+		return fmt.Errorf("change password: %w", err)
+	}
+	return nil
 }
 
 func (s *Service) Authenticate(ctx context.Context, token string) (User, error) {

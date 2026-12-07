@@ -7,6 +7,7 @@ The Flutter customer application uses the versioned /v1 API. All customer resour
 - POST /v1/auth/register — create a customer account and return a bearer session.
 - POST /v1/auth/login — authenticate with email and password.
 - POST /v1/auth/refresh — rotate a single-use refresh token and issue a new access/refresh token pair.
+- POST /v1/auth/change-password — verify the current password, set a new password, and revoke every active session; the customer must log in again.
 - GET /v1/auth/me — retrieve the current authenticated account, including the immutable Momken account number and verified phone state.
 - POST /v1/auth/logout — revoke the current bearer session.
 - POST /v1/auth/phone/otp and POST /v1/auth/phone/verify — attach and verify a Yemen mobile number through Momken WhatsApp OTP.

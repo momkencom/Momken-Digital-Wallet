@@ -76,6 +76,38 @@ func (s *PostgresStore) CreateSessionWithAudit(ctx context.Context, session Sess
 	}
 	return tx.Commit(ctx)
 }
+func (s *PostgresStore) ChangePasswordAndRevokeSessions(ctx context.Context, userID, oldHash, newHash string) error {
+	if userID == "" || oldHash == "" || newHash == "" || oldHash == newHash {
+		return ErrInvalidInput
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var storedHash string
+	err = tx.QueryRow(ctx, `SELECT password_hash FROM wallet_users WHERE id=$1 AND status='active' FOR UPDATE`, userID).Scan(&storedHash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrUnauthenticated
+	}
+	if err != nil {
+		return err
+	}
+	if storedHash != oldHash {
+		return ErrInvalidCredentials
+	}
+	if _, err = tx.Exec(ctx, `UPDATE wallet_users SET password_hash=$2,updated_at=now() WHERE id=$1`, userID, newHash); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `UPDATE wallet_auth_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL`, userID); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id) VALUES($1,'auth.password_changed','user',$1)`, userID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 func (s *PostgresStore) SessionByTokenHash(ctx context.Context, hash string) (Session, error) {
 	var out Session
 	err := s.pool.QueryRow(ctx, `SELECT token_hash,user_id,expires_at FROM wallet_auth_sessions WHERE token_hash=$1 AND revoked_at IS NULL`, hash).Scan(&out.TokenHash, &out.UserID, &out.ExpiresAt)
