@@ -81,6 +81,7 @@ func main() {
 	adminStaffHandler := wallets.NewAdminStaffHandler(authService, walletStore)
 	mux.Handle("/v1/admin/staff", adminStaffHandler)
 	mux.Handle("/v1/admin/staff/", adminStaffHandler)
+	mux.Handle("POST /v1/auth/accept-invitation", adminStaffHandler)
 	adminAccessHandler := wallets.NewAdminAccessHandler(authService, walletStore)
 	mux.Handle("/v1/admin/roles", adminAccessHandler)
 	mux.Handle("/v1/admin/roles/", adminAccessHandler)

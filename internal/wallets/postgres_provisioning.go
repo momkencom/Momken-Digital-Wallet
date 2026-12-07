@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -509,6 +510,133 @@ func (s *PostgresProvisioningStore) SetAdminStaffRole(ctx context.Context, actor
 		return false, err
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id,correlation_id,details) VALUES($1,'admin.staff.role_changed','user',$2,$3,$4)`, actorID, targetID, correlationID, details); err != nil {
+		return false, err
+	}
+	return true, tx.Commit(ctx)
+}
+
+func (s *PostgresProvisioningStore) CreateAdminStaffInvitation(ctx context.Context, actorID, email, role, tokenHash string, expires time.Time) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(731904221)`); err != nil {
+		return err
+	}
+	var actorRole string
+	if err = tx.QueryRow(ctx, `SELECT role FROM wallet_users WHERE id=$1 AND status=$$active$$ FOR UPDATE`, actorID).Scan(&actorRole); err != nil {
+		return err
+	}
+	var canManage, canElevate bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM wallet_role_permissions WHERE role_key=$1 AND permission_key=$$admin.users.manage$$), EXISTS(SELECT 1 FROM wallet_role_permissions WHERE role_key=$1 AND permission_key=$$admin.roles.manage$$)`, actorRole).Scan(&canManage, &canElevate); err != nil {
+		return err
+	}
+	if !canManage || (role == "admin" && !canElevate) {
+		return ErrAdminStaffPermissionDenied
+	}
+	var exists bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM wallet_users WHERE lower(email)=$1) OR EXISTS(SELECT 1 FROM wallet_staff_invitations WHERE lower(email)=$1 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at>now())`, email).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		return ErrStaffInvitationEmailExists
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_staff_invitations(id,email,role,token_hash,invited_by,expires_at) VALUES($1,$2,$3,$4,$5,$6)`, tokenHash[:32], email, role, tokenHash, actorID, expires); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id,details) VALUES($1,$$admin.staff.invited$$,$$staff_invitation$$,$2,jsonb_build_object($$email$$,$3,$$role$$,$4))`, actorID, tokenHash[:32], email, role); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *PostgresProvisioningStore) AcceptAdminStaffInvitation(ctx context.Context, tokenHash, passwordHash, userID string) (string, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback(ctx)
+	var email, role, actor string
+	err = tx.QueryRow(ctx, `SELECT email,role,invited_by FROM wallet_staff_invitations WHERE token_hash=$1 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at>now() FOR UPDATE`, tokenHash).Scan(&email, &role, &actor)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrStaffInvitationInvalid
+	}
+	if err != nil {
+		return "", err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_users(id,email,password_hash,role,status,created_at) VALUES($1,$2,$3,$4,$$active$$,now())`, userID, email, passwordHash, role); err != nil {
+		return "", ErrStaffInvitationEmailExists
+	}
+	if _, err = tx.Exec(ctx, `UPDATE wallet_staff_invitations SET accepted_at=now() WHERE token_hash=$1`, tokenHash); err != nil {
+		return "", err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id,details) VALUES($1,$$admin.staff.invitation_accepted$$,$$user$$,$2,jsonb_build_object($$role$$,$3,$$invited_by$$,$4))`, userID, userID, role, actor); err != nil {
+		return "", err
+	}
+	return userID, tx.Commit(ctx)
+}
+
+func (s *PostgresProvisioningStore) SetAdminStaffStatus(ctx context.Context, actorID, targetID, status, reason, correlationID string) (bool, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(731904221)`); err != nil {
+		return false, err
+	}
+	var actorRole string
+	err = tx.QueryRow(ctx, `SELECT role FROM wallet_users WHERE id=$1 AND status=$$active$$ FOR UPDATE`, actorID).Scan(&actorRole)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrAdminStaffActorUnavailable
+	}
+	if err != nil {
+		return false, err
+	}
+	var allowed bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM wallet_role_permissions WHERE role_key=$1 AND permission_key=$$admin.users.manage$$)`, actorRole).Scan(&allowed); err != nil {
+		return false, err
+	}
+	if !allowed {
+		return false, ErrAdminStaffPermissionDenied
+	}
+	var before, role string
+	err = tx.QueryRow(ctx, `SELECT status,role FROM wallet_users WHERE id=$1 AND role IN ($$merchant$$,$$agent$$,$$operations$$,$$admin$$) AND status<>$$closed$$ FOR UPDATE`, targetID).Scan(&before, &role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrStaffNotFound
+	}
+	if err != nil {
+		return false, err
+	}
+	if actorID == targetID && status == "suspended" {
+		return false, ErrStaffSelfSuspend
+	}
+	if before == status {
+		return false, tx.Commit(ctx)
+	}
+	if role == "admin" && before == "active" && status == "suspended" {
+		var count int
+		if err = tx.QueryRow(ctx, `SELECT count(*) FROM wallet_users WHERE role=$$admin$$ AND status=$$active$$ AND id<>$1`, targetID).Scan(&count); err != nil {
+			return false, err
+		}
+		if count == 0 {
+			return false, ErrStaffLastAdministrator
+		}
+	}
+	if _, err = tx.Exec(ctx, `UPDATE wallet_users SET status=$2,updated_at=now() WHERE id=$1`, targetID, status); err != nil {
+		return false, err
+	}
+	if status == "suspended" {
+		if _, err = tx.Exec(ctx, `UPDATE wallet_auth_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL`, targetID); err != nil {
+			return false, err
+		}
+	}
+	action := "admin.staff.reactivated"
+	if status == "suspended" {
+		action = "admin.staff.suspended"
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id,correlation_id,details) VALUES($1,$2,chr(117)||chr(115)||chr(101)||chr(114),$3,$4,jsonb_build_object($$status_before$$,$5,$$status_after$$,$6,$$reason_code$$,$7,$$sessions_revoked$$,$8))`, actorID, action, targetID, correlationID, before, status, reason, status == "suspended"); err != nil {
 		return false, err
 	}
 	return true, tx.Commit(ctx)
