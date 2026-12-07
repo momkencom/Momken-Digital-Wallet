@@ -2,27 +2,51 @@
 
 ## Prerequisites
 
-- Docker Engine and Docker Compose v2
-- Go 1.25+ for running API tests outside Docker
+- Docker Engine and Docker Compose v2 (PostgreSQL, Redis and Blnk dependencies only)
+- Go 1.25+ (the API runs natively on the host; it is not a development container)
 
 ## Start
 
 1. Copy `.env.example` to `.env`.
 2. Replace every example password and secret with unique random development values.
-3. Start the services:
+3. Start only the allowed development containers:
 
 ```sh
 docker compose up -d app-postgres blnk-postgres redis blnk-server blnk-worker
 docker compose ps
 ```
 
-After the application database reports healthy, apply the application database migrations in order using your PostgreSQL migration runner or psql:
+4. After PostgreSQL reports healthy, apply every SQL migration in lexical order:
 
 ```sh
-for migration in migrations/0001_wallet_transfers.sql migrations/0002_identity_wallets.sql migrations/0003_auth_sessions.sql migrations/0004_blnk_wallet_provisioning.sql migrations/0005_currency_policies.sql migrations/0006_synthetic_funding.sql migrations/0007_currency_policy_governance.sql migrations/0008_recipient_identifiers.sql migrations/0009_phone_otp_challenges.sql; do
+for migration in migrations/*.sql; do
   docker compose exec -T app-postgres sh -c 'exec psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "$migration"
 done
-docker compose up --build -d api
+```
+
+5. Build and run the API natively (no API Docker container in development):
+
+```sh
+go build -trimpath -o bin/wallet-api ./cmd/api
+mkdir -p "$HOME/.config"
+set -a; . ./.env; set +a
+python3 - <<'PYCONFIG'
+from pathlib import Path
+from urllib.parse import quote
+import os
+url = 'postgres://{}:{}@127.0.0.1:15433/{}?sslmode=disable'.format(
+    quote(os.environ.get('APP_POSTGRES_USER', 'wallet'), safe=''),
+    quote(os.environ['APP_POSTGRES_PASSWORD'], safe=''),
+    quote(os.environ.get('APP_POSTGRES_DB', 'momken_wallet'), safe=''),
+)
+p = Path.home() / '.config/momken-digital-wallet-api.env'
+p.write_text('APP_DATABASE_URL=' + url + '\n')
+p.chmod(0o600)
+PYCONFIG
+sudo install -m 0644 deploy/systemd/momken-digital-wallet-api.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now momken-digital-wallet-api.service
+sudo systemctl status momken-digital-wallet-api.service --no-pager
 ```
 
 Wallet provisioning:
@@ -30,7 +54,7 @@ Wallet provisioning:
 - List the authenticated customer's wallets using `GET /v1/wallets`.
 - Provisioning creates one Blnk individual identity and three linked zero-balance wallets: YER, SAR, and USD. It does not fund wallets.
 - Before enabling provisioning, create the shared customer-wallet ledger in Blnk and create a dedicated scoped API key with only `identities:write` and `balances:write`. Do not use the Blnk master key or the payment-processing key.
-- Set `BLNK_BASE_URL`, `BLNK_CUSTOMER_LEDGER_ID`, and `BLNK_PROVISIONING_API_KEY` together in `.env`. The API container reaches the Blnk service at `http://blnk-server:5001`; do not use the host loopback URL from inside the container.
+- Set `BLNK_BASE_URL`, `BLNK_CUSTOMER_LEDGER_ID`, and `BLNK_PROVISIONING_API_KEY` together in `.env`. The native development API reaches Blnk at `http://127.0.0.1:5001`. Production API containers use the Compose service hostname `http://blnk-server:5001`.
 - If a create request times out or its result cannot be persisted, the wallet is frozen and marked `unknown`. The API returns HTTP 409 and deliberately does not retry the Blnk create call. Operations must reconcile the stable `momken_user_id` metadata with Blnk before a controlled recovery. This avoids silently creating duplicate identities or balances.
 - Currency precision is not set on Blnk balance creation. It must be explicitly configured and validated at transaction time; this phase does not assume a precision or enable money movement.
 - This development provisioning flow is not production KYC. Before production, require verified contact details, approved KYC/AML policy, consent and privacy review, and an operations-approved reconciliation procedure.
@@ -53,11 +77,14 @@ Run Go tests:
 go test ./...
 ```
 
-Stop:
+Stop development services:
 
 ```sh
-docker compose down
+sudo systemctl stop momken-digital-wallet-api.service
+docker compose stop app-postgres blnk-postgres redis blnk-server blnk-worker
 ```
+
+The API is a native `systemd` process in development. Docker Compose retains an API service for production deployment only. PostgreSQL, Redis and Blnk are the only development containers. Redis is published on loopback at `127.0.0.1:16379`; it is not exposed publicly.
 
 To remove development data volumes as well (destructive):
 

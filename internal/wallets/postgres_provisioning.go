@@ -305,3 +305,46 @@ func (s *PostgresProvisioningStore) ListAdminStaff(ctx context.Context, limit in
 	}
 	return items, rows.Err()
 }
+
+// ListAdminRoles returns the RBAC catalog and each role's current permission keys.
+func (s *PostgresProvisioningStore) ListAdminRoles(ctx context.Context) ([]AdminRole, error) {
+	rows, err := s.pool.Query(ctx, `SELECT r.role_key,r.description,
+ COALESCE(array_agg(rp.permission_key ORDER BY rp.permission_key) FILTER (WHERE rp.permission_key IS NOT NULL), ARRAY[]::text[])
+ FROM wallet_roles r LEFT JOIN wallet_role_permissions rp ON rp.role_key=r.role_key
+ GROUP BY r.role_key,r.description ORDER BY r.role_key`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]AdminRole, 0)
+	for rows.Next() {
+		var item AdminRole
+		if err := rows.Scan(&item.Key, &item.Description, &item.PermissionKeys); err != nil {
+			return nil, err
+		}
+		if item.PermissionKeys == nil {
+			item.PermissionKeys = []string{}
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+// ListAdminPermissions returns the complete permission catalog without internal metadata.
+func (s *PostgresProvisioningStore) ListAdminPermissions(ctx context.Context) ([]AdminPermission, error) {
+	rows, err := s.pool.Query(ctx, `SELECT permission_key,resource,action,description
+ FROM wallet_permissions ORDER BY resource,action,permission_key`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]AdminPermission, 0)
+	for rows.Next() {
+		var item AdminPermission
+		if err := rows.Scan(&item.Key, &item.Resource, &item.Action, &item.Description); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}

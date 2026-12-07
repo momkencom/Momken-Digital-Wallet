@@ -1,0 +1,95 @@
+package wallets
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+type adminAccessStoreFake struct {
+	roles       []AdminRole
+	permissions []AdminPermission
+	err         error
+}
+
+func (s *adminAccessStoreFake) ListAdminRoles(context.Context) ([]AdminRole, error) {
+	return s.roles, s.err
+}
+func (s *adminAccessStoreFake) ListAdminPermissions(context.Context) ([]AdminPermission, error) {
+	return s.permissions, s.err
+}
+
+func TestAdminAccessCatalogRequiresAdministrator(t *testing.T) {
+	service, token := adminWalletAuth(t, "customer")
+	h := NewAdminAccessHandler(service, &adminAccessStoreFake{})
+	for _, path := range []string{"/v1/admin/roles", "/v1/admin/permissions"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		res := httptest.NewRecorder()
+		h.ServeHTTP(res, req)
+		if res.Code != http.StatusForbidden {
+			t.Fatalf("%s: expected 403, got %d: %s", path, res.Code, res.Body.String())
+		}
+	}
+}
+
+func TestAdminAccessCatalogReturnsRoleGrantsAndPermissionDefinitions(t *testing.T) {
+	service, token := adminWalletAuth(t, "admin")
+	store := &adminAccessStoreFake{
+		roles:       []AdminRole{{Key: "admin", Description: "Platform administrator", PermissionKeys: []string{"admin.staff.read", "admin.roles.manage"}}},
+		permissions: []AdminPermission{{Key: "admin.staff.read", Resource: "staff", Action: "read", Description: "Read staff directory"}},
+	}
+	h := NewAdminAccessHandler(service, store)
+	for _, tc := range []struct {
+		path string
+		key  string
+	}{
+		{path: "/v1/admin/roles", key: "roles"},
+		{path: "/v1/admin/permissions", key: "permissions"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		res := httptest.NewRecorder()
+		h.ServeHTTP(res, req)
+		if res.Code != http.StatusOK {
+			t.Fatalf("%s: expected 200, got %d: %s", tc.path, res.Code, res.Body.String())
+		}
+		var body map[string]json.RawMessage
+		if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if len(body[tc.key]) == 0 || string(body[tc.key]) == "null" {
+			t.Fatalf("%s response missing %s: %s", tc.path, tc.key, res.Body.String())
+		}
+	}
+}
+
+func TestAdminAccessCatalogReturnsEmptyArraysAndHidesStoreErrors(t *testing.T) {
+	service, token := adminWalletAuth(t, "admin")
+	for _, tc := range []struct {
+		name   string
+		store  *adminAccessStoreFake
+		want   string
+		status int
+	}{
+		{name: "empty", store: &adminAccessStoreFake{}, want: `"roles":[]`, status: http.StatusOK},
+		{name: "error", store: &adminAccessStoreFake{err: context.DeadlineExceeded}, want: "access catalog could not be loaded", status: http.StatusInternalServerError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := NewAdminAccessHandler(service, tc.store)
+			req := httptest.NewRequest(http.MethodGet, "/v1/admin/roles", nil)
+			req.Header.Set("Authorization", "Bearer "+token)
+			res := httptest.NewRecorder()
+			h.ServeHTTP(res, req)
+			if res.Code != tc.status || (tc.want != "" && !strings.Contains(res.Body.String(), tc.want)) {
+				t.Fatalf("unexpected response: %d %s", res.Code, res.Body.String())
+			}
+			if strings.Contains(res.Body.String(), "context deadline") {
+				t.Fatalf("internal error leaked: %s", res.Body.String())
+			}
+		})
+	}
+}

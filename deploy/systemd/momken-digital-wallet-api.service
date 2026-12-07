@@ -1,0 +1,27 @@
+[Unit]
+Description=Momken Digital Wallet API (Development, native)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=barakanid
+Group=barakanid
+WorkingDirectory=/home/barakanid/momken_projects/momken-digital-wallet
+EnvironmentFile=/home/barakanid/momken_projects/momken-digital-wallet/.env
+EnvironmentFile=/home/barakanid/.config/momken-digital-wallet-api.env
+Environment=HTTP_ADDRESS=127.0.0.1:18080
+Environment=REDIS_ADDRESS=127.0.0.1:16379
+Environment=APP_ENV=development
+Environment=BLNK_BASE_URL=http://127.0.0.1:5001
+ExecStart=/home/barakanid/momken_projects/momken-digital-wallet/bin/wallet-api
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/barakanid/momken_projects/momken-digital-wallet
+
+[Install]
+WantedBy=multi-user.target
