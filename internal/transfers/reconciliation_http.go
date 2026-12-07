@@ -77,3 +77,11 @@ func (h *ReconciliationHandler) reconcile(w http.ResponseWriter, r *http.Request
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]string{"id": item.ID, "status": item.Status})
 }
+
+func NewReconciliationHandlerAtPath(a *auth.Service, s *ReconciliationService, checker wallets.AdminPermissionChecker, basePath string) http.Handler {
+	h := &ReconciliationHandler{auth: a, service: s, checker: checker}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+basePath, h.list)
+	mux.HandleFunc("POST "+basePath+"/{id}", h.reconcile)
+	return mux
+}

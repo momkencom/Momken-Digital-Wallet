@@ -3,6 +3,8 @@ package transfers
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	blnkgo "github.com/blnkfinance/blnk-go"
@@ -65,5 +67,15 @@ func TestReconcileTransferDoesNotPersistWhenLedgerLookupFails(t *testing.T) {
 	_, err := NewReconciliationService(store, ledger).Reconcile(context.Background(), "tr1")
 	if err == nil || len(store.updates) != 0 {
 		t.Fatalf("lookup error must not change state: %v %+v", err, store.updates)
+	}
+}
+
+func TestReconciliationHandlerSupportsPurchaseRoutePrefix(t *testing.T) {
+	h := NewReconciliationHandlerAtPath(nil, NewReconciliationService(&reconciliationStore{}, &reconciliationLedger{}), nil, "/v1/admin/purchases/reconciliation")
+	req := httptest.NewRequest(http.MethodGet, "/v1/admin/purchases/reconciliation", nil)
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusUnauthorized {
+		t.Fatalf("custom reconciliation path not routed: got %d", res.Code)
 	}
 }

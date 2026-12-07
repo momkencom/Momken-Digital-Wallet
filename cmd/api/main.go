@@ -22,6 +22,7 @@ import (
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/platform/config"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/platform/httpserver"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/platform/ratelimit"
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/purchases"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/reconciliation"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/statements"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/syntheticfunding"
@@ -86,6 +87,8 @@ func main() {
 	walletAuthorizer := wallets.NewWalletAuthorizer(db)
 	transferStore := transfers.NewPostgresStore(db)
 	var transferService *transfers.Service
+	var purchaseService *transfers.Service
+	var purchaseStore *purchases.PostgresStore
 
 	mux := http.NewServeMux()
 	docsHandler := apidocs.NewHandler()
@@ -122,6 +125,8 @@ func main() {
 			log.Fatalf("configure transfer ledger client: %v", clientErr)
 		}
 		transferService = transfers.NewService(transferStore, transferLedger, walletAuthorizer, transfers.NewPostgresPolicyProvider(db))
+		purchaseStore = purchases.NewPostgresStore(db)
+		purchaseService = transfers.NewService(purchaseStore, transferLedger, purchases.NewPostgresAuthorizer(db), transfers.NewPostgresPolicyProvider(db))
 		reconciliationService := reconciliation.NewPreviewService(reconciliation.NewPostgresSource(db), reconciliation.NewBlnkSource(transferLedger))
 		reconciliationRunStore := reconciliation.NewPostgresRunStore(db)
 		reconciliationRuns := reconciliation.NewRunService(reconciliationService, reconciliationRunStore)
@@ -184,9 +189,16 @@ func main() {
 		}
 		mux.Handle("/v1/admin/transfers/reconciliation", transfers.NewReconciliationHandlerWithAuthorization(authService, transfers.NewReconciliationService(transferStore, transferLedger), walletStore))
 		mux.Handle("/v1/admin/transfers/reconciliation/", transfers.NewReconciliationHandlerWithAuthorization(authService, transfers.NewReconciliationService(transferStore, transferLedger), walletStore))
+		mux.Handle("/v1/admin/purchases/reconciliation", transfers.NewReconciliationHandlerAtPath(authService, transfers.NewReconciliationService(purchaseStore, transferLedger), walletStore, "/v1/admin/purchases/reconciliation"))
+		mux.Handle("/v1/admin/purchases/reconciliation/", transfers.NewReconciliationHandlerAtPath(authService, transfers.NewReconciliationService(purchaseStore, transferLedger), walletStore, "/v1/admin/purchases/reconciliation"))
 	}
 	// Customer history is a database read and stays available when Blnk money
 	// movement is disabled. POST returns service unavailable until configured.
+	var purchaseExecutor purchases.Executor
+	if purchaseService != nil {
+		purchaseExecutor = purchaseService
+	}
+	mux.Handle("/v1/purchases", purchases.NewHandler(authService, purchaseExecutor))
 	transferHandler := transfers.NewHandler(authService, transferService, walletAuthorizer, transferStore)
 	mux.Handle("/v1/transfers", transferHandler)
 	mux.Handle("/v1/transfers/", transferHandler)

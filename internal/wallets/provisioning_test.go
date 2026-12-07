@@ -207,3 +207,18 @@ func TestProvisionStopsAfterAmbiguousIdentityOutcomeAndNeverRetriesIt(t *testing
 		t.Fatalf("identity create was retried %d times", ledger.identityCalls)
 	}
 }
+
+func TestProvisionAllowsApprovedMerchantWallets(t *testing.T) {
+	store := newFakeProvisioningStore()
+	ledger := &fakeProvisioningLedger{}
+	service := NewProvisioningService(store, ledger, "ldg_customer_wallets")
+	user := customer()
+	user.Role = "merchant"
+	wallets, err := service.Provision(context.Background(), user)
+	if err != nil {
+		t.Fatalf("approved merchant must be able to provision settlement wallets: %v", err)
+	}
+	if len(wallets) != 3 || ledger.identityCalls != 1 || len(ledger.balanceCalls) != 3 {
+		t.Fatalf("merchant wallet provisioning incomplete: wallets=%d identities=%d balances=%v", len(wallets), ledger.identityCalls, ledger.balanceCalls)
+	}
+}

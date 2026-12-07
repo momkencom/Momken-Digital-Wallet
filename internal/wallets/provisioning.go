@@ -58,7 +58,7 @@ func (s *ProvisioningService) Provision(ctx context.Context, user auth.User) ([]
 	if s == nil || s.store == nil || s.ledger == nil || strings.TrimSpace(s.ledgerID) == "" {
 		return nil, ErrProvisioningUnavailable
 	}
-	if user.ID == "" || user.Email == "" || user.Role != "customer" || user.Status != "active" {
+	if user.ID == "" || user.Email == "" || user.Role != "customer" && user.Role != "merchant" || user.Status != "active" {
 		return nil, ErrProvisioningNotAllowed
 	}
 	identityID, state, err := s.store.IdentityState(ctx, user.ID)
@@ -136,7 +136,7 @@ func (s *ProvisioningService) List(ctx context.Context, user auth.User) ([]Walle
 	if s == nil || s.store == nil {
 		return nil, ErrProvisioningUnavailable
 	}
-	if user.ID == "" || user.Role != "customer" || user.Status != "active" {
+	if user.ID == "" || user.Role != "customer" && user.Role != "merchant" || user.Status != "active" {
 		return nil, ErrProvisioningNotAllowed
 	}
 	return s.store.ListWallets(ctx, user.ID)

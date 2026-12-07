@@ -2,7 +2,7 @@ openapi: 3.1.0
 info: {title: Momken Digital Wallet API, version: 1.1.0, description: Interactive customer and administration API. Amounts are decimal strings. Money movement requires approved providers.}
 servers: [{url: /}]
 security: [{bearerAuth: []}]
-tags: [{name: Authentication}, {name: Profile}, {name: Wallets}, {name: Transfers}, {name: Statements}, {name: Administration}, {name: Reconciliation}, {name: Merchants}]
+tags: [{name: Authentication}, {name: Profile}, {name: Wallets}, {name: Transfers}, {name: Statements}, {name: Administration}, {name: Reconciliation}, {name: Merchants}, {name: Purchases}]
 paths:
   /health/live:
     get:
@@ -16,6 +16,36 @@ paths:
       tags: [Administration]
       summary: Dependency readiness
       responses: {"200": {description: Database and cache ready}, "503": {description: Dependency unavailable}}
+  /v1/purchases:
+    post:
+      tags: [Purchases]
+      summary: Pay an active merchant point from a customer wallet
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 128}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [source_wallet_id, point_number, amount, currency]
+              properties:
+                source_wallet_id: {type: string, maxLength: 128}
+                point_number: {type: string, pattern: "^[0-9]{6,12}$"}
+                amount: {type: string, pattern: "^[1-9][0-9]{0,77}$", description: Positive integer in currency minor units}
+                currency: {type: string, enum: [YER, SAR, USD]}
+                description: {type: string, maxLength: 240}
+      responses:
+        "201": {description: Purchase applied}
+        "202": {description: Outcome pending reconciliation}
+        "400": {description: Invalid request or no approved currency policy}
+        "403": {description: Wallet or merchant point unavailable}
+        "409": {description: Idempotency key reused with different request}
+        "422": {description: Purchase rejected by ledger}
+        "503": {description: Payment ledger is not configured}
   /v1/merchant/application:
     post:
       tags: [Merchants]
@@ -500,6 +530,18 @@ paths:
       summary: Reconcile transfer
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses: {"200": {description: Reconciliation result}}
+  /v1/admin/purchases/reconciliation:
+    get:
+      tags: [Reconciliation]
+      summary: List pending merchant purchase reconciliation records
+      parameters: [{$ref: "#/components/parameters/PageLimit"}]
+      responses: {"200": {description: Purchase reconciliation page}}
+  /v1/admin/purchases/reconciliation/{id}:
+    post:
+      tags: [Reconciliation]
+      summary: Reconcile a merchant purchase against the ledger
+      parameters: [{$ref: "#/components/parameters/GenericID"}]
+      responses: {"200": {description: Purchase reconciliation result}}
   /v1/admin/reconciliation/preview:
     get:
       tags: [Reconciliation]
