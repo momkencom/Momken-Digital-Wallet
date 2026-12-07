@@ -28,15 +28,16 @@ func NewHandler(service *Service) http.Handler {
 	mux.HandleFunc("POST /v1/auth/refresh", h.refresh)
 	mux.HandleFunc("POST /v1/auth/change-password", h.changePassword)
 	mux.HandleFunc("GET /v1/auth/me", h.me)
+	mux.HandleFunc("PATCH /v1/auth/me", h.updateMe)
 	mux.HandleFunc("POST /v1/auth/logout", h.logout)
 	return mux
 }
 func (h *Handler) register(w http.ResponseWriter, r *http.Request) {
-	var req credentials
-	if !decodeCredentials(w, r, &req) {
+	var req registrationRequest
+	if !decodeRegistrationRequest(w, r, &req) {
 		return
 	}
-	result, err := h.service.Register(r.Context(), req.Email, req.Password)
+	result, err := h.service.RegisterWithName(r.Context(), req.Email, req.Password, req.DisplayName)
 	if err != nil {
 		writeAuthError(w, err)
 		return
@@ -133,6 +134,59 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 	}
 	writeAuthJSON(w, http.StatusOK, map[string]User{"user": user})
 }
+
+type updateMeRequest struct {
+	DisplayName string `json:"display_name"`
+}
+
+func (h *Handler) updateMe(w http.ResponseWriter, r *http.Request) {
+	var req updateMeRequest
+	if !decodeUpdateMeRequest(w, r, &req) {
+		return
+	}
+	token, ok := bearerToken(r)
+	if !ok {
+		writeAuthError(w, ErrUnauthenticated)
+		return
+	}
+	user, err := h.service.UpdateDisplayName(r.Context(), token, req.DisplayName)
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	writeAuthJSON(w, http.StatusOK, map[string]User{"user": user})
+}
+
+func decodeRegistrationRequest(w http.ResponseWriter, r *http.Request, dst *registrationRequest) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(dst); err != nil || dst.Email == "" || dst.Password == "" || len(dst.DisplayName) > 320 {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return false
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
+func decodeUpdateMeRequest(w http.ResponseWriter, r *http.Request, dst *updateMeRequest) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(dst); err != nil || dst.DisplayName == "" || len(dst.DisplayName) > 320 {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return false
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	token, ok := bearerToken(r)
 	if !ok {
@@ -163,6 +217,11 @@ func bearerToken(r *http.Request) (string, bool) {
 type credentials struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
+}
+type registrationRequest struct {
+	Email       string `json:"email"`
+	Password    string `json:"password"`
+	DisplayName string `json:"display_name"`
 }
 
 func decodeCredentials(w http.ResponseWriter, r *http.Request, dst *credentials) bool {

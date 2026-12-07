@@ -101,6 +101,18 @@ func (m *memoryStore) RotateSessionWithAudit(_ context.Context, oldRefreshHash s
 	return nil
 }
 
+func (m *memoryStore) UpdateDisplayNameWithAudit(_ context.Context, userID, name string) (User, error) {
+	for email, user := range m.usersByEmail {
+		if user.ID == userID && user.Role == "customer" && user.Status == "active" {
+			user.DisplayName = name
+			m.usersByEmail[email] = user
+			m.audits = append(m.audits, "customer.profile.updated")
+			return user, nil
+		}
+	}
+	return User{}, ErrUnauthenticated
+}
+
 func (m *memoryStore) ChangePasswordAndRevokeSessions(_ context.Context, userID, oldHash, newHash string) error {
 	for email, user := range m.usersByEmail {
 		if user.ID == userID {
@@ -327,5 +339,90 @@ func TestChangePasswordRejectsWrongCurrentAndReusedPassword(t *testing.T) {
 	}
 	if err := service.ChangePassword(context.Background(), initial.Token, "old-password-123", "old-password-123"); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("reusing the same password should be rejected: %v", err)
+	}
+}
+
+func TestRegisterWithDisplayNameNormalizesAndPersistsCustomerName(t *testing.T) {
+	store := newMemoryStore()
+	service := NewService(store, testClock{time.Now().UTC()})
+	result, err := service.RegisterWithName(context.Background(), "profile-name@example.com", "long-password-123", "  Dawood Albarakani  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.User.DisplayName != "Dawood Albarakani" {
+		t.Fatalf("unexpected display name: %q", result.User.DisplayName)
+	}
+	if store.usersByEmail[result.User.Email].DisplayName != "Dawood Albarakani" {
+		t.Fatal("display name was not persisted")
+	}
+}
+
+func TestUpdateDisplayNameRequiresActiveCustomerSessionAndAudits(t *testing.T) {
+	store := newMemoryStore()
+	service := NewService(store, testClock{time.Now().UTC()})
+	created, err := service.Register(context.Background(), "profile-update@example.com", "long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := service.UpdateDisplayName(context.Background(), created.Token, "  Customer One  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.DisplayName != "Customer One" {
+		t.Fatalf("unexpected display name: %q", updated.DisplayName)
+	}
+	if store.audits[len(store.audits)-1] != "customer.profile.updated" {
+		t.Fatal("profile update must be audited")
+	}
+	if _, err := service.UpdateDisplayName(context.Background(), "invalid-token", "Customer Two"); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("invalid session should fail: %v", err)
+	}
+}
+
+func TestUpdateDisplayNameRejectsInvalidNames(t *testing.T) {
+	store := newMemoryStore()
+	service := NewService(store, testClock{time.Now().UTC()})
+	created, err := service.Register(context.Background(), "profile-invalid@example.com", "long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"", " ", "x", strings.Repeat("a", 81), "Customer\nAdmin"} {
+		if _, err := service.UpdateDisplayName(context.Background(), created.Token, name); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("expected invalid input for %q, got %v", name, err)
+		}
+	}
+}
+
+func TestRegisterAndUpdateDisplayNameSupportArabic(t *testing.T) {
+	store := newMemoryStore()
+	service := NewService(store, testClock{time.Now().UTC()})
+	created, err := service.RegisterWithName(context.Background(), "arabic-profile@example.com", "long-password-123", "داوود البركاني")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.User.DisplayName != "داوود البركاني" {
+		t.Fatalf("Arabic display name was not preserved: %q", created.User.DisplayName)
+	}
+	updated, err := service.UpdateDisplayName(context.Background(), created.Token, "محمد أحمد")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.DisplayName != "محمد أحمد" {
+		t.Fatalf("Arabic profile update failed: %q", updated.DisplayName)
+	}
+}
+
+func TestUpdateDisplayNameDoesNotAllowNonCustomerAccounts(t *testing.T) {
+	store := newMemoryStore()
+	service := NewService(store, testClock{time.Now().UTC()})
+	created, err := service.Register(context.Background(), "non-customer-profile@example.com", "long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := store.usersByEmail[created.User.Email]
+	user.Role = "admin"
+	store.usersByEmail[user.Email] = user
+	if _, err := service.UpdateDisplayName(context.Background(), created.Token, "Customer Name"); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("non-customer profile update must be rejected: %v", err)
 	}
 }

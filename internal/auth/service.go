@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -36,6 +38,7 @@ const (
 
 type User struct {
 	ID              string     `json:"id"`
+	DisplayName     string     `json:"display_name"`
 	Email           string     `json:"email"`
 	Role            string     `json:"role"`
 	Status          string     `json:"status"`
@@ -61,6 +64,9 @@ type Store interface {
 	CreateSessionWithAudit(context.Context, Session, string, string) error
 	SessionByTokenHash(context.Context, string) (Session, error)
 	RevokeSessionWithAudit(context.Context, string, string) error
+}
+type ProfileStore interface {
+	UpdateDisplayNameWithAudit(context.Context, string, string) (User, error)
 }
 type PasswordStore interface {
 	ChangePasswordAndRevokeSessions(context.Context, string, string, string) error
@@ -96,12 +102,22 @@ func NewService(store Store, clock Clock) *Service {
 }
 
 func (s *Service) Register(ctx context.Context, email, password string) (Result, error) {
+	return s.RegisterWithName(ctx, email, password, "")
+}
+
+func (s *Service) RegisterWithName(ctx context.Context, email, password, displayName string) (Result, error) {
 	if s == nil || s.store == nil {
 		return Result{}, errors.New("authentication service is not configured")
 	}
 	email, err := normalizeEmail(email)
 	if err != nil || len(password) < 12 || len(password) > 128 {
 		return Result{}, ErrInvalidInput
+	}
+	if displayName != "" {
+		displayName, err = normalizeDisplayName(displayName)
+		if err != nil {
+			return Result{}, ErrInvalidInput
+		}
 	}
 	hash, err := HashPassword(password)
 	if err != nil {
@@ -126,7 +142,7 @@ func (s *Service) Register(ctx context.Context, email, password string) (Result,
 	now := s.clock.Now()
 	expires := now.Add(sessionTTL)
 	refreshExpires := now.Add(refreshSessionTTL)
-	user := User{ID: id, Email: email, Role: "customer", Status: "active", PasswordHash: hash, CreatedAt: s.clock.Now()}
+	user := User{ID: id, DisplayName: displayName, Email: email, Role: "customer", Status: "active", PasswordHash: hash, CreatedAt: s.clock.Now()}
 	session := Session{TokenHash: hashToken(token), RefreshTokenHash: hashToken(refreshToken), FamilyID: hashToken(familyToken), UserID: id, ExpiresAt: expires, RefreshExpiresAt: refreshExpires}
 	user, err = s.store.CreateUserWithSession(ctx, user, session)
 	if err != nil {
@@ -235,6 +251,57 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (Result, err
 	}
 	user.PasswordHash = ""
 	return Result{User: user, Token: accessToken, TokenType: "Bearer", ExpiresAt: accessExpires, RefreshToken: newRefreshToken, RefreshExpiresAt: refreshExpires}, nil
+}
+
+func (s *Service) UpdateDisplayName(ctx context.Context, token, displayName string) (User, error) {
+	if s == nil || s.store == nil || token == "" || len(token) > 256 {
+		return User{}, ErrUnauthenticated
+	}
+	name, err := normalizeDisplayName(displayName)
+	if err != nil {
+		return User{}, ErrInvalidInput
+	}
+	session, err := s.store.SessionByTokenHash(ctx, hashToken(token))
+	if err != nil || !s.clock.Now().Before(session.ExpiresAt) {
+		return User{}, ErrUnauthenticated
+	}
+	user, err := s.store.UserByID(ctx, session.UserID)
+	if err != nil || user.Status != "active" {
+		return User{}, ErrUnauthenticated
+	}
+	if user.Role != "customer" {
+		return User{}, ErrInvalidInput
+	}
+	store, ok := s.store.(ProfileStore)
+	if !ok {
+		return User{}, errors.New("profile management is not configured")
+	}
+	updated, err := store.UpdateDisplayNameWithAudit(ctx, user.ID, name)
+	if err != nil {
+		return User{}, fmt.Errorf("update customer display name: %w", err)
+	}
+	updated.PasswordHash = ""
+	return updated, nil
+}
+
+func normalizeDisplayName(value string) (string, error) {
+	for _, r := range value {
+		if unicode.IsControl(r) {
+			return "", ErrInvalidInput
+		}
+	}
+	value = strings.Join(strings.Fields(strings.TrimSpace(value)), " ")
+	count := utf8.RuneCountInString(value)
+	if count < 2 || count > 80 {
+		return "", ErrInvalidInput
+	}
+	for _, r := range value {
+		if unicode.IsLetter(r) || unicode.IsMark(r) || unicode.IsSpace(r) || r == '-' || r == 39 || r == '’' || r == '.' {
+			continue
+		}
+		return "", ErrInvalidInput
+	}
+	return value, nil
 }
 
 func (s *Service) ChangePassword(ctx context.Context, token, currentPassword, newPassword string) error {

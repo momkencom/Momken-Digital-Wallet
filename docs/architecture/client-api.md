@@ -4,11 +4,12 @@ The Flutter customer application uses the versioned /v1 API. All customer resour
 
 ## Authentication
 
-- POST /v1/auth/register — create a customer account and return a bearer session.
+- POST /v1/auth/register — create a customer account and return a bearer session; optional display_name accepts up to 80 Unicode letters/marks with safe spacing and punctuation.
+- PATCH /v1/auth/me — update the authenticated customer display name; the change is audited.
+- GET /v1/auth/me — retrieve the current authenticated account, including display name, immutable Momken account number, and verified phone state.
 - POST /v1/auth/login — authenticate with email and password.
 - POST /v1/auth/refresh — rotate a single-use refresh token and issue a new access/refresh token pair.
 - POST /v1/auth/change-password — verify the current password, set a new password, and revoke every active session; the customer must log in again.
-- GET /v1/auth/me — retrieve the current authenticated account, including the immutable Momken account number and verified phone state.
 - POST /v1/auth/logout — revoke the current bearer session.
 - POST /v1/auth/phone/otp and POST /v1/auth/phone/verify — attach and verify a Yemen mobile number through Momken WhatsApp OTP.
 
@@ -38,3 +39,5 @@ See wallet-transfers.md for exact amount, currency-policy, idempotency, recipien
 ## Important production boundary
 
 These routes provide the customer app's current identity, wallet, transfer, and statement foundations. They do not by themselves establish production authorization for real-money deposits, withdrawals, card payments, remittances, or cash-out. Those require approved providers, compliance controls, operational reconciliation, and explicit release authorization. Blnk remains authoritative for balances; the application database is not a balance ledger.
+
+Customer profile display names are presentation data, not identity proof. The customer cannot change email, role, status, account number, or phone verification through this endpoint. Apply migration 0019 before deploying profile support.

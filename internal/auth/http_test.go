@@ -106,3 +106,55 @@ func TestChangePasswordEndpointRequiresBearerAndRevokesSession(t *testing.T) {
 		t.Fatalf("old session should be revoked: %v", err)
 	}
 }
+
+func TestRegisterAcceptsDisplayNameAndMeCanUpdateIt(t *testing.T) {
+	service := NewService(newMemoryStore(), testClock{time.Now().UTC()})
+	handler := NewHandler(service)
+	register := httptest.NewRequest(http.MethodPost, "/v1/auth/register", bytes.NewBufferString(`{"email":"profile-http@example.com","password":"long-password-123","display_name":"Customer One"}`))
+	registered := httptest.NewRecorder()
+	handler.ServeHTTP(registered, register)
+	if registered.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", registered.Code, registered.Body.String())
+	}
+	var result Result
+	if err := json.Unmarshal(registered.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.User.DisplayName != "Customer One" {
+		t.Fatalf("display name missing from registration response: %+v", result.User)
+	}
+	update := httptest.NewRequest(http.MethodPatch, "/v1/auth/me", bytes.NewBufferString(`{"display_name":"Customer Two"}`))
+	update.Header.Set("Authorization", "Bearer "+result.Token)
+	updated := httptest.NewRecorder()
+	handler.ServeHTTP(updated, update)
+	if updated.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", updated.Code, updated.Body.String())
+	}
+	var userEnvelope struct {
+		User User `json:"user"`
+	}
+	if err := json.Unmarshal(updated.Body.Bytes(), &userEnvelope); err != nil {
+		t.Fatal(err)
+	}
+	if userEnvelope.User.DisplayName != "Customer Two" {
+		t.Fatalf("profile update did not persist: %+v", userEnvelope.User)
+	}
+}
+
+func TestProfileUpdateRequiresAuthenticationAndStrictBody(t *testing.T) {
+	handler := NewHandler(NewService(newMemoryStore(), nil))
+	unauthorized := httptest.NewRequest(http.MethodPatch, "/v1/auth/me", bytes.NewBufferString(`{"display_name":"Valid Customer"}`))
+	unauthorizedResponse := httptest.NewRecorder()
+	handler.ServeHTTP(unauthorizedResponse, unauthorized)
+	if unauthorizedResponse.Code != http.StatusUnauthorized {
+		t.Fatalf("expected unauthenticated profile update to return 401, got %d", unauthorizedResponse.Code)
+	}
+	for _, body := range []string{`{"display_name":"Valid Customer","role":"admin"}`, `{"display_name":"Valid Customer"} {"extra":true}`} {
+		req := httptest.NewRequest(http.MethodPatch, "/v1/auth/me", bytes.NewBufferString(body))
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, req)
+		if response.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d for %s", response.Code, body)
+		}
+	}
+}
