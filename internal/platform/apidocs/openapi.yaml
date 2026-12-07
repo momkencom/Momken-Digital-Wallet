@@ -1,79 +1,110 @@
 openapi: 3.1.0
-info:
-  title: Momken Digital Wallet API
-  version: 1.0.0
-  description: Customer API. Amounts are exact decimal strings. Card, gift-card, merchant acquiring and FX operations require approved providers and controls before activation.
-servers:
-  - url: /
-security:
-  - bearerAuth: []
-tags:
-  - name: Authentication
-  - name: Profile
-  - name: Wallets
-  - name: Transfers
-  - name: Recipients
-  - name: Statements
+info: {title: Momken Digital Wallet API, version: 1.1.0, description: Interactive customer and administration API. Amounts are decimal strings. Money movement requires approved providers.}
+servers: [{url: /}]
+security: [{bearerAuth: []}]
+tags: [{name: Authentication}, {name: Profile}, {name: Wallets}, {name: Transfers}, {name: Statements}, {name: Administration}, {name: Reconciliation}]
 paths:
+  /health/live:
+    get:
+      security: []
+      tags: [Administration]
+      summary: Liveness probe
+      responses: {"200": {description: Process is alive}}
   /health/ready:
     get:
       security: []
-      summary: Read API readiness
-      responses:
-        '200': {description: Ready}
-        '503': {description: Dependency unavailable}
+      tags: [Administration]
+      summary: Dependency readiness
+      responses: {"200": {description: Database and cache ready}, "503": {description: Dependency unavailable}}
   /v1/auth/register:
     post:
       security: []
       tags: [Authentication]
       summary: Register customer
-      responses:
-        '201': {description: Customer account and session created}
-        '400': {description: Invalid input}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: {type: string, format: email}
+                password: {type: string, minLength: 12, maxLength: 128, format: password}
+                display_name: {type: string, maxLength: 320}
+      responses: {"201": {description: Customer and session created}, "400": {description: Invalid input}, "409": {description: Account exists}}
   /v1/auth/login:
     post:
       security: []
       tags: [Authentication]
       summary: Login
-      responses:
-        '200': {description: Session and tokens issued}
-        '401': {description: Invalid credentials}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: {type: string, format: email}
+                password: {type: string, format: password}
+      responses: {"200": {description: Token pair}, "401": {description: Invalid credentials}}
   /v1/auth/refresh:
     post:
       security: []
       tags: [Authentication]
       summary: Rotate refresh token
-      responses:
-        '200': {description: New token pair}
-        '401': {description: Invalid or expired token}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties: {refresh_token: {type: string}}
+      responses: {"200": {description: New token pair}, "401": {description: Invalid token}}
   /v1/auth/logout:
     post:
       tags: [Authentication]
       summary: Revoke current session
-      responses:
-        '204': {description: Session revoked}
+      responses: {"204": {description: Session revoked}, "401": {description: Unauthorized}}
   /v1/auth/change-password:
     post:
       tags: [Authentication]
       summary: Change password and revoke sessions
-      responses:
-        '204': {description: Password changed}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              properties:
+                current_password: {type: string, format: password}
+                new_password: {type: string, minLength: 12, maxLength: 128, format: password}
+      responses: {"204": {description: Password changed}, "400": {description: Invalid password}}
   /v1/auth/me:
     get:
       tags: [Profile]
       summary: Get customer profile
-      responses:
-        '200': {description: Customer profile}
+      responses: {"200": {description: Customer profile}}
     patch:
       tags: [Profile]
       summary: Update display name
-      responses:
-        '200': {description: Profile updated}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [display_name]
+              properties: {display_name: {type: string, minLength: 1, maxLength: 320}}
+      responses: {"200": {description: Updated profile}}
   /v1/auth/me/alternate-number:
     post:
       tags: [Profile]
-      summary: Set the customer ten-digit alternate number once
-      description: The value is unique and immutable after the first successful assignment.
+      summary: Set immutable ten-digit alternate number once
+      description: Globally unique and cannot be changed after assignment.
       requestBody:
         required: true
         content:
@@ -81,67 +112,75 @@ paths:
             schema:
               type: object
               required: [alternate_number]
-              properties:
-                alternate_number: {type: string, pattern: '^[0-9]{10}$'}
-      responses:
-        '200': {description: Alternate number assigned}
-        '400': {description: Invalid alternate number}
-        '401': {description: Authentication required}
-        '409': {description: Number already in use or customer already chose one}
-        '429': {description: Rate limit exceeded}
+              properties: {alternate_number: {type: string, pattern: "^[0-9]{10}$", example: "1234567890"}}
+      responses: {"200": {description: Assigned}, "409": {description: Already assigned or in use}}
   /v1/auth/phone/otp:
     post:
       tags: [Authentication]
       summary: Request phone verification OTP
-      responses:
-        '202': {description: OTP accepted}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone]
+              properties: {phone: {type: string, pattern: "^[0-9]{9}$", description: Yemen mobile number}}
+      responses: {"202": {description: OTP accepted}, "429": {description: Rate limited}}
   /v1/auth/phone/verify:
     post:
       tags: [Authentication]
-      summary: Verify customer phone
-      responses:
-        '200': {description: Phone verified}
+      summary: Verify phone OTP
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone, code]
+              properties: {phone: {type: string}, code: {type: string}}
+      responses: {"200": {description: Phone verified}, "400": {description: Invalid code}}
   /v1/wallets:
     get:
       tags: [Wallets]
       summary: List customer wallets
-      responses:
-        '200': {description: Wallet list}
+      responses: {"200": {description: Wallet list}}
   /v1/wallets/provision:
     post:
       tags: [Wallets]
-      summary: Provision wallet
-      parameters:
-        - in: header
-          name: Idempotency-Key
-          required: true
-          schema: {type: string, minLength: 16, maxLength: 128}
-      responses:
-        '201': {description: Wallet provisioned}
-        '503': {description: Ledger unavailable}
+      summary: Provision customer wallet
+      parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currency]
+              properties: {currency: {type: string, enum: [YER, SAR, USD]}}
+      responses: {"201": {description: Wallet provisioned}, "503": {description: Ledger unavailable}}
   /v1/wallets/balances:
     get:
       tags: [Wallets]
-      summary: Read posted balances
-      responses:
-        '200': {description: Exact wallet balances}
-        '503': {description: Balance provider unavailable}
+      summary: Read posted wallet balances
+      responses: {"200": {description: Exact balances by currency}, "503": {description: Balance provider unavailable}}
   /v1/wallets/{id}/statement:
     get:
       tags: [Statements]
-      summary: Read wallet statement
+      summary: Read customer wallet statement
       parameters:
-        - in: path
-          name: id
-          required: true
-          schema: {type: string}
-      responses:
-        '200': {description: Statement and balance}
-        '403': {description: Wallet not owned by caller}
+        - {$ref: "#/components/parameters/WalletID"}
+        - {$ref: "#/components/parameters/StatementLimit"}
+        - {$ref: "#/components/parameters/StatementOffset"}
+        - {$ref: "#/components/parameters/StatementFrom"}
+        - {$ref: "#/components/parameters/StatementTo"}
+        - {$ref: "#/components/parameters/StatementFormat"}
+      responses: {"200": {description: Statement and balance}, "403": {description: Wallet not owned}}
   /v1/recipients/lookup:
     post:
-      tags: [Recipients]
-      summary: Resolve eligible customer by phone or account number
+      tags: [Transfers]
+      summary: Resolve customer by mobile, account or alternate number
+      description: Mobile is 9 digits; alternate number is 10 digits; account number is issued by Momken.
       requestBody:
         required: true
         content:
@@ -150,25 +189,19 @@ paths:
               type: object
               required: [identifier, currency]
               properties:
-                identifier: {type: string}
+                identifier: {type: string, description: Mobile, Momken account or alternate number}
                 currency: {type: string, enum: [YER, SAR, USD]}
-      responses:
-        '200': {description: Recipient details with masked account}
-        '404': {description: Recipient not found or ineligible}
+      responses: {"200": {description: Masked recipient details}, "404": {description: Not found or ineligible}}
   /v1/transfers:
     get:
       tags: [Transfers]
       summary: List incoming and outgoing transfers
-      responses:
-        '200': {description: Transfer history page}
+      parameters: [{$ref: "#/components/parameters/PageLimit"}, {$ref: "#/components/parameters/PageCursor"}]
+      responses: {"200": {description: Transfer history page}}
     post:
       tags: [Transfers]
-      summary: Transfer between customer wallets
-      parameters:
-        - in: header
-          name: Idempotency-Key
-          required: true
-          schema: {type: string, minLength: 16, maxLength: 128}
+      summary: Transfer to another customer
+      parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
       requestBody:
         required: true
         content:
@@ -178,29 +211,365 @@ paths:
               required: [source_wallet_id, destination, amount, currency]
               properties:
                 source_wallet_id: {type: string}
-                destination: {type: string, description: Yemen mobile number or account number}
-                amount: {type: string, description: Positive integer in currency minor units}
+                destination: {type: string, description: Mobile, account or alternate number}
+                amount: {type: string, example: "1500.00", description: Positive amount in wallet currency}
                 currency: {type: string, enum: [YER, SAR, USD]}
-                description: {type: string, maxLength: 280}
-      responses:
-        '201': {description: Transfer accepted}
-        '409': {description: Idempotency or policy conflict}
-        '503': {description: Ledger unavailable}
+                description: {type: string, maxLength: 280, description: Optional note}
+      responses: {"201": {description: Transfer accepted}, "409": {description: Conflict}, "503": {description: Ledger unavailable}}
   /v1/transfers/{id}:
     get:
       tags: [Transfers]
-      summary: Read one customer transfer
+      summary: Read transfer details
+      parameters: [{$ref: "#/components/parameters/TransferID"}]
+      responses: {"200": {description: Transfer details}, "404": {description: Not found}}
+  /v1/admin/wallets:
+    get:
+      tags: [Administration]
+      summary: List wallets
+      parameters: [{$ref: "#/components/parameters/PageLimit"}]
+      responses: {"200": {description: Wallet list}}
+  /v1/admin/wallets/{id}/statement:
+    get:
+      tags: [Administration, Statements]
+      summary: Read wallet statement
       parameters:
-        - in: path
-          name: id
-          required: true
-          schema: {type: string}
-      responses:
-        '200': {description: Transfer details}
-        '404': {description: Transfer not found}
+        - {$ref: "#/components/parameters/WalletID"}
+        - {$ref: "#/components/parameters/StatementLimit"}
+        - {$ref: "#/components/parameters/StatementOffset"}
+        - {$ref: "#/components/parameters/StatementFrom"}
+        - {$ref: "#/components/parameters/StatementTo"}
+        - {$ref: "#/components/parameters/StatementFormat"}
+      responses: {"200": {description: Wallet statement}}
+  /v1/admin/customers:
+    get:
+      tags: [Administration]
+      summary: List customers
+      parameters: [{$ref: "#/components/parameters/PageLimit"}]
+      responses: {"200": {description: Customer page}}
+  /v1/admin/customers/{id}:
+    get:
+      tags: [Administration]
+      summary: Read customer
+      parameters: [{$ref: "#/components/parameters/GenericID"}]
+      responses: {"200": {description: Customer details}, "404": {description: Not found}}
+  /v1/admin/staff:
+    get:
+      tags: [Administration]
+      summary: List staff
+      parameters: [{$ref: "#/components/parameters/PageLimit"}]
+      responses: {"200": {description: Staff page}}
+  /v1/admin/staff/invitations:
+    get:
+      tags: [Administration]
+      summary: List pending staff invitations
+      parameters: [{$ref: "#/components/parameters/PageLimit"}]
+      responses: {"200": {description: Invitation list}}
+    post:
+      tags: [Administration]
+      summary: Invite staff member
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, role]
+              properties:
+                email: {type: string, format: email}
+                role: {type: string, enum: [merchant, agent, operations, admin]}
+      responses: {"201": {description: Invitation created; one-time token returned}}
+  /v1/admin/staff/invitations/{id}/revoke:
+    post:
+      tags: [Administration]
+      summary: Revoke pending invitation
+      parameters: [{$ref: "#/components/parameters/GenericID"}]
+      responses: {"204": {description: Invitation revoked}}
+  /v1/admin/staff/{id}/role:
+    patch:
+      tags: [Administration]
+      summary: Change staff role
+      parameters: [{$ref: "#/components/parameters/GenericID"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role, reason]
+              properties:
+                role: {type: string, enum: [merchant, agent, operations, admin]}
+                reason: {type: string, enum: [role_change, access_review, staff_onboarding, staff_offboarding, security_incident]}
+      responses: {"200": {description: Role changed}, "409": {description: Conflict}}
+  /v1/admin/staff/{id}/status:
+    patch:
+      tags: [Administration]
+      summary: Suspend or reactivate staff
+      parameters: [{$ref: "#/components/parameters/GenericID"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status, reason]
+              properties:
+                status: {type: string, enum: [active, suspended]}
+                reason: {type: string}
+      responses: {"200": {description: Status changed}}
+  /v1/auth/accept-invitation:
+    post:
+      security: []
+      tags: [Authentication]
+      summary: Accept staff invitation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password]
+              properties:
+                token: {type: string}
+                password: {type: string, minLength: 12, format: password}
+      responses: {"201": {description: Staff account created}, "410": {description: Invitation expired or revoked}}
+  /v1/admin/roles:
+    get:
+      tags: [Administration]
+      summary: List roles
+      responses: {"200": {description: Role catalog}}
+  /v1/admin/roles/{role}/permissions:
+    post:
+      tags: [Administration]
+      summary: Replace role permissions
+      parameters: [{in: path, name: role, required: true, schema: {type: string}}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [permissions, reason]
+              properties:
+                permissions: {type: array, items: {type: string}}
+                reason: {type: string}
+      responses: {"200": {description: Permissions updated}}
+  /v1/admin/permissions:
+    get:
+      tags: [Administration]
+      summary: List permissions
+      responses: {"200": {description: Permission catalog}}
+  /v1/admin/audit-events:
+    get:
+      tags: [Administration]
+      summary: List audit events
+      parameters: [{$ref: "#/components/parameters/PageLimit"}]
+      responses: {"200": {description: Audit event page}}
+  /v1/admin/currency-policies:
+    get:
+      tags: [Administration]
+      summary: List currency policies
+      responses: {"200": {description: Policy list}}
+    post:
+      tags: [Administration]
+      summary: Create currency policy draft
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currency, policy]
+              properties:
+                currency: {type: string, enum: [YER, SAR, USD]}
+                policy: {type: object, additionalProperties: true}
+      responses: {"201": {description: Draft created}}
+  /v1/admin/currency-policies/{currency}/{version}/approve:
+    post:
+      tags: [Administration]
+      summary: Approve currency policy version
+      parameters:
+        - {in: path, name: currency, required: true, schema: {type: string, enum: [YER, SAR, USD]}}
+        - {in: path, name: version, required: true, schema: {type: string}}
+      responses: {"200": {description: Policy approved}}
+  /v1/admin/synthetic-fundings:
+    post:
+      tags: [Administration]
+      summary: Create controlled synthetic funding entry
+      parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [wallet_id, amount, currency, reason]
+              properties:
+                wallet_id: {type: string}
+                amount: {type: string}
+                currency: {type: string, enum: [YER, SAR, USD]}
+                reason: {type: string}
+      responses: {"201": {description: Funding entry recorded}}
+  /v1/admin/transfers:
+    get:
+      tags: [Administration, Transfers]
+      summary: List transfers for operations
+      parameters: [{$ref: "#/components/parameters/PageLimit"}]
+      responses: {"200": {description: Transfer page}}
+  /v1/admin/transfers/reconciliation:
+    get:
+      tags: [Reconciliation]
+      summary: List transfer reconciliation records
+      parameters: [{$ref: "#/components/parameters/PageLimit"}]
+      responses: {"200": {description: Reconciliation page}}
+  /v1/admin/transfers/reconciliation/{id}:
+    post:
+      tags: [Reconciliation]
+      summary: Reconcile transfer
+      parameters: [{$ref: "#/components/parameters/GenericID"}]
+      responses: {"200": {description: Reconciliation result}}
+  /v1/admin/reconciliation/preview:
+    get:
+      tags: [Reconciliation]
+      summary: Preview reconciliation differences
+      parameters:
+        - {in: query, name: from, schema: {type: string, format: date}}
+        - {in: query, name: to, schema: {type: string, format: date}}
+      responses: {"200": {description: Preview result}}
+  /v1/admin/reconciliation/runs:
+    get:
+      tags: [Reconciliation]
+      summary: List reconciliation runs
+      parameters: [{$ref: "#/components/parameters/PageLimit"}]
+      responses: {"200": {description: Run page}}
+    post:
+      tags: [Reconciliation]
+      summary: Start reconciliation run
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                from: {type: string, format: date}
+                to: {type: string, format: date}
+      responses: {"202": {description: Run accepted}}
+  /v1/admin/reconciliation/alerts:
+    get:
+      tags: [Reconciliation]
+      summary: List reconciliation alerts
+      parameters: [{$ref: "#/components/parameters/PageLimit"}]
+      responses: {"200": {description: Alert page}}
+  /v1/admin/reconciliation/alerts/policies:
+    get:
+      tags: [Reconciliation]
+      summary: List alert policies
+      responses: {"200": {description: Alert policies}}
+  /v1/admin/reconciliation/alerts/{id}/acknowledge:
+    post:
+      tags: [Reconciliation]
+      summary: Acknowledge alert
+      parameters: [{$ref: "#/components/parameters/GenericID"}]
+      responses: {"200": {description: Alert acknowledged}}
+  /v1/admin/reconciliation/reports/daily:
+    get:
+      tags: [Reconciliation]
+      summary: Daily reconciliation report
+      parameters: [{in: query, name: date, schema: {type: string, format: date}}]
+      responses: {"200": {description: Daily report}}
+  /v1/admin/reconciliation/reports/compare:
+    get:
+      tags: [Reconciliation]
+      summary: Compare reconciliation reports
+      parameters:
+        - {in: query, name: from, required: true, schema: {type: string, format: date}}
+        - {in: query, name: to, required: true, schema: {type: string, format: date}}
+      responses: {"200": {description: Comparison report}}
+  /v1/admin/reconciliation/schedule/runs:
+    get:
+      tags: [Reconciliation]
+      summary: List scheduled runs
+      parameters: [{$ref: "#/components/parameters/PageLimit"}]
+      responses: {"200": {description: Scheduled run history}}
+  /v1/admin/reconciliation/notifications/recipients:
+    get:
+      tags: [Reconciliation]
+      summary: List notification recipients
+      responses: {"200": {description: Recipient list}}
+    post:
+      tags: [Reconciliation]
+      summary: Add notification recipient
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [channel, destination]
+              properties:
+                channel: {type: string, enum: [email, whatsapp, webhook]}
+                destination: {type: string}
+      responses: {"201": {description: Recipient added}}
+  /v1/admin/reconciliation/notifications/recipients/{id}/disable:
+    post:
+      tags: [Reconciliation]
+      summary: Disable notification recipient
+      parameters: [{$ref: "#/components/parameters/GenericID"}]
+      responses: {"200": {description: Recipient disabled}}
+  /v1/admin/reconciliation/notifications/recipients/{id}/enable:
+    post:
+      tags: [Reconciliation]
+      summary: Enable notification recipient
+      parameters: [{$ref: "#/components/parameters/GenericID"}]
+      responses: {"200": {description: Recipient enabled}}
+  /v1/admin/reconciliation/notifications/deliveries:
+    get:
+      tags: [Reconciliation]
+      summary: List notification deliveries
+      parameters: [{$ref: "#/components/parameters/PageLimit"}]
+      responses: {"200": {description: Delivery page}}
+  /v1/admin/reconciliation/notifications/deliveries/stats:
+    get:
+      tags: [Reconciliation]
+      summary: Notification delivery statistics
+      responses: {"200": {description: Delivery statistics}}
+  /v1/admin/reconciliation/notifications/deliveries/{id}/attempts:
+    get:
+      tags: [Reconciliation]
+      summary: Read delivery attempts
+      parameters: [{$ref: "#/components/parameters/GenericID"}]
+      responses: {"200": {description: Attempt list}}
+  /v1/admin/reconciliation/notifications/deliveries/{id}/retry:
+    post:
+      tags: [Reconciliation]
+      summary: Retry failed delivery
+      parameters: [{$ref: "#/components/parameters/GenericID"}]
+      responses: {"202": {description: Retry accepted}}
 components:
   securitySchemes:
-    bearerAuth:
-      type: http
-      scheme: bearer
-      bearerFormat: JWT
+    bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
+  parameters:
+    IdempotencyKey:
+      in: header
+      name: Idempotency-Key
+      required: true
+      description: Unique key for safe retries; reuse for the same logical operation only.
+      schema: {type: string, minLength: 16, maxLength: 128}
+    PageLimit:
+      in: query
+      name: limit
+      description: Page size (1–100).
+      schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+    PageCursor:
+      in: query
+      name: cursor
+      description: Opaque cursor from the preceding page.
+      schema: {type: string}
+    WalletID: {in: path, name: id, required: true, schema: {type: string}}
+    TransferID: {in: path, name: id, required: true, schema: {type: string}}
+    GenericID: {in: path, name: id, required: true, schema: {type: string}}
+    StatementLimit: {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100}}
+    StatementOffset: {in: query, name: offset, schema: {type: integer, minimum: 0}}
+    StatementFrom: {in: query, name: from, schema: {type: string, format: date}}
+    StatementTo: {in: query, name: to, schema: {type: string, format: date}}
+    StatementFormat: {in: query, name: format, schema: {type: string, enum: [json, csv], default: json}}

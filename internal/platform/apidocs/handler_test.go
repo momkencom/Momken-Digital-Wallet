@@ -50,3 +50,21 @@ func TestHandlerRejectsUnknownPathsAndMethods(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenAPIExposesInteractiveInputsForClientAndAdminOperations(t *testing.T) {
+	spec := httptest.NewRecorder()
+	NewHandler().ServeHTTP(spec, httptest.NewRequest("GET", "/openapi.yaml", nil))
+	body := spec.Body.String()
+	for _, required := range []string{
+		"/v1/auth/register:", "requestBody:", "email:", "password:",
+		"/v1/auth/login:", "/v1/auth/refresh:", "/v1/auth/change-password:",
+		"/v1/transfers:", "source_wallet_id:", "name: Idempotency-Key",
+		"/v1/recipients/lookup:", "identifier:", "/v1/wallets/{id}/statement:",
+		"name: id", "name: limit", "/v1/admin/staff/invitations:",
+		"/v1/admin/staff/{id}/role:", "reason:",
+	} {
+		if !strings.Contains(body, required) {
+			t.Errorf("OpenAPI is missing interactive input %q", required)
+		}
+	}
+}
