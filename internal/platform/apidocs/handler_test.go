@@ -62,6 +62,8 @@ func TestOpenAPIExposesInteractiveInputsForClientAndAdminOperations(t *testing.T
 		"/v1/recipients/lookup:", "identifier:", "/v1/wallets/{id}/statement:",
 		"name: id", "name: limit", "/v1/admin/staff/invitations:",
 		"/v1/admin/staff/{id}/role:", "reason:",
+		"/v1/merchant/application:", "/v1/merchant/points:", "/v1/merchant/points/{id}/status:",
+		"/v1/admin/merchant-applications/{id}/review:",
 	} {
 		if !strings.Contains(body, required) {
 			t.Errorf("OpenAPI is missing interactive input %q", required)

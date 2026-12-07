@@ -2,7 +2,7 @@ openapi: 3.1.0
 info: {title: Momken Digital Wallet API, version: 1.1.0, description: Interactive customer and administration API. Amounts are decimal strings. Money movement requires approved providers.}
 servers: [{url: /}]
 security: [{bearerAuth: []}]
-tags: [{name: Authentication}, {name: Profile}, {name: Wallets}, {name: Transfers}, {name: Statements}, {name: Administration}, {name: Reconciliation}]
+tags: [{name: Authentication}, {name: Profile}, {name: Wallets}, {name: Transfers}, {name: Statements}, {name: Administration}, {name: Reconciliation}, {name: Merchants}]
 paths:
   /health/live:
     get:
@@ -16,6 +16,79 @@ paths:
       tags: [Administration]
       summary: Dependency readiness
       responses: {"200": {description: Database and cache ready}, "503": {description: Dependency unavailable}}
+  /v1/merchant/application:
+    post:
+      tags: [Merchants]
+      summary: Submit merchant onboarding application
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [business_name]
+              properties:
+                business_name: {type: string, minLength: 2, maxLength: 120}
+      responses: {"201": {description: Application submitted for review}, "409": {description: Pending application already exists}}
+    get:
+      tags: [Merchants]
+      summary: Read own merchant application status
+      responses: {"200": {description: Application status}, "404": {description: No application}}
+  /v1/merchant/points:
+    get:
+      tags: [Merchants]
+      summary: List own merchant points
+      responses: {"200": {description: Merchant point list}, "403": {description: Active merchant account required}}
+    post:
+      tags: [Merchants]
+      summary: Create a point of sale
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {type: string, minLength: 2, maxLength: 80}
+                description: {type: string, maxLength: 240}
+      responses: {"201": {description: Point created with unique 6–12 digit number}}
+  /v1/merchant/points/{id}/status:
+    patch:
+      tags: [Merchants]
+      summary: Activate or suspend an owned merchant point
+      parameters: [{$ref: "#/components/parameters/GenericID"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties: {status: {type: string, enum: [active, suspended]}}
+      responses: {"200": {description: Point status updated}, "404": {description: Point not found}}
+  /v1/admin/merchant-applications:
+    get:
+      tags: [Administration]
+      summary: List merchant applications
+      parameters: [{$ref: "#/components/parameters/PageLimit"}]
+      responses: {"200": {description: Merchant application list}}
+  /v1/admin/merchant-applications/{id}/review:
+    post:
+      tags: [Administration]
+      summary: Approve or reject a merchant application
+      parameters: [{$ref: "#/components/parameters/GenericID"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision, reason]
+              properties:
+                decision: {type: string, enum: [approved, rejected]}
+                reason: {type: string, enum: [business_verified, not_verified, duplicate_application, other]}
+      responses: {"200": {description: Application reviewed}, "404": {description: Pending application not found}}
   /v1/auth/register:
     post:
       security: []
