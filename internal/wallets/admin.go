@@ -18,5 +18,6 @@ type AdminWallet struct {
 }
 
 type AdminWalletListStore interface {
+	AdminPermissionChecker
 	ListAdminWallets(context.Context, int) ([]AdminWallet, error)
 }

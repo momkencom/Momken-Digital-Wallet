@@ -16,6 +16,10 @@ type adminStaffStoreFake struct {
 	err   error
 }
 
+func (s *adminStaffStoreFake) HasAdminPermission(_ context.Context, role, permission string) (bool, error) {
+	return role == "admin", nil
+}
+
 func (s *adminStaffStoreFake) ListAdminStaff(_ context.Context, limit int) ([]AdminStaff, error) {
 	s.limit = limit
 	return s.items, s.err

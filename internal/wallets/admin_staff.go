@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/auth"
@@ -20,6 +19,7 @@ type AdminStaff struct {
 }
 
 type AdminStaffStore interface {
+	AdminPermissionChecker
 	ListAdminStaff(context.Context, int) ([]AdminStaff, error)
 }
 
@@ -36,22 +36,7 @@ func NewAdminStaffHandler(authService *auth.Service, store AdminStaffStore) http
 }
 
 func (h *AdminStaffHandler) list(w http.ResponseWriter, r *http.Request) {
-	if h.auth == nil || h.store == nil {
-		writeWalletJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "admin staff listing unavailable"})
-		return
-	}
-	parts := strings.Fields(r.Header.Get("Authorization"))
-	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
-		writeWalletJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
-		return
-	}
-	user, err := h.auth.Authenticate(r.Context(), parts[1])
-	if err != nil {
-		writeWalletJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
-		return
-	}
-	if user.Role != "admin" {
-		writeWalletJSON(w, http.StatusForbidden, map[string]string{"error": "administrator role required"})
+	if !authorizeAdminPermission(w, r, h.auth, h.store, "admin.staff.read", "admin staff listing unavailable") {
 		return
 	}
 	for key, values := range r.URL.Query() {

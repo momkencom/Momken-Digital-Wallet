@@ -17,6 +17,10 @@ type adminWalletListStoreFake struct {
 	err   error
 }
 
+func (s *adminWalletListStoreFake) HasAdminPermission(_ context.Context, role, permission string) (bool, error) {
+	return role == "admin", nil
+}
+
 func (s *adminWalletListStoreFake) ListAdminWallets(_ context.Context, limit int) ([]AdminWallet, error) {
 	s.limit = limit
 	return s.rows, s.err

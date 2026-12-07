@@ -10,9 +10,21 @@ import (
 )
 
 type adminAccessStoreFake struct {
-	roles       []AdminRole
-	permissions []AdminPermission
-	err         error
+	roles         []AdminRole
+	permissions   []AdminPermission
+	err           error
+	grants        map[string]bool
+	permissionErr error
+}
+
+func (s *adminAccessStoreFake) HasAdminPermission(_ context.Context, role, permission string) (bool, error) {
+	if s.permissionErr != nil {
+		return false, s.permissionErr
+	}
+	if s.grants == nil {
+		return role == "admin", nil
+	}
+	return s.grants[role+":"+permission], nil
 }
 
 func (s *adminAccessStoreFake) ListAdminRoles(context.Context) ([]AdminRole, error) {
@@ -91,5 +103,31 @@ func TestAdminAccessCatalogReturnsEmptyArraysAndHidesStoreErrors(t *testing.T) {
 				t.Fatalf("internal error leaked: %s", res.Body.String())
 			}
 		})
+	}
+}
+
+func TestAdminAccessCatalogRequiresExplicitPermissionGrant(t *testing.T) {
+	service, token := adminWalletAuth(t, "admin")
+	store := &adminAccessStoreFake{grants: map[string]bool{}}
+	h := NewAdminAccessHandler(service, store)
+	req := httptest.NewRequest(http.MethodGet, "/v1/admin/roles", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusForbidden {
+		t.Fatalf("missing permission grant must deny access, got %d: %s", res.Code, res.Body.String())
+	}
+}
+
+func TestAdminAccessCatalogFailsClosedWhenPermissionLookupFails(t *testing.T) {
+	service, token := adminWalletAuth(t, "admin")
+	store := &adminAccessStoreFake{permissionErr: context.DeadlineExceeded}
+	h := NewAdminAccessHandler(service, store)
+	req := httptest.NewRequest(http.MethodGet, "/v1/admin/roles", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusServiceUnavailable || strings.Contains(res.Body.String(), "context deadline") {
+		t.Fatalf("permission lookup must fail closed without leaking internals, got %d: %s", res.Code, res.Body.String())
 	}
 }

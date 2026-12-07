@@ -348,3 +348,15 @@ func (s *PostgresProvisioningStore) ListAdminPermissions(ctx context.Context) ([
 	}
 	return items, rows.Err()
 }
+
+// HasAdminPermission returns true only for an explicit role-permission grant.
+func (s *PostgresProvisioningStore) HasAdminPermission(ctx context.Context, role, permission string) (bool, error) {
+	var allowed bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (
+  SELECT 1 FROM wallet_role_permissions rp
+  JOIN wallet_roles r ON r.role_key=rp.role_key
+  JOIN wallet_permissions p ON p.permission_key=rp.permission_key
+  WHERE rp.role_key=$1 AND rp.permission_key=$2
+ )`, role, permission).Scan(&allowed)
+	return allowed, err
+}

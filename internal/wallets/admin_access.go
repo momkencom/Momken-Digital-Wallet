@@ -3,7 +3,6 @@ package wallets
 import (
 	"context"
 	"net/http"
-	"strings"
 
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/auth"
 )
@@ -22,6 +21,7 @@ type AdminPermission struct {
 }
 
 type AdminAccessStore interface {
+	AdminPermissionChecker
 	ListAdminRoles(context.Context) ([]AdminRole, error)
 	ListAdminPermissions(context.Context) ([]AdminPermission, error)
 }
@@ -39,30 +39,12 @@ func NewAdminAccessHandler(authService *auth.Service, store AdminAccessStore) ht
 	return mux
 }
 
-func (h *AdminAccessHandler) authorize(w http.ResponseWriter, r *http.Request) bool {
-	if h.auth == nil || h.store == nil {
-		writeWalletJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "access catalog unavailable"})
-		return false
-	}
-	parts := strings.Fields(r.Header.Get("Authorization"))
-	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
-		writeWalletJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
-		return false
-	}
-	user, err := h.auth.Authenticate(r.Context(), parts[1])
-	if err != nil {
-		writeWalletJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
-		return false
-	}
-	if user.Role != "admin" {
-		writeWalletJSON(w, http.StatusForbidden, map[string]string{"error": "administrator role required"})
-		return false
-	}
-	return true
+func (h *AdminAccessHandler) authorize(w http.ResponseWriter, r *http.Request, permission string) bool {
+	return authorizeAdminPermission(w, r, h.auth, h.store, permission, "access catalog unavailable")
 }
 
 func (h *AdminAccessHandler) roles(w http.ResponseWriter, r *http.Request) {
-	if !h.authorize(w, r) {
+	if !h.authorize(w, r, "admin.roles.read") {
 		return
 	}
 	roles, err := h.store.ListAdminRoles(r.Context())
@@ -77,7 +59,7 @@ func (h *AdminAccessHandler) roles(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AdminAccessHandler) permissions(w http.ResponseWriter, r *http.Request) {
-	if !h.authorize(w, r) {
+	if !h.authorize(w, r, "admin.permissions.read") {
 		return
 	}
 	permissions, err := h.store.ListAdminPermissions(r.Context())

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/auth"
@@ -29,6 +28,7 @@ type AdminCustomerDetail struct {
 	Wallets []AdminWallet `json:"wallets"`
 }
 type AdminCustomersStore interface {
+	AdminPermissionChecker
 	ListAdminCustomers(context.Context, int) ([]AdminCustomer, error)
 	GetAdminCustomer(context.Context, string) (AdminCustomerDetail, error)
 }
@@ -45,26 +45,9 @@ func NewAdminCustomersHandler(authService *auth.Service, store AdminCustomersSto
 	return mux
 }
 func (h *AdminCustomersHandler) authorize(w http.ResponseWriter, r *http.Request) bool {
-	if h.auth == nil || h.store == nil {
-		writeWalletJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "admin customer reads unavailable"})
-		return false
-	}
-	parts := strings.Fields(r.Header.Get("Authorization"))
-	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
-		writeWalletJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
-		return false
-	}
-	user, err := h.auth.Authenticate(r.Context(), parts[1])
-	if err != nil {
-		writeWalletJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
-		return false
-	}
-	if user.Role != "admin" {
-		writeWalletJSON(w, http.StatusForbidden, map[string]string{"error": "administrator role required"})
-		return false
-	}
-	return true
+	return authorizeAdminPermission(w, r, h.auth, h.store, "admin.customers.read", "admin customer reads unavailable")
 }
+
 func (h *AdminCustomersHandler) list(w http.ResponseWriter, r *http.Request) {
 	if !h.authorize(w, r) {
 		return
