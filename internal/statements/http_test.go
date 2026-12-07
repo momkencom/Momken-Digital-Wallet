@@ -245,3 +245,22 @@ func TestCustomerBalancesEndpointRejectsUnexpectedQueryParameters(t *testing.T) 
 		t.Fatalf("unexpected query must receive 400, got %d", response.Code)
 	}
 }
+
+func TestCustomerStatementAndBalancesRemainRegisteredWithoutLedgerIntegration(t *testing.T) {
+	authDB := &statementAuthStore{}
+	a := auth.NewService(authDB, nil)
+	login, err := a.Register(context.Background(), "statement-disabled@example.com", "long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(a, nil)
+	for _, target := range []string{"/v1/wallets/wallet-disabled/statement", "/v1/wallets/balances"} {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		req.Header.Set("Authorization", "Bearer "+login.Token)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, req)
+		if response.Code != http.StatusServiceUnavailable {
+			t.Fatalf("%s should return 503 when read-only ledger integration is disabled, got %d: %s", target, response.Code, response.Body.String())
+		}
+	}
+}

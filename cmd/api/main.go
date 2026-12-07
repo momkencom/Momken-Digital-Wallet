@@ -183,11 +183,11 @@ func main() {
 	mux.Handle("/v1/transfers/", transferHandler)
 	mux.Handle("POST /v1/recipients/lookup", transferHandler)
 
-	if statementService != nil {
-		statementHandler := statements.NewHandler(authService, statementService)
-		mux.Handle("GET /v1/wallets/{id}/statement", statementHandler)
-		mux.Handle("GET /v1/wallets/balances", statementHandler)
-	}
+	// Keep customer statement routes registered even without the read-only
+	// ledger credential so clients receive 503 rather than a misleading 404.
+	statementHandler := statements.NewHandler(authService, statementService)
+	mux.Handle("GET /v1/wallets/{id}/statement", statementHandler)
+	mux.Handle("GET /v1/wallets/balances", statementHandler)
 	mux.Handle("GET /v1/admin/wallets/{id}/statement", statements.NewAdminHandlerWithAuthorization(authService, statementService, walletStore))
 	var phoneSender phoneverification.Sender
 	if cfg.WAMomkenAPIKey != "" {
