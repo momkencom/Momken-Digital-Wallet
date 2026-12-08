@@ -17,6 +17,11 @@ type testAuthStore struct {
 }
 
 func (s *testAuthStore) CreateUserWithSession(_ context.Context, u auth.User, ss auth.Session) (auth.User, error) {
+	if u.Role == "customer" {
+		verifiedAt := time.Now().UTC()
+		u.PhoneE164 = "+967777454765"
+		u.PhoneVerifiedAt = &verifiedAt
+	}
 	s.user = u
 	s.session = ss
 	return u, nil

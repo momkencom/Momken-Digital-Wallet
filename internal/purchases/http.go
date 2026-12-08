@@ -53,6 +53,10 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		write(w, 403, map[string]string{"error": "customer account required"})
 		return
 	}
+	if user.PhoneVerifiedAt == nil {
+		write(w, 401, map[string]string{"error": "phone verification required"})
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, 8192)
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()

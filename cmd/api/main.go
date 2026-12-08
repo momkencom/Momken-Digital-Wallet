@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/auth"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/currencypolicies"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/ledger"
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/paylinks"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/phoneverification"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/platform/apidocs"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/platform/config"
@@ -30,6 +32,34 @@ import (
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/wallets"
 )
 
+type securityAlertSender interface {
+	SendSecurityAlert(context.Context, string, string, string) (string, error)
+}
+type walletNewDeviceNotifier struct{ sender securityAlertSender }
+
+func (n walletNewDeviceNotifier) NotifyNewDevice(ctx context.Context, user auth.User, metadata auth.SessionMetadata, sessionID string) error {
+	if n.sender == nil || user.PhoneE164 == "" {
+		return errors.New("security alert recipient is unavailable")
+	}
+	phone := strings.TrimPrefix(user.PhoneE164, "+")
+	device := strings.TrimSpace(metadata.UserAgent)
+	if device == "" {
+		device = "جهاز غير معروف"
+	}
+	if len(device) > 300 {
+		device = device[:300]
+	}
+	ip := metadata.IPAddress
+	if ip == "" {
+		ip = "غير متاح"
+	}
+	message := "تنبيه أمني من محفظة ممكن\nتم تسجيل الدخول إلى حسابك من جهاز جديد.\nالجهاز: " + device + "\nعنوان الشبكة: " + ip + "\nإذا لم تكن أنت، افتح التطبيق وأنهِ الجلسات الأخرى فوراً أو تواصل مع الدعم."
+	_, err := n.sender.SendSecurityAlert(ctx, phone, message, sessionID)
+	if err != nil {
+		log.Printf("new-device security notification failed for user %s: %v", user.ID, err)
+	}
+	return err
+}
 func registerAdminReconciliationReadRoutes(mux *http.ServeMux, authService *auth.Service, db *pgxpool.Pool) {
 	scheduleStore := reconciliation.NewPostgresScheduleStore(db)
 	alertStore := reconciliation.NewPostgresAlertStore(db)
@@ -48,6 +78,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("load config: %v", err)
 	}
+	log.Printf("Momken WhatsApp OTP provider configured=%t", cfg.WAMomkenAPIKey != "" && len(cfg.PhoneOTPHashSecret) >= 32)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	db, err := pgxpool.New(ctx, cfg.AppDatabaseURL)
@@ -199,6 +230,10 @@ func main() {
 		purchaseExecutor = purchaseService
 	}
 	mux.Handle("/v1/purchases", purchases.NewHandler(authService, purchaseExecutor))
+	paylinkHandler := paylinks.NewHandler(authService, paylinks.NewService(paylinks.NewPostgresStore(db)))
+	mux.Handle("/v1/paylinks", paylinkHandler)
+	mux.Handle("/v1/paylinks/", paylinkHandler)
+	mux.Handle("/pay/", paylinkHandler)
 	transferHandler := transfers.NewHandler(authService, transferService, walletAuthorizer, transferStore)
 	mux.Handle("/v1/transfers", transferHandler)
 	mux.Handle("/v1/transfers/", transferHandler)
@@ -212,12 +247,18 @@ func main() {
 	mux.Handle("GET /v1/admin/wallets/{id}/statement", statements.NewAdminHandlerWithAuthorization(authService, statementService, walletStore))
 	var phoneSender phoneverification.Sender
 	if cfg.WAMomkenAPIKey != "" {
-		phoneSender, err = phoneverification.NewWAClient(cfg.WAMomkenBaseURL, cfg.WAMomkenAPIKey)
-		if err != nil {
-			log.Fatalf("configure Momken WhatsApp provider: %v", err)
+		waClient, clientErr := phoneverification.NewWAClient(cfg.WAMomkenBaseURL, cfg.WAMomkenAPIKey)
+		if clientErr != nil {
+			log.Fatalf("configure Momken WhatsApp provider: %v", clientErr)
 		}
+		phoneSender = waClient
+		authService.SetNewDeviceNotifier(walletNewDeviceNotifier{sender: waClient})
+		log.Printf("new-device WhatsApp security alerts configured=true")
+	} else {
+		log.Printf("new-device WhatsApp security alerts configured=false")
 	}
 	phoneService := phoneverification.NewService(phoneverification.NewPostgresStore(db), phoneSender, []byte(cfg.PhoneOTPHashSecret), nil)
+	authService.SetPhoneLoginChallengeIssuer(phoneService)
 	mux.Handle("/v1/auth/phone/", phoneverification.NewHandler(authService, phoneService))
 	mux.Handle("/v1/auth/", auth.NewHandler(authService))
 	mux.Handle("/v1/admin/currency-policies", currencypolicies.NewHandlerWithAuthorization(authService, currencypolicies.NewService(currencypolicies.NewPostgresStore(db), nil), walletStore))
@@ -239,7 +280,7 @@ func main() {
 		)
 		mux.Handle("/v1/admin/synthetic-fundings", syntheticfunding.NewHandlerWithAuthorization(authService, fundingService, walletStore))
 	}
-	rateLimiter := ratelimit.New(ratelimit.NewRedisCounter(cache), ratelimit.DefaultRules())
+	rateLimiter := ratelimit.NewWithIdentitySecret(ratelimit.NewRedisCounter(cache), ratelimit.DefaultRules(), []byte(cfg.PhoneOTPHashSecret))
 	server := &http.Server{Addr: cfg.HTTPAddress, Handler: rateLimiter.Wrap(mux), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		log.Printf("API listening on %s", cfg.HTTPAddress)

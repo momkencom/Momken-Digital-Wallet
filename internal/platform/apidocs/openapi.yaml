@@ -2,7 +2,7 @@ openapi: 3.1.0
 info: {title: Momken Digital Wallet API, version: 1.1.0, description: Interactive customer and administration API. Amounts are decimal strings. Money movement requires approved providers.}
 servers: [{url: /}]
 security: [{bearerAuth: []}]
-tags: [{name: Authentication}, {name: Profile}, {name: Wallets}, {name: Transfers}, {name: Statements}, {name: Administration}, {name: Reconciliation}, {name: Merchants}, {name: Purchases}]
+tags: [{name: Authentication}, {name: Profile}, {name: Wallets}, {name: Transfers}, {name: Statements}, {name: Administration}, {name: Reconciliation}, {name: Merchants}, {name: Purchases}, {name: Paylinks}]
 paths:
   /health/live:
     get:
@@ -16,6 +16,75 @@ paths:
       tags: [Administration]
       summary: Dependency readiness
       responses: {"200": {description: Database and cache ready}, "503": {description: Dependency unavailable}}
+  /v1/paylinks:
+    get:
+      tags: [Paylinks]
+      summary: List payment requests created by the authenticated customer
+      responses:
+        "200": {description: Customer payment request list}
+        "401": {description: Authentication or phone verification required}
+    post:
+      tags: [Paylinks]
+      summary: Create a demo payment request (does not collect money)
+      description: Requests expire automatically after 24 hours unless cancelled or simulated as paid in the sandbox.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [title, amount_minor, currency]
+              properties:
+                title: {type: string, minLength: 1, maxLength: 80}
+                amount_minor: {type: integer, format: int64, minimum: 1, description: Positive integer in currency minor units}
+                currency: {type: string, enum: [YER, SAR, USD]}
+                description: {type: string, maxLength: 500}
+      responses:
+        "201": {description: Demo payment request created}
+        "400": {description: Invalid request}
+        "401": {description: Authentication or phone verification required}
+  /pay/{id}:
+    get:
+      security: []
+      tags: [Paylinks]
+      summary: Open a browser-friendly demo payment request landing page
+      parameters: [{$ref: "#/components/parameters/GenericID"}]
+      responses:
+        "200": {description: HTML page with request summary and app deep link}
+        "404": {description: Payment request not found}
+  /v1/paylinks/{id}:
+    get:
+      security: []
+      tags: [Paylinks]
+      summary: Resolve a shareable payment request by its unguessable link ID
+      description: Returns current status including paid, cancelled, and automatically expired. No payment is initiated.
+      parameters: [{$ref: "#/components/parameters/GenericID"}]
+      responses:
+        "200": {description: Public payment request details; no payment is initiated}
+        "404": {description: Payment request not found}
+  /v1/paylinks/{id}/sandbox/pay:
+    post:
+      tags: [Paylinks]
+      summary: Simulate a sandbox payment for a shared demo request
+      description: Requires an authenticated, phone-verified customer acting as the payer; the payer need not own the link. This endpoint never debits a wallet, contacts a payment provider, creates a ledger entry, or transfers money. Only unpaid and unexpired demo links can transition to paid.
+      parameters: [{$ref: "#/components/parameters/GenericID"}]
+      responses:
+        "200": {description: Demo request marked paid; no funds moved}
+        "401": {description: Authentication or phone verification required}
+        "404": {description: Request not found or not owned by caller}
+        "409": {description: Request is already terminal or expired}
+  /v1/paylinks/{id}/cancel:
+    post:
+      tags: [Paylinks]
+      summary: Cancel an owned unpaid demo payment request
+      description: Owner-authenticated cancellation. Terminal requests cannot be reopened.
+      parameters: [{$ref: "#/components/parameters/GenericID"}]
+      responses:
+        "200": {description: Request cancelled}
+        "401": {description: Authentication or phone verification required}
+        "404": {description: Request not found or not owned by caller}
+        "409": {description: Request is already terminal or expired}
   /v1/purchases:
     post:
       tags: [Purchases]
@@ -123,35 +192,50 @@ paths:
     post:
       security: []
       tags: [Authentication]
-      summary: Register customer
+      summary: Register customer with email or phone
+      description: Exactly one of email or phone is required. Phone registrations start in pending_verification state; the returned restricted session can only request and verify the phone OTP. Wallet APIs remain unavailable until OTP verification activates the account.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              type: object
-              required: [email, password]
-              properties:
-                email: {type: string, format: email}
-                password: {type: string, minLength: 12, maxLength: 128, format: password}
-                display_name: {type: string, maxLength: 320}
-      responses: {"201": {description: Customer and session created}, "400": {description: Invalid input}, "409": {description: Account exists}}
+              oneOf:
+                - type: object
+                  required: [email, password]
+                  properties:
+                    email: {type: string, format: email}
+                    password: {type: string, minLength: 12, maxLength: 128, format: password}
+                    display_name: {type: string, maxLength: 320}
+                - type: object
+                  required: [phone, password]
+                  properties:
+                    phone: {type: string, pattern: "^[0-9]{9}$", description: Yemen mobile number}
+                    password: {type: string, minLength: 12, maxLength: 128, format: password}
+                    display_name: {type: string, maxLength: 320}
+      responses: {"201": {description: Account created; phone registration session is restricted until verification}, "400": {description: Invalid input}, "409": {description: Account exists}}
   /v1/auth/login:
     post:
       security: []
       tags: [Authentication]
-      summary: Login
+      summary: Customer and staff login with password and mandatory phone OTP
+      description: Customer, merchant, agent, operations, and admin accounts must have a verified phone. Active accounts receive a purpose-bound login OTP challenge and no session; POST /v1/auth/phone/login/verify must complete it before access and refresh tokens are issued. Staff without an enrolled phone receive a five-minute enrollment-only token that can access only phone verification; successful enrollment revokes that token.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              type: object
-              required: [email, password]
-              properties:
-                email: {type: string, format: email}
-                password: {type: string, format: password}
-      responses: {"200": {description: Token pair}, "401": {description: Invalid credentials}}
+              oneOf:
+                - type: object
+                  required: [email, password]
+                  properties:
+                    email: {type: string, format: email}
+                    password: {type: string, minLength: 12, maxLength: 128, format: password}
+                - type: object
+                  required: [phone, password]
+                  properties:
+                    phone: {type: string, pattern: "^[0-9]{9}$", description: Yemen mobile number}
+                    password: {type: string, minLength: 12, maxLength: 128, format: password}
+      responses: {"202": {description: Login OTP challenge or restricted staff phone-enrollment token; no operational session issued}, "401": {description: Invalid credentials}, "429": {description: OTP rate limit}, "503": {description: Phone second factor unavailable}}
   /v1/auth/refresh:
     post:
       security: []
@@ -166,11 +250,57 @@ paths:
               required: [refresh_token]
               properties: {refresh_token: {type: string}}
       responses: {"200": {description: New token pair}, "401": {description: Invalid token}}
+  /v1/auth/sessions:
+    get:
+      tags: [Authentication]
+      summary: List active account sessions and device metadata
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Active sessions with current marker, user agent, IP address, creation and expiry times
+        '401':
+          description: Authentication required
+  /v1/auth/sessions/{sessionID}:
+    delete:
+      tags: [Authentication]
+      summary: Revoke one session owned by the authenticated account
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: sessionID
+          required: true
+          schema:
+            type: string
+            minLength: 64
+            maxLength: 64
+      responses:
+        '204':
+          description: Session revoked
+        '401':
+          description: Authentication required or session not owned by account
   /v1/auth/logout:
     post:
       tags: [Authentication]
       summary: Revoke current session
       responses: {"204": {description: Session revoked}, "401": {description: Unauthorized}}
+  /v1/auth/sessions/revoke-others:
+    post:
+      tags: [Authentication]
+      summary: Revoke every other active session while keeping the current session
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Number of sessions revoked
+        '401':
+          description: Authentication required
+  /v1/auth/logout-all:
+    post:
+      tags: [Authentication]
+      summary: Revoke all active sessions for the authenticated user
+      responses: {"204": {description: All sessions revoked}, "401": {description: Unauthorized}}
   /v1/auth/change-password:
     post:
       tags: [Authentication]
@@ -217,10 +347,43 @@ paths:
               required: [alternate_number]
               properties: {alternate_number: {type: string, pattern: "^[0-9]{10}$", example: "1234567890"}}
       responses: {"200": {description: Assigned}, "409": {description: Already assigned or in use}}
+  /v1/auth/password/recovery/request:
+    post:
+      security: []
+      tags: [Authentication]
+      summary: Request password recovery by verified phone
+      description: Always returns the same response shape whether or not an eligible account exists. A password_recovery OTP is purpose-bound and cannot be used for login or phone enrollment.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone]
+              properties: {phone: {type: string, pattern: "^[0-9]{9}$", description: Yemen mobile number}}
+      responses: {"202": {description: Generic recovery acknowledgement with opaque challenge ID}, "400": {description: Invalid phone}}
+  /v1/auth/password/recovery/complete:
+    post:
+      security: []
+      tags: [Authentication]
+      summary: Complete password recovery with OTP
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone, challenge_id, code, new_password]
+              properties:
+                phone: {type: string, pattern: "^[0-9]{9}$"}
+                challenge_id: {type: string}
+                code: {type: string, pattern: "^[0-9]{6}$"}
+                new_password: {type: string, minLength: 12, maxLength: 128, format: password}
+      responses: {"200": {description: Password reset; all sessions revoked}, "400": {description: Invalid request}, "401": {description: Invalid, expired, consumed, or wrong-purpose OTP}}
   /v1/auth/phone/otp:
     post:
       tags: [Authentication]
-      summary: Request phone verification OTP
+      summary: Request phone enrollment OTP for customers or pending staff
       requestBody:
         required: true
         content:
@@ -240,37 +403,33 @@ paths:
           application/json:
             schema:
               type: object
-              required: [phone, code]
-              properties: {phone: {type: string}, code: {type: string}}
+              required: [challenge_id, phone, code]
+              properties: {challenge_id: {type: string}, phone: {type: string}, code: {type: string, pattern: "^[0-9]{6}$"}}
       responses: {"200": {description: Phone verified}, "400": {description: Invalid code}}
   /v1/auth/phone/login/otp:
     post:
+      deprecated: true
       tags: [Authentication]
-      summary: Request passwordless phone sign-in OTP
-      description: For a registered, verified Yemen mobile number, attempts to send a one-time code. The generic response does not disclose account existence or provider delivery outcomes.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [phone]
-              properties: {phone: {type: string, pattern: "^[0-9]{9}$", description: Yemen mobile number}}
-      responses: {"202": {description: Generic OTP request accepted}, "429": {description: Rate limited}}
+      summary: Retired passwordless phone login request
+      description: This endpoint is retired. Start phone login with POST /v1/auth/login using phone and password.
+      responses: {"410": {description: Use password login to start phone verification}}
   /v1/auth/phone/login/verify:
     post:
       tags: [Authentication]
-      summary: Verify sign-in OTP and create a short session
-      description: Does not require a prior bearer token or password. Issues a normal authenticated access session without a refresh token. The Flutter client applies a five-minute foreground-idle lock and a one-minute background lock using device PIN or biometrics.
+      summary: Verify the OTP challenge created after phone password login
+      description: Requires the exact challenge_id returned by POST /v1/auth/login. A phone-verification OTP cannot be used for login. Successful verification issues the standard access and refresh token pair. The response includes new_device_login=true when the user-agent signature has not been seen on a prior session; clients should show a security notice. This is a heuristic, not a hardware-backed device identity.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [phone, code]
-              properties: {phone: {type: string, pattern: "^[0-9]{9}$"}, code: {type: string, pattern: "^[0-9]{6}$"}}
-      responses: {"200": {description: Authenticated session}, "400": {description: Invalid or expired OTP}}
+              required: [challenge_id, phone, code]
+              properties:
+                challenge_id: {type: string}
+                phone: {type: string, pattern: "^[0-9]{9}$"}
+                code: {type: string, pattern: "^[0-9]{6}$"}
+      responses: {"200": {description: Authenticated session with standard access and refresh tokens and optional new_device_login security notice}, "401": {description: Invalid, expired, consumed, or wrong-purpose OTP}, "503": {description: Phone verification unavailable}}
   /v1/wallets:
     get:
       tags: [Wallets]

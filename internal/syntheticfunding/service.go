@@ -43,6 +43,7 @@ type Ledger interface {
 type Store interface {
 	Reserve(context.Context, Funding) (Funding, bool, error)
 	Update(context.Context, string, string, string) error
+	LockFunding(context.Context, string) (func(), error)
 }
 type Wallet struct{ BalanceID, Currency, LedgerID, Status string }
 type WalletResolver interface {
@@ -81,15 +82,11 @@ func (s *Service) Fund(ctx context.Context, req Request) (Funding, error) {
 		return Funding{}, ErrInvalid
 	}
 	policy, err := s.policies.ActivePolicy(ctx, req.Currency)
-	if err != nil || policy.Version <= 0 || policy.Precision <= 0 || policy.Currency != req.Currency || policy.RoundingMode != "reject" || policy.MinAmount == nil || policy.MaxAmount == nil || req.Amount.Cmp(policy.MinAmount) < 0 || req.Amount.Cmp(policy.MaxAmount) > 0 {
+	if err != nil || policy.Version <= 0 || policy.Precision <= 0 || policy.Currency != req.Currency || policy.RoundingMode != "reject" || policy.MinAmount == nil || policy.MaxAmount == nil || policy.MinAmount.Sign() <= 0 || policy.MaxAmount.Cmp(policy.MinAmount) < 0 || req.Amount.Cmp(policy.MinAmount) < 0 || req.Amount.Cmp(policy.MaxAmount) > 0 {
 		return Funding{}, ErrInvalid
 	}
 	sourceID := s.settings.SourceBalances[req.Currency]
 	if strings.TrimSpace(sourceID) == "" {
-		return Funding{}, ErrDisabled
-	}
-	source, err := s.ledger.GetBalance(sourceID, true)
-	if err != nil || source == nil || source.BalanceID != sourceID || source.LedgerID != s.settings.LedgerID || source.Currency != req.Currency || !strings.HasPrefix(source.Indicator, "@") || source.MetaData["synthetic_source"] != true || source.MetaData["environment"] != "development" || source.Balance == nil || source.Balance.Sign() <= 0 || source.Balance.Cmp(req.Amount) < 0 {
 		return Funding{}, ErrDisabled
 	}
 	destination, err := s.wallets.ResolveActiveWallet(ctx, req.WalletID)
@@ -114,6 +111,16 @@ func (s *Service) Fund(ctx context.Context, req Request) (Funding, error) {
 	if err != nil {
 		return Funding{}, fmt.Errorf("reserve synthetic funding: %w", err)
 	}
+	unlock, err := s.store.LockFunding(ctx, reserved.ID)
+	if err != nil {
+		return Funding{}, fmt.Errorf("lock synthetic funding: %w", err)
+	}
+	defer unlock()
+	reserved, _, err = s.store.Reserve(ctx, candidate)
+	if err != nil {
+		return Funding{}, fmt.Errorf("reload synthetic funding: %w", err)
+	}
+	created = created && reserved.Status == StatusInitiating
 	if reserved.Fingerprint != fingerprint {
 		return Funding{}, ErrConflict
 	}
@@ -126,7 +133,21 @@ func (s *Service) Fund(ctx context.Context, req Request) (Funding, error) {
 			if lookupErr == nil && txn != nil {
 				return s.persist(ctx, reserved, txn)
 			}
+			// Never issue a second debit when the first ledger write may have
+			// succeeded but its outcome cannot currently be confirmed.
+			return reserved, fmt.Errorf("%w: %v", ErrUnknown, lookupErr)
+		default:
+			return reserved, nil
 		}
+	}
+	// Check the prefunded source only for a new operation. Replays must return
+	// the durable result even when the original debit has since drained it.
+	source, err := s.ledger.GetBalance(sourceID, true)
+	if err != nil || source == nil || source.BalanceID != sourceID || source.LedgerID != s.settings.LedgerID || source.Currency != req.Currency || !strings.HasPrefix(source.Indicator, "@") || source.MetaData["synthetic_source"] != true || source.MetaData["environment"] != "development" || source.Balance == nil || source.Balance.Sign() <= 0 || source.Balance.Cmp(req.Amount) < 0 {
+		if updateErr := s.store.Update(ctx, reserved.ID, StatusRejected, ""); updateErr != nil {
+			return Funding{}, fmt.Errorf("reject synthetic funding without a valid prefunded source: %w", updateErr)
+		}
+		return Funding{}, ErrDisabled
 	}
 	txn, err := s.ledger.CreateTransaction(ledger.TransactionRequest{PreciseAmount: new(big.Int).Set(req.Amount), Precision: reserved.Precision, Currency: reserved.Currency, Reference: reserved.Reference, Source: reserved.SourceBalanceID, Destination: reserved.DestinationBalanceID, Description: "Development synthetic wallet funding", MetaData: blnkgo.MetaData{"synthetic": true, "environment": "development", "initiated_by": req.ActorID, "policy_version": reserved.PolicyVersion}})
 	if err != nil {
@@ -144,12 +165,14 @@ func (s *Service) Fund(ctx context.Context, req Request) (Funding, error) {
 }
 
 func (s *Service) persist(ctx context.Context, f Funding, txn *blnkgo.Transaction) (Funding, error) {
-	status := StatusPending
+	status := StatusUnknown
 	switch strings.ToUpper(string(txn.Status)) {
 	case "APPLIED":
 		status = StatusApplied
 	case "REJECTED", "VOID":
 		status = StatusRejected
+	case "QUEUED", "INFLIGHT":
+		status = StatusPending
 	}
 	if err := s.store.Update(ctx, f.ID, status, txn.TransactionID); err != nil {
 		return Funding{}, fmt.Errorf("persist synthetic funding result: %w", err)

@@ -13,6 +13,24 @@ import (
 type PostgresStore struct{ pool *pgxpool.Pool }
 
 func NewPostgresStore(pool *pgxpool.Pool) *PostgresStore { return &PostgresStore{pool: pool} }
+
+// LockTransfer serializes ledger side effects for a merchant purchase across
+// API instances, using a distinct advisory-lock namespace from wallet transfers.
+func (s *PostgresStore) LockTransfer(ctx context.Context, id string) (func(), error) {
+	conn, err := pgx.ConnectConfig(ctx, s.pool.Config().ConnConfig.Copy())
+	if err != nil {
+		return nil, err
+	}
+	const lockKey = "momken-wallet-purchase:"
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtextextended($1, 0))`, lockKey+id); err != nil {
+		_ = conn.Close(context.Background())
+		return nil, err
+	}
+	return func() {
+		_, _ = conn.Exec(context.Background(), `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, lockKey+id)
+		_ = conn.Close(context.Background())
+	}, nil
+}
 func (s *PostgresStore) Reserve(ctx context.Context, in transfers.Transfer) (transfers.Transfer, bool, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -67,6 +85,9 @@ func (s *PostgresStore) Update(ctx context.Context, id, status, txnID string) er
 	var actor, previous string
 	if err = tx.QueryRow(ctx, `SELECT actor_user_id,status FROM wallet_purchases WHERE id=$1 FOR UPDATE`, id).Scan(&actor, &previous); err != nil {
 		return err
+	}
+	if !transfers.ValidStatusTransition(previous, status) {
+		return transfers.ErrInvalidStatusTransition
 	}
 	if _, err = tx.Exec(ctx, `UPDATE wallet_purchases SET status=$2,blnk_transaction_id=COALESCE(NULLIF($3,''),blnk_transaction_id),updated_at=now() WHERE id=$1`, id, status, txnID); err != nil {
 		return err

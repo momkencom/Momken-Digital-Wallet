@@ -6,36 +6,60 @@ import (
 	blnkgo "github.com/blnkfinance/blnk-go"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/ledger"
 	"math/big"
+	"sync"
 	"testing"
 )
 
 type fakeStore struct {
+	mu      sync.Mutex
+	locksMu sync.Mutex
+	locks   map[string]*sync.Mutex
 	row     Funding
 	exists  bool
 	updates int
 }
 
 func (s *fakeStore) Reserve(_ context.Context, f Funding) (Funding, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.exists {
 		return s.row, false, nil
 	}
-	s.row = f
-	s.exists = true
+	s.row, s.exists = f, true
 	return f, true, nil
 }
 func (s *fakeStore) Update(_ context.Context, id, status, txn string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.row.Status = status
-	s.row.BlnkTransactionID = txn
+	if txn != "" {
+		s.row.BlnkTransactionID = txn
+	}
 	s.updates++
 	return nil
 }
+func (s *fakeStore) LockFunding(_ context.Context, id string) (func(), error) {
+	s.locksMu.Lock()
+	if s.locks == nil {
+		s.locks = make(map[string]*sync.Mutex)
+	}
+	lock := s.locks[id]
+	if lock == nil {
+		lock = &sync.Mutex{}
+		s.locks[id] = lock
+	}
+	s.locksMu.Unlock()
+	lock.Lock()
+	return lock.Unlock, nil
+}
 
 type fakeLedger struct {
-	source    *blnkgo.LedgerBalance
-	txn       *blnkgo.Transaction
-	createErr error
-	request   ledger.TransactionRequest
-	creates   int
+	source       *blnkgo.LedgerBalance
+	txn          *blnkgo.Transaction
+	createErr    error
+	request      ledger.TransactionRequest
+	creates      int
+	createStatus string
 }
 
 func (l *fakeLedger) GetBalance(id string, _ bool) (*blnkgo.LedgerBalance, error) {
@@ -56,7 +80,11 @@ func (l *fakeLedger) CreateTransaction(r ledger.TransactionRequest) (*blnkgo.Tra
 	if l.createErr != nil {
 		return nil, l.createErr
 	}
-	return &blnkgo.Transaction{TransactionID: "txn_1", ParentTransaction: blnkgo.ParentTransaction{Status: "QUEUED", Reference: r.Reference}}, nil
+	status := l.createStatus
+	if status == "" {
+		status = "QUEUED"
+	}
+	return &blnkgo.Transaction{TransactionID: "txn_1", ParentTransaction: blnkgo.ParentTransaction{Status: blnkgo.PryTransactionStatus(status), Reference: r.Reference}}, nil
 }
 func (l *fakeLedger) GetTransactionByReference(string) (*blnkgo.Transaction, error) {
 	return l.txn, nil
@@ -131,10 +159,13 @@ func TestFundingRejectsDestinationOutsideDevelopmentLedger(t *testing.T) {
 	}
 }
 func TestFundingRejectsInsufficientOrZeroSyntheticSource(t *testing.T) {
-	s, _, l := setup()
+	s, store, l := setup()
 	l.source.Balance = big.NewInt(0)
 	if _, err := s.Fund(context.Background(), request()); !errors.Is(err, ErrDisabled) {
 		t.Fatalf("expected empty source rejection, got %v", err)
+	}
+	if store.row.Status != StatusRejected {
+		t.Fatalf("funding without available source must not remain initiating: %s", store.row.Status)
 	}
 }
 
@@ -169,5 +200,75 @@ func TestFundingRejectsSourceWithoutSyntheticMarker(t *testing.T) {
 	l.source.MetaData = blnkgo.MetaData{}
 	if _, err := s.Fund(context.Background(), request()); !errors.Is(err, ErrDisabled) {
 		t.Fatalf("expected source marker rejection, got %v", err)
+	}
+}
+
+func TestUnknownFundingOutcomeIsNeverPostedAgain(t *testing.T) {
+	s, _, l := setup()
+	l.createErr = errors.New("connection lost after request write")
+	if _, err := s.Fund(context.Background(), request()); !errors.Is(err, ErrUnknown) {
+		t.Fatalf("first funding attempt should be ambiguous, got %v", err)
+	}
+	if _, err := s.Fund(context.Background(), request()); !errors.Is(err, ErrUnknown) {
+		t.Fatalf("retry without ledger evidence must remain unknown, got %v", err)
+	}
+	if l.creates != 1 {
+		t.Fatalf("ambiguous funding must never be posted again; creates=%d", l.creates)
+	}
+}
+
+func TestConcurrentFundingWithSameKeyPostsOnlyOnce(t *testing.T) {
+	s, _, l := setup()
+	const callers = 8
+	start := make(chan struct{})
+	errs := make(chan error, callers)
+	var wg sync.WaitGroup
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, err := s.Fund(context.Background(), request())
+			errs <- err
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent funding failed: %v", err)
+		}
+	}
+	if l.creates != 1 {
+		t.Fatalf("same funding key must create one ledger transaction; creates=%d", l.creates)
+	}
+}
+
+func TestFundingReplayDoesNotRecheckDrainedSourceBalance(t *testing.T) {
+	s, _, l := setup()
+	first, err := s.Fund(context.Background(), request())
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.source.Balance = big.NewInt(0)
+	second, err := s.Fund(context.Background(), request())
+	if err != nil {
+		t.Fatalf("replaying an existing funding must not depend on current source balance: %v", err)
+	}
+	if second.ID != first.ID || l.creates != 1 {
+		t.Fatalf("unexpected replay: first=%+v second=%+v creates=%d", first, second, l.creates)
+	}
+}
+
+func TestFundingUnrecognizedLedgerStateRemainsUnknown(t *testing.T) {
+	s, store, l := setup()
+	l.createStatus = "UNRECOGNIZED"
+	got, err := s.Fund(context.Background(), request())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != StatusUnknown || store.row.Status != StatusUnknown {
+		t.Fatalf("unrecognized ledger state must remain ambiguous, got result=%s stored=%s", got.Status, store.row.Status)
 	}
 }

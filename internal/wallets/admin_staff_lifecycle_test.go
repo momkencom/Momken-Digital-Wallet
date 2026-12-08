@@ -159,3 +159,15 @@ func TestStaffRandomUserIDUsesCryptographicRandomness(t *testing.T) {
 		t.Fatalf("unexpected generated staff id: %q", id)
 	}
 }
+
+func TestStaffInvitationAcceptanceStartsPendingPhoneEnrollment(t *testing.T) {
+	service, _ := adminWalletAuth(t, "admin")
+	store := &staffLifecycleFake{}
+	handler := NewAdminStaffHandler(service, store)
+	req := httptest.NewRequest(http.MethodPost, "/v1/auth/accept-invitation", strings.NewReader(`{"token":"01234567890123456789012345678901","password":"strong-staff-password-123"}`))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, req)
+	if response.Code != http.StatusCreated || !strings.Contains(response.Body.String(), `"status":"pending_verification"`) {
+		t.Fatalf("staff must complete phone MFA enrollment before activation: %d %s", response.Code, response.Body.String())
+	}
+}

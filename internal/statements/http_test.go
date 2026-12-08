@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/auth"
 )
@@ -46,6 +47,11 @@ type statementAuthStore struct {
 }
 
 func (s *statementAuthStore) CreateUserWithSession(_ context.Context, u auth.User, ss auth.Session) (auth.User, error) {
+	if u.Role == "customer" {
+		verifiedAt := time.Now().UTC()
+		u.PhoneE164 = "+967777454765"
+		u.PhoneVerifiedAt = &verifiedAt
+	}
 	s.user = u
 	s.session = ss
 	return u, nil

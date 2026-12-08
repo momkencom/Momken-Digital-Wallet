@@ -82,6 +82,10 @@ func (h *MerchantHandler) current(w http.ResponseWriter, r *http.Request) (auth.
 		writeWalletJSON(w, 401, map[string]string{"error": "authentication required"})
 		return auth.User{}, false
 	}
+	if u.PhoneVerifiedAt == nil {
+		writeWalletJSON(w, 401, map[string]string{"error": "phone verification required"})
+		return auth.User{}, false
+	}
 	return u, true
 }
 func decodeMerchantJSON(w http.ResponseWriter, r *http.Request, dst any) bool {

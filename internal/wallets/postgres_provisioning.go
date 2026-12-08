@@ -583,7 +583,7 @@ func (s *PostgresProvisioningStore) AcceptAdminStaffInvitation(ctx context.Conte
 	if !canManage || (role == "admin" && !canElevate) {
 		return "", ErrStaffInvitationInvalid
 	}
-	if _, err = tx.Exec(ctx, `INSERT INTO wallet_users(id,email,password_hash,role,status,created_at) VALUES($1,$2,$3,$4,$$active$$,now())`, userID, email, passwordHash, role); err != nil {
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_users(id,email,password_hash,role,status,created_at) VALUES($1,$2,$3,$4,'pending_verification',now())`, userID, email, passwordHash, role); err != nil {
 		return "", ErrStaffInvitationEmailExists
 	}
 	if _, err = tx.Exec(ctx, `UPDATE wallet_staff_invitations SET accepted_at=now() WHERE token_hash=$1`, tokenHash); err != nil {

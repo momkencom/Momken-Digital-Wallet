@@ -4,18 +4,23 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"testing"
 	"time"
+
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/auth"
 )
 
 type fakeStore struct {
-	challenge    Challenge
-	createErr    error
-	verifyErr    error
-	verified     bool
-	verifiedHash string
-	failed       bool
-	unknown      bool
+	challenge           Challenge
+	verifiedChallengeID string
+	createErr           error
+	verifyErr           error
+	verified            bool
+	verifiedHash        string
+	verifiedPurpose     string
+	failed              bool
+	unknown             bool
 }
 
 func (s *fakeStore) CreateChallenge(_ context.Context, c Challenge) error {
@@ -40,11 +45,16 @@ func (s *fakeStore) MarkUnknown(_ context.Context, id, messageID string) error {
 	s.challenge.Status = StatusUnknown
 	return nil
 }
-func (s *fakeStore) VerifyChallenge(_ context.Context, userID, phone, codeHash string, now time.Time) error {
+func (s *fakeStore) VerifyChallenge(_ context.Context, challengeID, userID, phone, purpose, codeHash string, now time.Time) error {
+	s.verifiedChallengeID = challengeID
+	if challengeID == "" || challengeID != s.challenge.ID || (s.challenge.Purpose != "" && s.challenge.Purpose != purpose) {
+		return ErrInvalidCode
+	}
 	if s.verifyErr != nil {
 		return s.verifyErr
 	}
 	s.verifiedHash = codeHash
+	s.verifiedPurpose = purpose
 	s.verified = true
 	return nil
 }
@@ -121,7 +131,7 @@ func TestRequestOTPMarksDeliveryFailureAndDoesNotReturnCode(t *testing.T) {
 func TestVerifyOTPRejectsIncorrectCode(t *testing.T) {
 	store := &fakeStore{verifyErr: ErrInvalidCode}
 	svc := NewService(store, &fakeSender{}, []byte("0123456789abcdef0123456789abcdef"), nil)
-	if err := svc.Verify(context.Background(), "user-1", "712345678", "123456"); !errors.Is(err, ErrInvalidCode) {
+	if err := svc.Verify(context.Background(), store.challenge.ID, "user-1", "712345678", "123456"); !errors.Is(err, ErrInvalidCode) {
 		t.Fatalf("expected invalid code, got %v", err)
 	}
 }
@@ -129,7 +139,7 @@ func TestVerifyOTPRejectsIncorrectCode(t *testing.T) {
 func TestVerifyOTPRequiresSixDigits(t *testing.T) {
 	store := &fakeStore{}
 	svc := NewService(store, &fakeSender{}, []byte("0123456789abcdef0123456789abcdef"), nil)
-	if err := svc.Verify(context.Background(), "user-1", "712345678", "12345"); !errors.Is(err, ErrInvalidCode) {
+	if err := svc.Verify(context.Background(), "challenge-1", "user-1", "712345678", "12345"); !errors.Is(err, ErrInvalidCode) {
 		t.Fatalf("expected invalid code, got %v", err)
 	}
 	if store.verified {
@@ -138,14 +148,52 @@ func TestVerifyOTPRequiresSixDigits(t *testing.T) {
 }
 
 func TestVerifyPassesOnlyHMACToPersistence(t *testing.T) {
-	store := &fakeStore{}
+	store := &fakeStore{challenge: Challenge{ID: "challenge-1"}}
 	secret := []byte("0123456789abcdef0123456789abcdef")
 	svc := NewService(store, &fakeSender{}, secret, nil)
-	if err := svc.Verify(context.Background(), "user-1", "712345678", "654321"); err != nil {
+	if err := svc.Verify(context.Background(), "challenge-1", "user-1", "712345678", "654321"); err != nil {
 		t.Fatal(err)
 	}
 	if store.verifiedHash == "654321" || store.verifiedHash == "" {
 		t.Fatal("raw OTP must never reach persistence")
+	}
+}
+
+func TestRequestLoginCreatesPurposeBoundChallenge(t *testing.T) {
+	store := &fakeStore{}
+	sender := &fakeSender{messageID: "login-message"}
+	svc := NewService(store, sender, []byte("0123456789abcdef0123456789abcdef"), nil)
+	challenge, err := svc.RequestLogin(context.Background(), "user-1", "712345678")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if challenge.ChallengeID == "" || challenge.DeliveryStatus != StatusAccepted || store.challenge.Purpose != PurposeLogin {
+		t.Fatalf("login request did not create a login-purpose challenge: result=%+v stored=%+v", challenge, store.challenge)
+	}
+	if store.challenge.CodeHash == sender.code || store.challenge.CodeHash == "" {
+		t.Fatal("verification code must be persisted only as a purpose-bound HMAC")
+	}
+}
+
+func TestVerifyLoginBindsCodeToLoginPurposeAndChallengeID(t *testing.T) {
+	store := &fakeStore{challenge: Challenge{ID: "login-challenge", Purpose: PurposeLogin}}
+	svc := NewService(store, &fakeSender{}, []byte("0123456789abcdef0123456789abcdef"), nil)
+	if err := svc.VerifyLogin(context.Background(), "login-challenge", "user-1", "712345678", "123456"); err != nil {
+		t.Fatal(err)
+	}
+	if store.verifiedPurpose != PurposeLogin || store.verifiedChallengeID != "login-challenge" {
+		t.Fatalf("login verification was not bound to its challenge purpose: purpose=%q id=%q", store.verifiedPurpose, store.verifiedChallengeID)
+	}
+}
+
+func TestPhoneVerificationPurposeCannotBeUsedAsLoginPurpose(t *testing.T) {
+	store := &fakeStore{challenge: Challenge{ID: "phone-challenge", Purpose: PurposePhoneVerification}}
+	svc := NewService(store, &fakeSender{}, []byte("0123456789abcdef0123456789abcdef"), nil)
+	if err := svc.VerifyLogin(context.Background(), "phone-challenge", "user-1", "712345678", "123456"); !errors.Is(err, auth.ErrInvalidMFAChallenge) {
+		t.Fatalf("phone-verification challenge must not authenticate a login: %v", err)
+	}
+	if store.verified {
+		t.Fatal("wrong-purpose challenge must not be consumed")
 	}
 }
 
@@ -159,5 +207,64 @@ func TestRequestOTPKeepsAmbiguousProviderOutcomeVerifiable(t *testing.T) {
 	}
 	if !store.unknown || store.challenge.Status != StatusUnknown {
 		t.Fatal("ambiguous delivery must remain eligible for verification but be marked unknown")
+	}
+}
+
+func TestLoginVerificationRequiresExactChallengeID(t *testing.T) {
+	store := &fakeStore{challenge: Challenge{ID: "challenge-current", Purpose: PurposeLogin}}
+	svc := NewService(store, &fakeSender{}, []byte("0123456789abcdef0123456789abcdef"), nil)
+	if err := svc.VerifyLogin(context.Background(), "challenge-other", "user-1", "712345678", "123456"); !errors.Is(err, auth.ErrInvalidMFAChallenge) {
+		t.Fatalf("expected challenge mismatch rejection, got %v", err)
+	}
+	if store.verified {
+		t.Fatal("mismatched challenge must not be consumed")
+	}
+}
+
+func TestPasswordRecoveryOTPUsesDistinctPurposeAndChallenge(t *testing.T) {
+	store := &fakeStore{}
+	sender := &fakeSender{messageID: "recovery-message"}
+	service := NewService(store, sender, []byte("0123456789abcdef0123456789abcdef"), fixedClock{time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)})
+	challenge, err := service.RequestPasswordRecovery(context.Background(), "user-1", "712345678")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if challenge.ChallengeID == "" || store.challenge.Purpose != PurposePasswordRecovery {
+		t.Fatalf("password recovery must use a dedicated purpose: %+v %+v", challenge, store.challenge)
+	}
+	if err := service.VerifyPasswordRecovery(context.Background(), challenge.ChallengeID, "user-1", "712345678", sender.code); err != nil {
+		t.Fatal(err)
+	}
+	if store.verifiedPurpose != PurposePasswordRecovery || store.verifiedChallengeID != challenge.ChallengeID {
+		t.Fatalf("recovery OTP was not bound to the recovery challenge: purpose=%s id=%s", store.verifiedPurpose, store.verifiedChallengeID)
+	}
+}
+
+func TestLoginOTPCannotBeUsedForPasswordRecovery(t *testing.T) {
+	store := &fakeStore{challenge: Challenge{ID: "login-challenge", Purpose: PurposeLogin}}
+	service := NewService(store, &fakeSender{}, []byte("0123456789abcdef0123456789abcdef"), nil)
+	if err := service.VerifyPasswordRecovery(context.Background(), "login-challenge", "user-1", "712345678", "123456"); !errors.Is(err, auth.ErrInvalidMFAChallenge) {
+		t.Fatalf("login challenge must not reset a password: %v", err)
+	}
+	if store.verified {
+		t.Fatal("wrong-purpose challenge must not be consumed")
+	}
+}
+
+func TestRequestPreservesSafeProviderHTTPRejectionDetails(t *testing.T) {
+	store := &fakeStore{}
+	providerErr := &ProviderHTTPError{StatusCode: http.StatusForbidden, Code: "insufficient_scope"}
+	sender := &fakeSender{err: errors.Join(ErrProviderConfig, providerErr)}
+	svc := NewService(store, sender, []byte("0123456789abcdef0123456789abcdef"), nil)
+	_, err := svc.Request(context.Background(), "user-1", "712345678")
+	var got *ProviderHTTPError
+	if !errors.As(err, &got) {
+		t.Fatalf("expected provider rejection details to survive service mapping, got %v", err)
+	}
+	if got.StatusCode != http.StatusForbidden || got.Code != "insufficient_scope" {
+		t.Fatalf("unexpected provider rejection details: %+v", got)
+	}
+	if !errors.Is(err, ErrDeliveryUnavailable) || !store.failed {
+		t.Fatalf("delivery failure must remain classified and challenge marked failed: err=%v failed=%t", err, store.failed)
 	}
 }

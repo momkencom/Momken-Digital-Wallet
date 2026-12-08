@@ -71,6 +71,10 @@ func (h *ProvisioningHandler) currentUser(w http.ResponseWriter, r *http.Request
 		writeProvisioningError(w, auth.ErrUnauthenticated)
 		return auth.User{}, false
 	}
+	if (user.Role == "customer" || user.Role == "merchant") && user.PhoneVerifiedAt == nil {
+		writeWalletJSON(w, http.StatusUnauthorized, map[string]string{"error": "phone verification required"})
+		return auth.User{}, false
+	}
 	return user, true
 }
 

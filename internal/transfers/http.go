@@ -350,6 +350,10 @@ func (h *Handler) currentUser(w http.ResponseWriter, r *http.Request) (auth.User
 		writeTransferJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
 		return auth.User{}, false
 	}
+	if user.Role == "customer" && user.PhoneVerifiedAt == nil {
+		writeTransferJSON(w, http.StatusUnauthorized, map[string]string{"error": "phone verification required"})
+		return auth.User{}, false
+	}
 	return user, true
 }
 

@@ -34,7 +34,13 @@ func adminWalletAuth(t *testing.T, role string) (*auth.Service, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store.users[result.User.ID] = auth.User{ID: result.User.ID, Email: result.User.Email, Role: role, Status: "active"}
+	user := auth.User{ID: result.User.ID, Email: result.User.Email, Role: role, Status: "active"}
+	if role == "customer" || role == "merchant" {
+		verifiedAt := time.Now().UTC()
+		user.PhoneE164 = "+967777454765"
+		user.PhoneVerifiedAt = &verifiedAt
+	}
+	store.users[result.User.ID] = user
 	return service, result.Token
 }
 

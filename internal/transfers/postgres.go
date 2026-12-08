@@ -13,6 +13,28 @@ type PostgresStore struct{ pool *pgxpool.Pool }
 
 func NewPostgresStore(pool *pgxpool.Pool) *PostgresStore { return &PostgresStore{pool: pool} }
 
+// LockTransfer serializes every ledger side effect for one transfer across all
+// API instances. A session advisory lock is automatically released if the
+// process or database connection dies, and requires no schema migration.
+func (s *PostgresStore) LockTransfer(ctx context.Context, id string) (func(), error) {
+	// Use a dedicated connection: the lock must outlive individual queries,
+	// while ordinary store methods continue using the pool. This also avoids
+	// deadlocking a pool configured with only one connection.
+	conn, err := pgx.ConnectConfig(ctx, s.pool.Config().ConnConfig.Copy())
+	if err != nil {
+		return nil, err
+	}
+	const lockKey = "momken-wallet-transfer:"
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtextextended($1, 0))`, lockKey+id); err != nil {
+		_ = conn.Close(context.Background())
+		return nil, err
+	}
+	return func() {
+		_, _ = conn.Exec(context.Background(), `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, lockKey+id)
+		_ = conn.Close(context.Background())
+	}, nil
+}
+
 func (s *PostgresStore) Reserve(ctx context.Context, in Transfer) (Transfer, bool, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -70,6 +92,9 @@ func (s *PostgresStore) Update(ctx context.Context, id, status, txnID string) er
 	var actorID, previousStatus string
 	if err := tx.QueryRow(ctx, `SELECT actor_id,status FROM wallet_transfers WHERE id=$1 FOR UPDATE`, id).Scan(&actorID, &previousStatus); err != nil {
 		return err
+	}
+	if !ValidStatusTransition(previousStatus, status) {
+		return ErrInvalidStatusTransition
 	}
 	if _, err := tx.Exec(ctx, `UPDATE wallet_transfers SET status=$2, blnk_transaction_id=COALESCE(NULLIF($3,''),blnk_transaction_id), updated_at=now() WHERE id=$1`, id, status, txnID); err != nil {
 		return err
@@ -163,7 +188,7 @@ func (s *PostgresStore) ListReconciliation(ctx context.Context, limit int) ([]Tr
 	if limit < 1 || limit > 100 {
 		return nil, errors.New("invalid reconciliation limit")
 	}
-	rows, err := s.pool.Query(ctx, `SELECT id,reference,status,COALESCE(blnk_transaction_id,''),created_at FROM wallet_transfers WHERE status IN ('initiating','pending','unknown') ORDER BY created_at ASC,id ASC LIMIT $1`, limit)
+	rows, err := s.pool.Query(ctx, `SELECT id,reference,status,COALESCE(blnk_transaction_id,''),created_at,precise_amount::text,amount_precision,currency,source_balance_id,destination_balance_id FROM wallet_transfers WHERE status IN ('initiating','pending','unknown') ORDER BY created_at ASC,id ASC LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -171,7 +196,7 @@ func (s *PostgresStore) ListReconciliation(ctx context.Context, limit int) ([]Tr
 	items := make([]Transfer, 0, limit)
 	for rows.Next() {
 		var item Transfer
-		if err := rows.Scan(&item.ID, &item.Reference, &item.Status, &item.BlnkTransactionID, &item.CreatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.Reference, &item.Status, &item.BlnkTransactionID, &item.CreatedAt, &item.Amount, &item.Precision, &item.Currency, &item.SourceBalanceID, &item.DestinationBalanceID); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -180,7 +205,7 @@ func (s *PostgresStore) ListReconciliation(ctx context.Context, limit int) ([]Tr
 }
 func (s *PostgresStore) GetReconciliation(ctx context.Context, id string) (Transfer, bool, error) {
 	var item Transfer
-	err := s.pool.QueryRow(ctx, `SELECT id,reference,status,COALESCE(blnk_transaction_id,''),created_at FROM wallet_transfers WHERE id=$1`, id).Scan(&item.ID, &item.Reference, &item.Status, &item.BlnkTransactionID, &item.CreatedAt)
+	err := s.pool.QueryRow(ctx, `SELECT id,reference,status,COALESCE(blnk_transaction_id,''),created_at,precise_amount::text,amount_precision,currency,source_balance_id,destination_balance_id FROM wallet_transfers WHERE id=$1`, id).Scan(&item.ID, &item.Reference, &item.Status, &item.BlnkTransactionID, &item.CreatedAt, &item.Amount, &item.Precision, &item.Currency, &item.SourceBalanceID, &item.DestinationBalanceID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Transfer{}, false, nil
 	}

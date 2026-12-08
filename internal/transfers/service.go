@@ -66,6 +66,7 @@ type Transfer struct {
 type Store interface {
 	Reserve(context.Context, Transfer) (Transfer, bool, error)
 	Update(context.Context, string, string, string) error
+	LockTransfer(context.Context, string) (func(), error)
 }
 
 type Ledger interface {
@@ -148,6 +149,18 @@ func (s *Service) Transfer(ctx context.Context, req Request) (Transfer, error) {
 	if err != nil {
 		return Transfer{}, fmt.Errorf("reserve transfer: %w", err)
 	}
+	unlock, err := s.store.LockTransfer(ctx, reserved.ID)
+	if err != nil {
+		return Transfer{}, fmt.Errorf("lock transfer operation: %w", err)
+	}
+	defer unlock()
+	// Re-read after acquiring the per-transfer lock. Reserve is idempotent and
+	// returns the latest durable row without creating a second transfer.
+	reserved, _, err = s.store.Reserve(ctx, candidate)
+	if err != nil {
+		return Transfer{}, fmt.Errorf("reload reserved transfer: %w", err)
+	}
+	created = created && reserved.Status == StatusInitiating
 	if reserved.RequestFingerprint != fingerprint {
 		return Transfer{}, ErrIdempotencyConflict
 	}
@@ -155,14 +168,33 @@ func (s *Service) Transfer(ctx context.Context, req Request) (Transfer, error) {
 		switch reserved.Status {
 		case StatusPending, StatusApplied, StatusRejected:
 			return reserved, nil
-		case StatusInitiating, StatusUnknown:
+		case StatusInitiating:
+			txn, lookupErr := s.ledger.GetTransactionByReference(reserved.Reference)
+			if lookupErr != nil {
+				return unknownTransfer(reserved), fmt.Errorf("%w: %v", ErrOutcomeUnknown, lookupErr)
+			}
+			if txn == nil {
+				// The reservation exists but no ledger transaction does. Since this
+				// caller owns the transfer lock, it can safely become the creator;
+				// the original reserver will observe the durable result afterwards.
+				created = true
+				break
+			}
+			if strings.EqualFold(string(txn.Status), "INFLIGHT") {
+				return s.commitHeldTransfer(ctx, reserved, txn)
+			}
+			if strings.EqualFold(string(txn.Status), "QUEUED") {
+				_ = s.store.Update(ctx, reserved.ID, StatusUnknown, txn.TransactionID)
+				return unknownTransfer(reserved), ErrOutcomeUnknown
+			}
+			return s.persistLedgerResult(ctx, reserved, txn)
+		case StatusUnknown:
 			committed, commitLookupErr := s.ledger.GetTransactionByReference(reserved.Reference + "_commit")
 			if commitLookupErr == nil && committed != nil && strings.EqualFold(string(committed.Status), "APPLIED") {
 				return s.persistLedgerResult(ctx, reserved, committed)
 			}
 			txn, lookupErr := s.ledger.GetTransactionByReference(reserved.Reference)
 			if lookupErr != nil || txn == nil {
-				_ = s.store.Update(ctx, reserved.ID, StatusUnknown, "")
 				return unknownTransfer(reserved), fmt.Errorf("%w: %v", ErrOutcomeUnknown, lookupErr)
 			}
 			if strings.EqualFold(string(txn.Status), "INFLIGHT") {

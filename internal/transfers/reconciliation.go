@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/big"
 	"strings"
 
 	blnkgo "github.com/blnkfinance/blnk-go"
@@ -65,10 +66,46 @@ func (s *ReconciliationService) Reconcile(ctx context.Context, id string) (Trans
 	if status != StatusApplied && status != StatusRejected && status != StatusPending {
 		return item, nil
 	}
+	if err := validateReconciliationTransaction(item, txn); err != nil {
+		return Transfer{}, fmt.Errorf("ledger transaction does not match reserved transfer: %w", err)
+	}
 	item.Status = status
 	item.BlnkTransactionID = txn.TransactionID
 	if err := s.store.SaveReconciled(ctx, item); err != nil {
 		return Transfer{}, fmt.Errorf("persist reconciled transfer: %w", err)
 	}
 	return item, nil
+}
+
+func validateReconciliationTransaction(item Transfer, txn *blnkgo.Transaction) error {
+	if txn == nil {
+		return errors.New("empty ledger transaction")
+	}
+	if txn.Reference != item.Reference && txn.Reference != item.Reference+"_commit" {
+		return errors.New("reference mismatch")
+	}
+	if strings.TrimSpace(txn.TransactionID) == "" {
+		return errors.New("transaction ID is missing")
+	}
+	amount := txn.PreciseAmount
+	if amount == nil && strings.TrimSpace(txn.AmountString) != "" {
+		amount, _ = new(big.Int).SetString(strings.TrimSpace(txn.AmountString), 10)
+	}
+	expectedAmount, ok := new(big.Int).SetString(strings.TrimSpace(item.Amount), 10)
+	if !ok || amount == nil || amount.Cmp(expectedAmount) != 0 {
+		return errors.New("precise amount mismatch")
+	}
+	if txn.Precision != item.Precision {
+		return errors.New("precision mismatch")
+	}
+	if !strings.EqualFold(strings.TrimSpace(txn.Currency), strings.TrimSpace(item.Currency)) {
+		return errors.New("currency mismatch")
+	}
+	if txn.Source != item.SourceBalanceID {
+		return errors.New("source balance mismatch")
+	}
+	if txn.Destination != item.DestinationBalanceID {
+		return errors.New("destination balance mismatch")
+	}
+	return nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math/big"
+	"sync"
 	"testing"
 
 	blnkgo "github.com/blnkfinance/blnk-go"
@@ -11,12 +12,17 @@ import (
 )
 
 type fakeStore struct {
+	mu       sync.Mutex
+	locksMu  sync.Mutex
+	locks    map[string]*sync.Mutex
 	transfer Transfer
 	exists   bool
 	updates  int
 }
 
 func (s *fakeStore) Reserve(_ context.Context, in Transfer) (Transfer, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.exists {
 		return s.transfer, false, nil
 	}
@@ -24,9 +30,28 @@ func (s *fakeStore) Reserve(_ context.Context, in Transfer) (Transfer, bool, err
 	return in, true, nil
 }
 func (s *fakeStore) Update(_ context.Context, id, status, txnID string) error {
-	s.transfer.Status, s.transfer.BlnkTransactionID = status, txnID
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.transfer.Status = status
+	if txnID != "" {
+		s.transfer.BlnkTransactionID = txnID
+	}
 	s.updates++
 	return nil
+}
+func (s *fakeStore) LockTransfer(_ context.Context, id string) (func(), error) {
+	s.locksMu.Lock()
+	if s.locks == nil {
+		s.locks = make(map[string]*sync.Mutex)
+	}
+	lock := s.locks[id]
+	if lock == nil {
+		lock = &sync.Mutex{}
+		s.locks[id] = lock
+	}
+	s.locksMu.Unlock()
+	lock.Lock()
+	return lock.Unlock, nil
 }
 
 type fakeLedger struct {
@@ -308,5 +333,49 @@ func TestTransferRejectsAmountOutsideApprovedPolicyBounds(t *testing.T) {
 	service := NewService(&fakeStore{}, &fakeLedger{}, fakeAuthorizer{source: "bln-a", destination: "bln-b"}, fakePolicies{policy: Policy{Version: 2, Currency: "YER", Precision: 2, MinAmount: big.NewInt(10), MaxAmount: big.NewInt(100), RoundingMode: "reject"}})
 	if _, err := service.Transfer(context.Background(), validRequest()); !errors.Is(err, ErrInvalidTransfer) {
 		t.Fatalf("expected amount bounds rejection, got %v", err)
+	}
+}
+
+func TestConcurrentSameIdempotencyKeyCreatesAndCommitsOnlyOnce(t *testing.T) {
+	store := &fakeStore{}
+	ledgerClient := &fakeLedger{}
+	service := newTestService(store, ledgerClient, fakeAuthorizer{source: "bln-a", destination: "bln-b"})
+	const callers = 8
+	start := make(chan struct{})
+	results := make(chan Transfer, callers)
+	errs := make(chan error, callers)
+	var wg sync.WaitGroup
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			got, err := service.Transfer(context.Background(), validRequest())
+			results <- got
+			errs <- err
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(results)
+	close(errs)
+	var transferID string
+	for got := range results {
+		if got.Status != StatusApplied {
+			t.Fatalf("concurrent replay returned non-final transfer: %+v", got)
+		}
+		if transferID == "" {
+			transferID = got.ID
+		} else if got.ID != transferID {
+			t.Fatalf("idempotency key produced multiple transfer IDs: %q and %q", transferID, got.ID)
+		}
+	}
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent transfer failed: %v", err)
+		}
+	}
+	if ledgerClient.created != 1 || ledgerClient.commitCalls != 1 {
+		t.Fatalf("same idempotency key must produce one ledger create and commit; creates=%d commits=%d", ledgerClient.created, ledgerClient.commitCalls)
 	}
 }

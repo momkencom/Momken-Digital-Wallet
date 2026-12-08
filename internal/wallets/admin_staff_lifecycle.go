@@ -204,7 +204,7 @@ func (h *AdminStaffHandler) acceptInvitation(w http.ResponseWriter, r *http.Requ
 		writeWalletJSON(w, http.StatusInternalServerError, map[string]string{"error": "invitation could not be accepted"})
 		return
 	}
-	writeWalletJSON(w, http.StatusCreated, map[string]string{"staff_id": id, "status": "active"})
+	writeWalletJSON(w, http.StatusCreated, map[string]string{"staff_id": id, "status": "pending_verification"})
 }
 
 func (h *AdminStaffHandler) changeStatus(w http.ResponseWriter, r *http.Request) {

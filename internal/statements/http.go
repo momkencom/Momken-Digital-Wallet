@@ -49,6 +49,10 @@ func (h *Handler) balances(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusForbidden, map[string]string{"error": "customer account required"})
 		return
 	}
+	if user.PhoneVerifiedAt == nil {
+		write(w, http.StatusUnauthorized, map[string]string{"error": "phone verification required"})
+		return
+	}
 	if h.service == nil {
 		write(w, http.StatusServiceUnavailable, map[string]string{"error": "wallet balances unavailable"})
 		return
@@ -102,6 +106,9 @@ func (h *Handler) statement(w http.ResponseWriter, r *http.Request) {
 		user = authorizedUser
 	} else if user.Role != "customer" {
 		write(w, http.StatusForbidden, map[string]string{"error": "customer account required"})
+		return
+	} else if user.PhoneVerifiedAt == nil {
+		write(w, http.StatusUnauthorized, map[string]string{"error": "phone verification required"})
 		return
 	}
 	if h.service == nil {

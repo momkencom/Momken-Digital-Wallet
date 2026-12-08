@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strings"
+	"time"
 )
 
 type contextKey string
@@ -27,13 +29,38 @@ func NewHandler(service *Service) http.Handler {
 	mux.HandleFunc("POST /v1/auth/login", h.login)
 	mux.HandleFunc("POST /v1/auth/refresh", h.refresh)
 	mux.HandleFunc("POST /v1/auth/change-password", h.changePassword)
+	mux.HandleFunc("POST /v1/auth/password/recovery/request", h.requestPasswordRecovery)
+	mux.HandleFunc("POST /v1/auth/password/recovery/complete", h.completePasswordRecovery)
 	mux.HandleFunc("GET /v1/auth/me", h.me)
 	mux.HandleFunc("PATCH /v1/auth/me", h.updateMe)
 	mux.HandleFunc("POST /v1/auth/me/alternate-number", h.setAlternateNumber)
+	mux.HandleFunc("GET /v1/auth/sessions", h.listSessions)
+	mux.HandleFunc("DELETE /v1/auth/sessions/{sessionID}", h.revokeSession)
+	mux.HandleFunc("POST /v1/auth/sessions/revoke-others", h.revokeOtherSessions)
 	mux.HandleFunc("POST /v1/auth/logout", h.logout)
+	mux.HandleFunc("POST /v1/auth/logout-all", h.logoutAll)
 	return mux
 }
+func requestWithSessionMetadata(r *http.Request) *http.Request {
+	ua := r.UserAgent()
+	if len(ua) > 512 {
+		ua = ua[:512]
+	}
+	ip := ""
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		ip = host
+	} else if net.ParseIP(r.RemoteAddr) != nil {
+		ip = r.RemoteAddr
+	}
+	if len(ip) > 64 {
+		ip = ""
+	}
+	metadata := SessionMetadata{UserAgent: ua, IPAddress: ip}
+	return r.WithContext(context.WithValue(r.Context(), sessionMetadataContextKey{}, metadata))
+}
+
 func (h *Handler) register(w http.ResponseWriter, r *http.Request) {
+	r = requestWithSessionMetadata(r)
 	var req registrationRequest
 	if !decodeRegistrationRequest(w, r, &req) {
 		return
@@ -52,6 +79,7 @@ func (h *Handler) register(w http.ResponseWriter, r *http.Request) {
 	writeAuthJSON(w, http.StatusCreated, result)
 }
 func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
+	r = requestWithSessionMetadata(r)
 	var req credentials
 	if !decodeCredentials(w, r, &req) {
 		return
@@ -67,6 +95,26 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		writeAuthError(w, err)
 		return
 	}
+	if result.MFAEnrollmentRequired {
+		writeAuthJSON(w, http.StatusAccepted, map[string]any{
+			"mfa_enrollment_required": true,
+			"access_token":            result.Token,
+			"token_type":              result.TokenType,
+			"expires_at":              result.ExpiresAt,
+			"user":                    result.User,
+		})
+		return
+	}
+	if result.MFARequired {
+		writeAuthJSON(w, http.StatusAccepted, map[string]any{
+			"mfa_required":    true,
+			"challenge_id":    result.ChallengeID,
+			"delivery_status": result.DeliveryStatus,
+			"otp_expires_at":  result.OTPExpiresAt,
+			"resend_after":    result.ResendAfter,
+		})
+		return
+	}
 	writeAuthJSON(w, http.StatusOK, result)
 }
 
@@ -75,6 +123,7 @@ type refreshRequest struct {
 }
 
 func (h *Handler) refresh(w http.ResponseWriter, r *http.Request) {
+	r = requestWithSessionMetadata(r)
 	var req refreshRequest
 	if !decodeRefreshRequest(w, r, &req) {
 		return
@@ -100,6 +149,69 @@ func decodeRefreshRequest(w http.ResponseWriter, r *http.Request, dst *refreshRe
 		return false
 	}
 	return true
+}
+
+type passwordRecoveryRequest struct {
+	Phone string `json:"phone"`
+}
+type completePasswordRecoveryRequest struct {
+	Phone       string `json:"phone"`
+	ChallengeID string `json:"challenge_id"`
+	Code        string `json:"code"`
+	NewPassword string `json:"new_password"`
+}
+
+func (h *Handler) requestPasswordRecovery(w http.ResponseWriter, r *http.Request) {
+	var req passwordRecoveryRequest
+	if !decodeAuthJSON(w, r, &req, 8<<10) || strings.TrimSpace(req.Phone) == "" || len(req.Phone) > 32 {
+		writeAuthJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
+		return
+	}
+	challenge, err := h.service.RequestPasswordRecovery(r.Context(), req.Phone)
+	if errors.Is(err, ErrInvalidInput) {
+		writeAuthJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
+		return
+	}
+	// Keep the response shape and status identical for existing and unknown accounts.
+	// A synthetic challenge ID prevents account enumeration through response fields.
+	if challenge.ChallengeID == "" {
+		challenge.ChallengeID, err = randomToken(24)
+		if err != nil {
+			writeAuthJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "recovery service temporarily unavailable"})
+			return
+		}
+		challenge.ExpiresAt = time.Now().UTC().Add(5 * time.Minute)
+	}
+	writeAuthJSON(w, http.StatusAccepted, map[string]any{
+		"challenge_id": challenge.ChallengeID,
+		"expires_at":   challenge.ExpiresAt,
+		"message":      "If the account is eligible, a verification code has been sent.",
+	})
+}
+
+func (h *Handler) completePasswordRecovery(w http.ResponseWriter, r *http.Request) {
+	var req completePasswordRecoveryRequest
+	if !decodeAuthJSON(w, r, &req, 8<<10) || strings.TrimSpace(req.Phone) == "" || len(req.Phone) > 32 ||
+		strings.TrimSpace(req.ChallengeID) == "" || len(req.ChallengeID) > 128 || len(req.Code) != 6 ||
+		len(req.NewPassword) < 12 || len(req.NewPassword) > 128 {
+		writeAuthJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
+		return
+	}
+	if err := h.service.CompletePasswordRecovery(r.Context(), req.ChallengeID, req.Phone, req.Code, req.NewPassword); err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	writeAuthJSON(w, http.StatusOK, map[string]string{"status": "password_reset"})
+}
+
+func decodeAuthJSON(w http.ResponseWriter, r *http.Request, dst any, maxBytes int64) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(dst); err != nil {
+		return false
+	}
+	return errors.Is(decoder.Decode(&struct{}{}), io.EOF)
 }
 
 type changePasswordRequest struct {
@@ -230,6 +342,44 @@ func decodeUpdateMeRequest(w http.ResponseWriter, r *http.Request, dst *updateMe
 	return true
 }
 
+func (h *Handler) listSessions(w http.ResponseWriter, r *http.Request) {
+	token, ok := bearerToken(r)
+	if !ok {
+		writeAuthError(w, ErrUnauthenticated)
+		return
+	}
+	sessions, err := h.service.ListSessions(r.Context(), token)
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	writeAuthJSON(w, http.StatusOK, map[string]any{"sessions": sessions})
+}
+func (h *Handler) revokeSession(w http.ResponseWriter, r *http.Request) {
+	token, ok := bearerToken(r)
+	if !ok {
+		writeAuthError(w, ErrUnauthenticated)
+		return
+	}
+	if err := h.service.RevokeSession(r.Context(), token, r.PathValue("sessionID")); err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+func (h *Handler) revokeOtherSessions(w http.ResponseWriter, r *http.Request) {
+	token, ok := bearerToken(r)
+	if !ok {
+		writeAuthError(w, ErrUnauthenticated)
+		return
+	}
+	count, err := h.service.RevokeOtherSessions(r.Context(), token)
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	writeAuthJSON(w, http.StatusOK, map[string]int64{"revoked_count": count})
+}
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	token, ok := bearerToken(r)
 	if !ok {
@@ -237,6 +387,18 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.service.Logout(r.Context(), token); err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+func (h *Handler) logoutAll(w http.ResponseWriter, r *http.Request) {
+	token, ok := bearerToken(r)
+	if !ok {
+		writeAuthError(w, ErrUnauthenticated)
+		return
+	}
+	if err := h.service.LogoutAll(r.Context(), token); err != nil {
 		writeAuthError(w, err)
 		return
 	}
@@ -289,6 +451,13 @@ func writeAuthError(w http.ResponseWriter, err error) {
 		writeAuthJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
 	case errors.Is(err, ErrInvalidCredentials), errors.Is(err, ErrUnauthenticated):
 		writeAuthJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid credentials"})
+	case errors.Is(err, ErrInvalidMFAChallenge):
+		writeAuthJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid credentials"})
+	case errors.Is(err, ErrMFARateLimited):
+		w.Header().Set("Retry-After", "60")
+		writeAuthJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many verification attempts"})
+	case errors.Is(err, ErrMFAUnavailable):
+		writeAuthJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "phone verification is temporarily unavailable"})
 	case errors.Is(err, ErrAlternateNumberAlreadySet), errors.Is(err, ErrAlternateNumberTaken):
 		writeAuthJSON(w, http.StatusConflict, map[string]string{"error": "alternate number unavailable or immutable"})
 	case errors.Is(err, ErrEmailAlreadyRegistered), errors.Is(err, ErrPhoneAlreadyRegistered):

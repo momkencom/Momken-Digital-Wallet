@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/auth"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/recipients"
@@ -18,6 +19,11 @@ type transferAuthStore struct {
 }
 
 func (s *transferAuthStore) CreateUserWithSession(_ context.Context, u auth.User, session auth.Session) (auth.User, error) {
+	if u.Role == "customer" {
+		verifiedAt := time.Now().UTC()
+		u.PhoneE164 = "+967777454765"
+		u.PhoneVerifiedAt = &verifiedAt
+	}
 	s.user = u
 	s.session = session
 	return u, nil

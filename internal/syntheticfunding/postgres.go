@@ -3,6 +3,7 @@ package syntheticfunding
 import (
 	"context"
 	"errors"
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/transfers"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -10,6 +11,24 @@ import (
 type PostgresStore struct{ pool *pgxpool.Pool }
 
 func NewPostgresStore(pool *pgxpool.Pool) *PostgresStore { return &PostgresStore{pool: pool} }
+
+// LockFunding serializes all ledger writes for one synthetic funding record
+// across API instances. The session lock is released automatically on disconnect.
+func (s *PostgresStore) LockFunding(ctx context.Context, id string) (func(), error) {
+	conn, err := pgx.ConnectConfig(ctx, s.pool.Config().ConnConfig.Copy())
+	if err != nil {
+		return nil, err
+	}
+	const lockKey = "momken-synthetic-funding:"
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtextextended($1, 0))`, lockKey+id); err != nil {
+		_ = conn.Close(context.Background())
+		return nil, err
+	}
+	return func() {
+		_, _ = conn.Exec(context.Background(), `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, lockKey+id)
+		_ = conn.Close(context.Background())
+	}, nil
+}
 func (s *PostgresStore) Reserve(ctx context.Context, in Funding) (Funding, bool, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -45,13 +64,21 @@ func (s *PostgresStore) Update(ctx context.Context, id, status, txnID string) er
 		return err
 	}
 	defer tx.Rollback(ctx)
-	var actor string
-	err = tx.QueryRow(ctx, `UPDATE wallet_synthetic_fundings SET status=$2,blnk_transaction_id=NULLIF($3,''),updated_at=now() WHERE id=$1 RETURNING actor_user_id`, id, status, txnID).Scan(&actor)
+	var actor, previous string
+	err = tx.QueryRow(ctx, `SELECT actor_user_id,status FROM wallet_synthetic_fundings WHERE id=$1 FOR UPDATE`, id).Scan(&actor, &previous)
 	if err != nil {
 		return err
 	}
-	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id) VALUES($1,$2,'synthetic_funding',$3)`, actor, "wallet.synthetic_funding."+status, id); err != nil {
+	if !transfers.ValidStatusTransition(previous, status) {
+		return transfers.ErrInvalidStatusTransition
+	}
+	if _, err = tx.Exec(ctx, `UPDATE wallet_synthetic_fundings SET status=$2,blnk_transaction_id=COALESCE(NULLIF($3,''),blnk_transaction_id),updated_at=now() WHERE id=$1`, id, status, txnID); err != nil {
 		return err
+	}
+	if previous != status {
+		if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id) VALUES($1,$2,'synthetic_funding',$3)`, actor, "wallet.synthetic_funding."+status, id); err != nil {
+			return err
+		}
 	}
 	return tx.Commit(ctx)
 }

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"net/mail"
 	"strconv"
 	"strings"
@@ -28,17 +29,19 @@ var (
 	ErrInvalidInput              = errors.New("invalid authentication input")
 	ErrAlternateNumberTaken      = errors.New("alternate number is already in use")
 	ErrAlternateNumberAlreadySet = errors.New("alternate number cannot be changed")
+	ErrMFAUnavailable            = errors.New("phone second factor is unavailable")
+	ErrMFARateLimited            = errors.New("phone second factor rate limited")
+	ErrInvalidMFAChallenge       = errors.New("invalid or expired phone MFA challenge")
 )
 
 const (
-	sessionTTL         = 12 * time.Hour
-	phoneOTPSessionTTL = 5 * time.Minute
-	refreshSessionTTL  = 30 * 24 * time.Hour
-	argonMemory        = 19 * 1024
-	argonIterations    = 2
-	argonParallelism   = 1
-	argonSaltLength    = 16
-	argonKeyLength     = 32
+	sessionTTL        = 15 * time.Minute
+	refreshSessionTTL = 30 * 24 * time.Hour
+	argonMemory       = 19 * 1024
+	argonIterations   = 2
+	argonParallelism  = 1
+	argonSaltLength   = 16
+	argonKeyLength    = 32
 )
 
 type User struct {
@@ -62,6 +65,9 @@ type Session struct {
 	ExpiresAt        time.Time
 	RefreshExpiresAt time.Time
 	RevokedAt        *time.Time
+	CreatedAt        time.Time
+	UserAgent        string
+	IPAddress        string
 }
 type Store interface {
 	CreateUserWithSession(context.Context, User, Session) (User, error)
@@ -83,6 +89,76 @@ type AlternateNumberStore interface {
 type PasswordStore interface {
 	ChangePasswordAndRevokeSessions(context.Context, string, string, string) error
 }
+type SessionManagementStore interface {
+	ActiveSessionsByUser(context.Context, string) ([]Session, error)
+	RevokeOwnedSession(context.Context, string, string) error
+}
+type NewDeviceNotifier interface {
+	NotifyNewDevice(context.Context, User, SessionMetadata, string) error
+}
+type sessionMetadataContextKey struct{}
+type SessionMetadata struct {
+	UserAgent string
+	IPAddress string
+}
+
+func WithSessionMetadata(ctx context.Context, userAgent, remoteAddr string) context.Context {
+	if len(userAgent) > 512 {
+		userAgent = userAgent[:512]
+	}
+	ip := ""
+	if host, _, err := net.SplitHostPort(remoteAddr); err == nil {
+		ip = host
+	} else if net.ParseIP(remoteAddr) != nil {
+		ip = remoteAddr
+	}
+	if len(ip) > 64 {
+		ip = ""
+	}
+	return context.WithValue(ctx, sessionMetadataContextKey{}, SessionMetadata{UserAgent: userAgent, IPAddress: ip})
+}
+
+func withSessionMetadata(ctx context.Context, session *Session) {
+	if v, ok := ctx.Value(sessionMetadataContextKey{}).(SessionMetadata); ok {
+		session.UserAgent = v.UserAgent
+		session.IPAddress = v.IPAddress
+	}
+}
+
+type SessionInfo struct {
+	ID        string    `json:"session_id"`
+	ExpiresAt time.Time `json:"expires_at"`
+	CreatedAt time.Time `json:"created_at"`
+	Current   bool      `json:"current"`
+	UserAgent string    `json:"user_agent,omitempty"`
+	IPAddress string    `json:"ip_address,omitempty"`
+}
+type SessionRevocationStore interface {
+	RevokeAllSessionsWithAudit(context.Context, string) error
+}
+type OtherSessionRevocationStore interface {
+	RevokeOtherSessionsWithAudit(context.Context, string, string) (int64, error)
+}
+type KnownDeviceStore interface {
+	HasKnownDevice(context.Context, string, string) (bool, error)
+}
+type PhoneLoginChallenge struct {
+	ChallengeID    string
+	DeliveryStatus string
+	ExpiresAt      time.Time
+	ResendAfter    time.Time
+}
+type PhoneLoginChallengeIssuer interface {
+	RequestLogin(context.Context, string, string) (PhoneLoginChallenge, error)
+	VerifyLogin(context.Context, string, string, string, string) error
+}
+type PasswordRecoveryChallengeIssuer interface {
+	RequestPasswordRecovery(context.Context, string, string) (PhoneLoginChallenge, error)
+	VerifyPasswordRecovery(context.Context, string, string, string, string) error
+}
+type PasswordResetStore interface {
+	ResetPasswordAndRevokeSessions(context.Context, string, string, string) error
+}
 type RefreshStore interface {
 	SessionByRefreshTokenHash(context.Context, string) (Session, error)
 	RotateSessionWithAudit(context.Context, string, Session, string) error
@@ -94,16 +170,26 @@ type systemClock struct{}
 func (systemClock) Now() time.Time { return time.Now().UTC() }
 
 type Result struct {
-	User             User      `json:"user"`
-	Token            string    `json:"access_token"`
-	TokenType        string    `json:"token_type"`
-	ExpiresAt        time.Time `json:"expires_at"`
-	RefreshToken     string    `json:"refresh_token"`
-	RefreshExpiresAt time.Time `json:"refresh_expires_at"`
+	User                  User      `json:"user,omitempty"`
+	Token                 string    `json:"access_token,omitempty"`
+	TokenType             string    `json:"token_type,omitempty"`
+	ExpiresAt             time.Time `json:"expires_at,omitempty"`
+	RefreshToken          string    `json:"refresh_token,omitempty"`
+	RefreshExpiresAt      time.Time `json:"refresh_expires_at,omitempty"`
+	MFARequired           bool      `json:"mfa_required,omitempty"`
+	MFAEnrollmentRequired bool      `json:"mfa_enrollment_required,omitempty"`
+	ChallengeID           string    `json:"challenge_id,omitempty"`
+	DeliveryStatus        string    `json:"delivery_status,omitempty"`
+	OTPExpiresAt          time.Time `json:"otp_expires_at,omitempty"`
+	ResendAfter           time.Time `json:"resend_after,omitempty"`
+	NewDevice             bool      `json:"new_device_login,omitempty"`
 }
 type Service struct {
-	store Store
-	clock Clock
+	store                  Store
+	clock                  Clock
+	phoneLoginIssuer       PhoneLoginChallengeIssuer
+	passwordRecoveryIssuer PasswordRecoveryChallengeIssuer
+	newDeviceNotifier      NewDeviceNotifier
 }
 
 func NewService(store Store, clock Clock) *Service {
@@ -111,6 +197,37 @@ func NewService(store Store, clock Clock) *Service {
 		clock = systemClock{}
 	}
 	return &Service{store: store, clock: clock}
+}
+
+func (s *Service) RevokeOtherSessions(ctx context.Context, token string) (int64, error) {
+	if s == nil || s.store == nil || token == "" || len(token) > 256 {
+		return 0, ErrUnauthenticated
+	}
+	currentHash := hashToken(token)
+	current, err := s.store.SessionByTokenHash(ctx, currentHash)
+	if err != nil || !s.clock.Now().Before(current.ExpiresAt) {
+		return 0, ErrUnauthenticated
+	}
+	store, ok := s.store.(OtherSessionRevocationStore)
+	if !ok {
+		return 0, errors.New("session revocation is not configured")
+	}
+	return store.RevokeOtherSessionsWithAudit(ctx, current.UserID, currentHash)
+}
+func (s *Service) SetPhoneLoginChallengeIssuer(issuer PhoneLoginChallengeIssuer) {
+	if s != nil {
+		s.phoneLoginIssuer = issuer
+	}
+}
+func (s *Service) SetNewDeviceNotifier(notifier NewDeviceNotifier) {
+	if s != nil {
+		s.newDeviceNotifier = notifier
+	}
+}
+func (s *Service) SetPasswordRecoveryChallengeIssuer(issuer PasswordRecoveryChallengeIssuer) {
+	if s != nil {
+		s.passwordRecoveryIssuer = issuer
+	}
 }
 
 func (s *Service) Register(ctx context.Context, email, password string) (Result, error) {
@@ -156,6 +273,7 @@ func (s *Service) RegisterWithName(ctx context.Context, email, password, display
 	refreshExpires := now.Add(refreshSessionTTL)
 	user := User{ID: id, DisplayName: displayName, Email: email, Role: "customer", Status: "active", PasswordHash: hash, CreatedAt: s.clock.Now()}
 	session := Session{TokenHash: hashToken(token), RefreshTokenHash: hashToken(refreshToken), FamilyID: hashToken(familyToken), UserID: id, ExpiresAt: expires, RefreshExpiresAt: refreshExpires}
+	withSessionMetadata(ctx, &session)
 	user, err = s.store.CreateUserWithSession(ctx, user, session)
 	if err != nil {
 		return Result{}, err
@@ -200,8 +318,9 @@ func (s *Service) RegisterWithPhone(ctx context.Context, rawPhone, password, dis
 	now := s.clock.Now()
 	expires := now.Add(sessionTTL)
 	refreshExpires := now.Add(refreshSessionTTL)
-	user := User{ID: id, PhoneE164: identifier.Value, DisplayName: displayName, Role: "customer", Status: "active", PasswordHash: hash, CreatedAt: now}
+	user := User{ID: id, PhoneE164: identifier.Value, DisplayName: displayName, Role: "customer", Status: "pending_verification", PasswordHash: hash, CreatedAt: now}
 	session := Session{TokenHash: hashToken(token), RefreshTokenHash: hashToken(refresh), FamilyID: hashToken(family), UserID: id, ExpiresAt: expires, RefreshExpiresAt: refreshExpires}
+	withSessionMetadata(ctx, &session)
 	creator, ok := s.store.(interface {
 		CreatePhoneUserWithSession(context.Context, User, Session) (User, error)
 	})
@@ -229,7 +348,7 @@ func (s *Service) LoginWithPhoneAndPassword(ctx context.Context, rawPhone, passw
 		return Result{}, ErrInvalidCredentials
 	}
 	user, err := store.UserByPhone(ctx, identifier.Value)
-	if err != nil || user.Status != "active" || user.Role != "customer" || user.PhoneVerifiedAt == nil {
+	if err != nil || user.Status != "active" || (!isStaffRole(user.Role) && user.Role != "customer") || user.PhoneVerifiedAt == nil {
 		_ = argon2.IDKey([]byte(password), []byte("momken-wallet-dummy-salt"), argonIterations, argonMemory, argonParallelism, argonKeyLength)
 		return Result{}, ErrInvalidCredentials
 	}
@@ -237,27 +356,17 @@ func (s *Service) LoginWithPhoneAndPassword(ctx context.Context, rawPhone, passw
 	if err != nil || !valid {
 		return Result{}, ErrInvalidCredentials
 	}
-	token, err := randomToken(32)
+	if s.phoneLoginIssuer == nil {
+		return Result{}, ErrMFAUnavailable
+	}
+	challenge, err := s.phoneLoginIssuer.RequestLogin(ctx, user.ID, identifier.Value)
 	if err != nil {
 		return Result{}, err
 	}
-	refresh, err := randomToken(32)
-	if err != nil {
-		return Result{}, err
+	if challenge.ChallengeID == "" || !s.clock.Now().Before(challenge.ExpiresAt) || (challenge.DeliveryStatus != "accepted" && challenge.DeliveryStatus != "unknown") {
+		return Result{}, ErrMFAUnavailable
 	}
-	family, err := randomToken(32)
-	if err != nil {
-		return Result{}, err
-	}
-	now := s.clock.Now()
-	expires := now.Add(sessionTTL)
-	refreshExpires := now.Add(refreshSessionTTL)
-	session := Session{TokenHash: hashToken(token), RefreshTokenHash: hashToken(refresh), FamilyID: hashToken(family), UserID: user.ID, ExpiresAt: expires, RefreshExpiresAt: refreshExpires}
-	if err := s.store.CreateSessionWithAudit(ctx, session, "auth.phone_password.login", user.ID); err != nil {
-		return Result{}, err
-	}
-	user.PasswordHash = ""
-	return Result{User: user, Token: token, TokenType: "Bearer", ExpiresAt: expires, RefreshToken: refresh, RefreshExpiresAt: refreshExpires}, nil
+	return Result{MFARequired: true, ChallengeID: challenge.ChallengeID, DeliveryStatus: challenge.DeliveryStatus, OTPExpiresAt: challenge.ExpiresAt, ResendAfter: challenge.ResendAfter}, nil
 }
 
 func (s *Service) Login(ctx context.Context, email, password string) (Result, error) {
@@ -276,12 +385,43 @@ func (s *Service) Login(ctx context.Context, email, password string) (Result, er
 		}
 		return Result{}, fmt.Errorf("load account for authentication: %w", err)
 	}
-	if user.Status != "active" {
+	if user.Status != "active" && !(user.Status == "pending_verification" && isStaffRole(user.Role)) {
 		return Result{}, ErrInvalidCredentials
 	}
 	valid, err := VerifyPassword(user.PasswordHash, password)
 	if err != nil || !valid {
 		return Result{}, ErrInvalidCredentials
+	}
+	if isStaffRole(user.Role) && user.Status == "pending_verification" {
+		token, err := randomToken(32)
+		if err != nil {
+			return Result{}, err
+		}
+		now := s.clock.Now()
+		expires := now.Add(5 * time.Minute)
+		session := Session{TokenHash: hashToken(token), UserID: user.ID, ExpiresAt: expires}
+		withSessionMetadata(ctx, &session)
+		if err := s.store.CreateSessionWithAudit(ctx, session, "auth.staff.mfa_enrollment_started", user.ID); err != nil {
+			return Result{}, fmt.Errorf("persist restricted staff enrollment session: %w", err)
+		}
+		user.PasswordHash = ""
+		return Result{User: user, Token: token, TokenType: "Bearer", ExpiresAt: expires, MFAEnrollmentRequired: true}, nil
+	}
+	if user.Role == "customer" || isStaffRole(user.Role) {
+		if user.PhoneE164 == "" || user.PhoneVerifiedAt == nil {
+			return Result{}, ErrInvalidCredentials
+		}
+		if s.phoneLoginIssuer == nil {
+			return Result{}, ErrMFAUnavailable
+		}
+		challenge, err := s.phoneLoginIssuer.RequestLogin(ctx, user.ID, user.PhoneE164)
+		if err != nil {
+			return Result{}, err
+		}
+		if challenge.ChallengeID == "" || !s.clock.Now().Before(challenge.ExpiresAt) || (challenge.DeliveryStatus != "accepted" && challenge.DeliveryStatus != "unknown") {
+			return Result{}, ErrMFAUnavailable
+		}
+		return Result{MFARequired: true, ChallengeID: challenge.ChallengeID, DeliveryStatus: challenge.DeliveryStatus, OTPExpiresAt: challenge.ExpiresAt, ResendAfter: challenge.ResendAfter}, nil
 	}
 	token, err := randomToken(32)
 	if err != nil {
@@ -299,6 +439,7 @@ func (s *Service) Login(ctx context.Context, email, password string) (Result, er
 	expires := now.Add(sessionTTL)
 	refreshExpires := now.Add(refreshSessionTTL)
 	session := Session{TokenHash: hashToken(token), RefreshTokenHash: hashToken(refreshToken), FamilyID: hashToken(familyToken), UserID: user.ID, ExpiresAt: expires, RefreshExpiresAt: refreshExpires}
+	withSessionMetadata(ctx, &session)
 	if err := s.store.CreateSessionWithAudit(ctx, session, "auth.login", user.ID); err != nil {
 		return Result{}, fmt.Errorf("persist login session: %w", err)
 	}
@@ -325,37 +466,175 @@ func (s *Service) VerifiedPhoneUser(ctx context.Context, phone string) (User, er
 	return user, nil
 }
 
-func (s *Service) LoginWithVerifiedPhone(ctx context.Context, phone string) (Result, error) {
-	if s == nil || s.store == nil || len(phone) != 13 || !strings.HasPrefix(phone, "+9677") {
+func (s *Service) CompletePhoneLogin(ctx context.Context, challengeID, rawPhone, code string) (Result, error) {
+	if s == nil || s.store == nil {
+		return Result{}, ErrUnauthenticated
+	}
+	if s.phoneLoginIssuer == nil {
+		return Result{}, ErrMFAUnavailable
+	}
+	if strings.TrimSpace(challengeID) == "" {
+		return Result{}, ErrInvalidMFAChallenge
+	}
+	identifier, err := recipients.NormalizeIdentifier(rawPhone)
+	if err != nil || identifier.Type != recipients.IdentifierMobile {
 		return Result{}, ErrInvalidCredentials
 	}
-	for _, r := range phone[5:] {
-		if r < '0' || r > '9' {
-			return Result{}, ErrInvalidCredentials
-		}
-	}
-	store, ok := s.store.(PhoneLoginStore)
+	phoneStore, ok := s.store.(PhoneLoginStore)
 	if !ok {
 		return Result{}, ErrInvalidCredentials
 	}
-	user, err := store.UserByPhone(ctx, phone)
-	if err != nil {
+	user, err := phoneStore.UserByPhone(ctx, identifier.Value)
+	if err != nil || user.Status != "active" || (!isStaffRole(user.Role) && user.Role != "customer") || user.PhoneVerifiedAt == nil || user.PhoneE164 != identifier.Value {
 		return Result{}, ErrInvalidCredentials
 	}
-	if user.Status != "active" || user.Role != "customer" || user.PhoneVerifiedAt == nil || user.PhoneE164 != phone {
-		return Result{}, ErrInvalidCredentials
+	if err := s.phoneLoginIssuer.VerifyLogin(ctx, challengeID, user.ID, identifier.Value, code); err != nil {
+		if errors.Is(err, ErrInvalidMFAChallenge) {
+			return Result{}, ErrInvalidMFAChallenge
+		}
+		return Result{}, err
+	}
+	newDevice := false
+	if metadata, ok := ctx.Value(sessionMetadataContextKey{}).(SessionMetadata); ok && metadata.UserAgent != "" {
+		if deviceStore, supported := s.store.(KnownDeviceStore); supported {
+			known, lookupErr := deviceStore.HasKnownDevice(ctx, user.ID, metadata.UserAgent)
+			if lookupErr != nil {
+				return Result{}, fmt.Errorf("check known login device: %w", lookupErr)
+			}
+			newDevice = !known
+		}
 	}
 	token, err := randomToken(32)
 	if err != nil {
 		return Result{}, err
 	}
-	expires := s.clock.Now().Add(phoneOTPSessionTTL)
-	session := Session{TokenHash: hashToken(token), UserID: user.ID, ExpiresAt: expires}
-	if err := s.store.CreateSessionWithAudit(ctx, session, "auth.phone_otp.login", user.ID); err != nil {
-		return Result{}, fmt.Errorf("persist phone OTP login session: %w", err)
+	refresh, err := randomToken(32)
+	if err != nil {
+		return Result{}, err
+	}
+	family, err := randomToken(32)
+	if err != nil {
+		return Result{}, err
+	}
+	now := s.clock.Now()
+	expires := now.Add(sessionTTL)
+	refreshExpires := now.Add(refreshSessionTTL)
+	session := Session{TokenHash: hashToken(token), RefreshTokenHash: hashToken(refresh), FamilyID: hashToken(family), UserID: user.ID, ExpiresAt: expires, RefreshExpiresAt: refreshExpires}
+	withSessionMetadata(ctx, &session)
+	action := "auth.phone_mfa.login"
+	if newDevice {
+		action = "auth.new_device.login"
+	}
+	if err := s.store.CreateSessionWithAudit(ctx, session, action, user.ID); err != nil {
+		return Result{}, fmt.Errorf("persist phone MFA login session: %w", err)
+	}
+	if newDevice && s.newDeviceNotifier != nil {
+		metadata, _ := ctx.Value(sessionMetadataContextKey{}).(SessionMetadata)
+		notifyCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		_ = s.newDeviceNotifier.NotifyNewDevice(notifyCtx, user, metadata, session.TokenHash)
+		cancel()
 	}
 	user.PasswordHash = ""
-	return Result{User: user, Token: token, TokenType: "Bearer", ExpiresAt: expires}, nil
+	return Result{User: user, Token: token, TokenType: "Bearer", ExpiresAt: expires, RefreshToken: refresh, RefreshExpiresAt: refreshExpires, NewDevice: newDevice}, nil
+}
+
+func (s *Service) RequestPasswordRecovery(ctx context.Context, rawPhone string) (PhoneLoginChallenge, error) {
+	if s == nil || s.store == nil {
+		return PhoneLoginChallenge{}, errors.New("authentication service is not configured")
+	}
+	identifier, err := recipients.NormalizeIdentifier(rawPhone)
+	if err != nil || identifier.Type != recipients.IdentifierMobile {
+		return PhoneLoginChallenge{}, ErrInvalidInput
+	}
+	store, ok := s.store.(PhoneLoginStore)
+	if !ok {
+		return PhoneLoginChallenge{}, nil
+	}
+	user, err := store.UserByPhone(ctx, identifier.Value)
+	if errors.Is(err, ErrInvalidCredentials) {
+		return PhoneLoginChallenge{}, nil
+	}
+	if err != nil {
+		return PhoneLoginChallenge{}, fmt.Errorf("load account for password recovery: %w", err)
+	}
+	if user.Status != "active" || user.PhoneVerifiedAt == nil || user.PhoneE164 != identifier.Value {
+		return PhoneLoginChallenge{}, nil
+	}
+	if s.passwordRecoveryIssuer == nil {
+		return PhoneLoginChallenge{}, ErrMFAUnavailable
+	}
+	challenge, err := s.passwordRecoveryIssuer.RequestPasswordRecovery(ctx, user.ID, identifier.Value)
+	if err != nil {
+		return PhoneLoginChallenge{}, err
+	}
+	if challenge.ChallengeID == "" || !s.clock.Now().Before(challenge.ExpiresAt) || (challenge.DeliveryStatus != "accepted" && challenge.DeliveryStatus != "unknown") {
+		return PhoneLoginChallenge{}, ErrMFAUnavailable
+	}
+	return challenge, nil
+}
+
+func (s *Service) CompletePasswordRecovery(ctx context.Context, challengeID, rawPhone, code, newPassword string) error {
+	if s == nil || s.store == nil || strings.TrimSpace(challengeID) == "" {
+		return ErrInvalidMFAChallenge
+	}
+	if len(newPassword) < 12 || len(newPassword) > 128 {
+		return ErrInvalidInput
+	}
+	identifier, err := recipients.NormalizeIdentifier(rawPhone)
+	if err != nil || identifier.Type != recipients.IdentifierMobile {
+		return ErrInvalidMFAChallenge
+	}
+	phoneStore, ok := s.store.(PhoneLoginStore)
+	if !ok {
+		return ErrInvalidMFAChallenge
+	}
+	user, err := phoneStore.UserByPhone(ctx, identifier.Value)
+	if errors.Is(err, ErrInvalidCredentials) {
+		return ErrInvalidMFAChallenge
+	}
+	if err != nil {
+		return fmt.Errorf("load account for password recovery completion: %w", err)
+	}
+	if user.Status != "active" || user.PhoneVerifiedAt == nil || user.PhoneE164 != identifier.Value {
+		return ErrInvalidMFAChallenge
+	}
+	same, verifyErr := VerifyPassword(user.PasswordHash, newPassword)
+	if verifyErr != nil {
+		return fmt.Errorf("verify recovered password reuse: %w", verifyErr)
+	}
+	if same {
+		return ErrInvalidInput
+	}
+	if s.passwordRecoveryIssuer == nil {
+		return ErrMFAUnavailable
+	}
+	if err := s.passwordRecoveryIssuer.VerifyPasswordRecovery(ctx, challengeID, user.ID, identifier.Value, code); err != nil {
+		if errors.Is(err, ErrInvalidMFAChallenge) {
+			return ErrInvalidMFAChallenge
+		}
+		return err
+	}
+	newHash, err := HashPassword(newPassword)
+	if err != nil {
+		return fmt.Errorf("hash recovered password: %w", err)
+	}
+	store, ok := s.store.(PasswordResetStore)
+	if !ok {
+		return errors.New("password recovery is not configured")
+	}
+	if err := store.ResetPasswordAndRevokeSessions(ctx, user.ID, identifier.Value, newHash); err != nil {
+		return fmt.Errorf("persist recovered password: %w", err)
+	}
+	return nil
+}
+
+func isStaffRole(role string) bool {
+	switch role {
+	case "merchant", "agent", "operations", "admin":
+		return true
+	default:
+		return false
+	}
 }
 
 func (s *Service) Refresh(ctx context.Context, refreshToken string) (Result, error) {
@@ -402,6 +681,7 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (Result, err
 	accessExpires := now.Add(sessionTTL)
 	refreshExpires := now.Add(refreshSessionTTL)
 	next := Session{TokenHash: hashToken(accessToken), RefreshTokenHash: hashToken(newRefreshToken), FamilyID: oldSession.FamilyID, UserID: user.ID, ExpiresAt: accessExpires, RefreshExpiresAt: refreshExpires}
+	withSessionMetadata(ctx, &next)
 	if err := refreshStore.RotateSessionWithAudit(ctx, oldHash, next, user.ID); err != nil {
 		if errors.Is(err, ErrUnauthenticated) {
 			if revokeErr := refreshStore.RevokeSessionFamilyWithAudit(ctx, oldSession.FamilyID, user.ID); revokeErr != nil {
@@ -548,6 +828,33 @@ func (s *Service) ChangePassword(ctx context.Context, token, currentPassword, ne
 	return nil
 }
 
+func (s *Service) AuthenticateVerifiedCustomer(ctx context.Context, token string) (User, error) {
+	user, err := s.Authenticate(ctx, token)
+	if err != nil {
+		return User{}, err
+	}
+	if user.Role != "customer" || user.Status != "active" || user.PhoneE164 == "" || user.PhoneVerifiedAt == nil {
+		return User{}, ErrUnauthenticated
+	}
+	return user, nil
+}
+
+func (s *Service) AuthenticateForPhoneVerification(ctx context.Context, token string) (User, error) {
+	if s == nil || s.store == nil || token == "" || len(token) > 256 {
+		return User{}, ErrUnauthenticated
+	}
+	session, err := s.store.SessionByTokenHash(ctx, hashToken(token))
+	if err != nil || !s.clock.Now().Before(session.ExpiresAt) {
+		return User{}, ErrUnauthenticated
+	}
+	user, err := s.store.UserByID(ctx, session.UserID)
+	if err != nil || (user.Status != "active" && (user.Status != "pending_verification" || (user.Role != "customer" && !isStaffRole(user.Role)))) {
+		return User{}, ErrUnauthenticated
+	}
+	user.PasswordHash = ""
+	return user, nil
+}
+
 func (s *Service) Authenticate(ctx context.Context, token string) (User, error) {
 	if s == nil || s.store == nil || token == "" || len(token) > 256 {
 		return User{}, ErrUnauthenticated
@@ -563,6 +870,65 @@ func (s *Service) Authenticate(ctx context.Context, token string) (User, error) 
 	user.PasswordHash = ""
 	return user, nil
 }
+func (s *Service) ListSessions(ctx context.Context, token string) ([]SessionInfo, error) {
+	if s == nil || s.store == nil || token == "" || len(token) > 256 {
+		return nil, ErrUnauthenticated
+	}
+	currentHash := hashToken(token)
+	current, err := s.store.SessionByTokenHash(ctx, currentHash)
+	if err != nil || !s.clock.Now().Before(current.ExpiresAt) {
+		return nil, ErrUnauthenticated
+	}
+	store, ok := s.store.(SessionManagementStore)
+	if !ok {
+		return nil, errors.New("session management is not configured")
+	}
+	sessions, err := store.ActiveSessionsByUser(ctx, current.UserID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]SessionInfo, 0, len(sessions))
+	for _, item := range sessions {
+		effectiveExpiry := item.ExpiresAt
+		if item.RefreshExpiresAt.After(effectiveExpiry) {
+			effectiveExpiry = item.RefreshExpiresAt
+		}
+		if !s.clock.Now().Before(effectiveExpiry) {
+			continue
+		}
+		out = append(out, SessionInfo{ID: item.TokenHash, ExpiresAt: effectiveExpiry, CreatedAt: item.CreatedAt, Current: item.TokenHash == currentHash, UserAgent: item.UserAgent, IPAddress: item.IPAddress})
+	}
+	return out, nil
+}
+func (s *Service) RevokeSession(ctx context.Context, token, sessionID string) error {
+	if s == nil || s.store == nil || token == "" || len(token) > 256 || len(sessionID) != 64 {
+		return ErrUnauthenticated
+	}
+	current, err := s.store.SessionByTokenHash(ctx, hashToken(token))
+	if err != nil || !s.clock.Now().Before(current.ExpiresAt) {
+		return ErrUnauthenticated
+	}
+	store, ok := s.store.(SessionManagementStore)
+	if !ok {
+		return errors.New("session management is not configured")
+	}
+	return store.RevokeOwnedSession(ctx, sessionID, current.UserID)
+}
+func (s *Service) LogoutAll(ctx context.Context, token string) error {
+	if s == nil || s.store == nil || token == "" || len(token) > 256 {
+		return ErrUnauthenticated
+	}
+	session, err := s.store.SessionByTokenHash(ctx, hashToken(token))
+	if err != nil || !s.clock.Now().Before(session.ExpiresAt) {
+		return ErrUnauthenticated
+	}
+	store, ok := s.store.(SessionRevocationStore)
+	if !ok {
+		return errors.New("session revocation is not configured")
+	}
+	return store.RevokeAllSessionsWithAudit(ctx, session.UserID)
+}
+
 func (s *Service) Logout(ctx context.Context, token string) error {
 	if s == nil || s.store == nil || token == "" || len(token) > 256 {
 		return ErrUnauthenticated

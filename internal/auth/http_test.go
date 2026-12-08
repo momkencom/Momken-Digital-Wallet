@@ -206,9 +206,11 @@ func TestLoginRejectsMissingAndOversizedCredentialsAsBadRequest(t *testing.T) {
 	}
 }
 
-func TestPhoneRegisterAndPasswordLoginEndpoints(t *testing.T) {
+func TestPhoneRegisterAndPasswordLoginRequiresMFA(t *testing.T) {
 	store := newMemoryStore()
-	handler := NewHandler(NewService(store, testClock{time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)}))
+	service := NewService(store, testClock{time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)})
+	service.SetPhoneLoginChallengeIssuer(&fakePhoneLoginIssuer{result: PhoneLoginChallenge{ChallengeID: "mfa-challenge", DeliveryStatus: "accepted", ExpiresAt: time.Date(2026, 12, 8, 12, 5, 0, 0, time.UTC)}})
+	handler := NewHandler(service)
 	register := httptest.NewRequest(http.MethodPost, "/v1/auth/register", bytes.NewBufferString(`{"phone":"777454765","password":"a-long-password-123","display_name":"Phone Customer"}`))
 	registered := httptest.NewRecorder()
 	handler.ServeHTTP(registered, register)
@@ -226,19 +228,151 @@ func TestPhoneRegisterAndPasswordLoginEndpoints(t *testing.T) {
 	verified := time.Now().UTC()
 	user := store.usersByPhone[created.User.PhoneE164]
 	user.PhoneVerifiedAt = &verified
+	user.Status = "active"
 	store.usersByPhone[created.User.PhoneE164] = user
 	store.usersByEmail[""] = user
 	login := httptest.NewRequest(http.MethodPost, "/v1/auth/login", bytes.NewBufferString(`{"phone":"777454765","password":"a-long-password-123"}`))
 	loggedIn := httptest.NewRecorder()
 	handler.ServeHTTP(loggedIn, login)
-	if loggedIn.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d: %s", loggedIn.Code, loggedIn.Body.String())
+	if loggedIn.Code != http.StatusAccepted {
+		t.Fatalf("expected 202 MFA challenge, got %d: %s", loggedIn.Code, loggedIn.Body.String())
 	}
 	var result Result
 	if err := json.Unmarshal(loggedIn.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.Token == "" || result.RefreshToken == "" || result.User.PhoneE164 != "+967777454765" {
-		t.Fatalf("unexpected phone login result: %+v", result)
+	if !result.MFARequired || result.ChallengeID != "mfa-challenge" || result.Token != "" || result.RefreshToken != "" {
+		t.Fatalf("phone password login must not issue session before OTP: %+v", result)
+	}
+	if strings.Contains(loggedIn.Body.String(), "access_token") || strings.Contains(loggedIn.Body.String(), "refresh_token") || strings.Contains(loggedIn.Body.String(), "password_hash") {
+		t.Fatalf("MFA challenge response must not contain session credentials or password data: %s", loggedIn.Body.String())
+	}
+}
+
+func TestLogoutAllEndpointRequiresBearerAndRevokesAllSessions(t *testing.T) {
+	store := newMemoryStore()
+	service := NewService(store, testClock{time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)})
+	service.SetPhoneLoginChallengeIssuer(&fakePhoneLoginIssuer{})
+	first, err := service.Register(t.Context(), "logout-all-http@example.com", "a-long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondChallenge, err := service.Login(t.Context(), "logout-all-http@example.com", "a-long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := service.CompletePhoneLogin(t.Context(), secondChallenge.ChallengeID, store.usersByEmail["logout-all-http@example.com"].PhoneE164, "123456")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(service)
+	unauth := httptest.NewRecorder()
+	handler.ServeHTTP(unauth, httptest.NewRequest(http.MethodPost, "/v1/auth/logout-all", nil))
+	if unauth.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401, got %d", unauth.Code)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/v1/auth/logout-all", nil)
+	req.Header.Set("Authorization", "Bearer "+first.Token)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, req)
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("expected 204, got %d: %s", response.Code, response.Body.String())
+	}
+	for _, token := range []string{first.Token, second.Token} {
+		if _, err := service.Authenticate(t.Context(), token); !errors.Is(err, ErrUnauthenticated) {
+			t.Fatalf("expected revoked session, got %v", err)
+		}
+	}
+}
+
+func TestPasswordRecoveryRequestDoesNotDiscloseAccountExistence(t *testing.T) {
+	store := newMemoryStore()
+	service := NewService(store, testClock{time.Now().UTC()})
+	created, err := service.Register(t.Context(), "recovery-http@example.com", "old-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.SetPasswordRecoveryChallengeIssuer(&fakePasswordRecoveryIssuer{})
+	handler := NewHandler(service)
+	existing := httptest.NewRecorder()
+	handler.ServeHTTP(existing, httptest.NewRequest(http.MethodPost, "/v1/auth/password/recovery/request", strings.NewReader(`{"phone":"777454765"}`)))
+	unknown := httptest.NewRecorder()
+	handler.ServeHTTP(unknown, httptest.NewRequest(http.MethodPost, "/v1/auth/password/recovery/request", strings.NewReader(`{"phone":"777454766"}`)))
+	if existing.Code != http.StatusAccepted || unknown.Code != http.StatusAccepted {
+		t.Fatalf("recovery request must return the same accepted status: existing=%d unknown=%d", existing.Code, unknown.Code)
+	}
+	var a, b map[string]any
+	if err := json.Unmarshal(existing.Body.Bytes(), &a); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(unknown.Body.Bytes(), &b); err != nil {
+		t.Fatal(err)
+	}
+	if a["message"] != b["message"] || a["challenge_id"] == b["challenge_id"] {
+		t.Fatalf("response must be generic while returning opaque challenge IDs: existing=%v unknown=%v", a, b)
+	}
+	if created.Token == "" {
+		t.Fatal("expected registered account session")
+	}
+}
+
+func TestPasswordRecoveryCompletionEndpointValidatesAndResetsPassword(t *testing.T) {
+	store := newMemoryStore()
+	service := NewService(store, testClock{time.Now().UTC()})
+	created, err := service.Register(t.Context(), "recovery-complete@example.com", "old-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.SetPasswordRecoveryChallengeIssuer(&fakePasswordRecoveryIssuer{})
+	handler := NewHandler(service)
+	req := httptest.NewRequest(http.MethodPost, "/v1/auth/password/recovery/complete", strings.NewReader(`{"phone":"777454765","challenge_id":"recovery-challenge","code":"123456","new_password":"new-password-456"}`))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, req)
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected password reset, got %d: %s", response.Code, response.Body.String())
+	}
+	if _, err := service.Authenticate(t.Context(), created.Token); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("password recovery must revoke old session: %v", err)
+	}
+}
+
+func TestPendingStaffLoginReturnsRestrictedPhoneEnrollmentToken(t *testing.T) {
+	store := newMemoryStore()
+	user := User{ID: "pending-admin-http", Email: "pending-admin-http@example.com", Role: "admin", Status: "pending_verification", PasswordHash: mustHashPassword(t, "staff-password-123")}
+	store.usersByEmail[user.Email] = user
+	handler := NewHandler(NewService(store, testClock{time.Now().UTC()}))
+	req := httptest.NewRequest(http.MethodPost, "/v1/auth/login", strings.NewReader(`{"email":"pending-admin-http@example.com","password":"staff-password-123"}`))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, req)
+	if response.Code != http.StatusAccepted || !strings.Contains(response.Body.String(), `"mfa_enrollment_required":true`) || strings.Contains(response.Body.String(), "refresh_token") {
+		t.Fatalf("pending staff must receive a restricted enrollment token without refresh: %d %s", response.Code, response.Body.String())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body["access_token"] == "" {
+		t.Fatal("restricted enrollment token missing")
+	}
+}
+
+func TestRevokeOtherSessionsEndpointKeepsCurrentSession(t *testing.T) {
+	store := newMemoryStore()
+	service := NewService(store, testClock{time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)})
+	current, err := service.Register(t.Context(), "revoke-others-http@example.com", "a-long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherHash := hashToken("other-http-session-token")
+	store.sessions[otherHash] = Session{TokenHash: otherHash, UserID: current.User.ID, ExpiresAt: time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)}
+	req := httptest.NewRequest(http.MethodPost, "/v1/auth/sessions/revoke-others", nil)
+	req.Header.Set("Authorization", "Bearer "+current.Token)
+	res := httptest.NewRecorder()
+	NewHandler(service).ServeHTTP(res, req)
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"revoked_count":1`) {
+		t.Fatalf("expected one revoked session, got %d: %s", res.Code, res.Body.String())
+	}
+	if store.revoked[hashToken(current.Token)] || !store.revoked[otherHash] {
+		t.Fatal("endpoint did not preserve current session and revoke the other session")
 	}
 }

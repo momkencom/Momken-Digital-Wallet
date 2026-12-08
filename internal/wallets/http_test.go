@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/auth"
 )
@@ -21,6 +22,11 @@ func newWalletAuthMemoryStore() *walletAuthMemoryStore {
 	return &walletAuthMemoryStore{users: map[string]auth.User{}, sessions: map[string]auth.Session{}}
 }
 func (s *walletAuthMemoryStore) CreateUserWithSession(_ context.Context, u auth.User, session auth.Session) (auth.User, error) {
+	if u.Role == "customer" {
+		verifiedAt := time.Now().UTC()
+		u.PhoneE164 = "+967777454765"
+		u.PhoneVerifiedAt = &verifiedAt
+	}
 	s.users[u.ID] = u
 	s.sessions[session.TokenHash] = session
 	return u, nil

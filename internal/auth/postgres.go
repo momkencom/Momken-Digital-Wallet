@@ -39,7 +39,7 @@ func (s *PostgresStore) CreateUserWithSession(ctx context.Context, u User, sessi
 	if err != nil {
 		return User{}, err
 	}
-	if _, err = tx.Exec(ctx, `INSERT INTO wallet_auth_sessions(token_hash,user_id,expires_at,refresh_token_hash,refresh_expires_at,family_id) VALUES($1,$2,$3,$4,$5,$6)`, session.TokenHash, session.UserID, session.ExpiresAt, session.RefreshTokenHash, session.RefreshExpiresAt, session.FamilyID); err != nil {
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_auth_sessions(token_hash,user_id,expires_at,refresh_token_hash,refresh_expires_at,family_id,user_agent,ip_address) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, session.TokenHash, session.UserID, session.ExpiresAt, nullableAuthHash(session.RefreshTokenHash), nullableAuthTime(session.RefreshExpiresAt), nullableAuthHash(session.FamilyID), nullableAuthText(session.UserAgent), nullableAuthText(session.IPAddress)); err != nil {
 		return User{}, err
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id) VALUES($1,'auth.register','user',$1)`, u.ID); err != nil {
@@ -47,6 +47,25 @@ func (s *PostgresStore) CreateUserWithSession(ctx context.Context, u User, sessi
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return User{}, err
+	}
+	return u, nil
+}
+
+func scanPhoneRegistrationResult(row pgx.Row, u User) (User, error) {
+	var phone, alternate *string
+	var verifiedAt *time.Time
+	err := row.Scan(&u.AccountNumber, &phone, &verifiedAt, &alternate)
+	if err != nil {
+		return User{}, err
+	}
+	if phone != nil {
+		u.PhoneE164 = *phone
+	}
+	if verifiedAt != nil {
+		u.PhoneVerifiedAt = verifiedAt
+	}
+	if alternate != nil {
+		u.AlternateNumber = *alternate
 	}
 	return u, nil
 }
@@ -64,7 +83,7 @@ func (s *PostgresStore) CreatePhoneUserWithSession(ctx context.Context, u User, 
 		return User{}, err
 	}
 	defer tx.Rollback(ctx)
-	err = tx.QueryRow(ctx, `INSERT INTO wallet_users(id,email,password_hash,role,status,created_at,display_name,phone_e164) VALUES($1,NULL,$2,$3,$4,$5,$6,$7) RETURNING account_number,phone_e164,phone_verified_at,alternate_number`, u.ID, u.PasswordHash, u.Role, u.Status, u.CreatedAt, u.DisplayName, u.PhoneE164).Scan(&u.AccountNumber, &u.PhoneE164, &u.PhoneVerifiedAt, &u.AlternateNumber)
+	u, err = scanPhoneRegistrationResult(tx.QueryRow(ctx, `INSERT INTO wallet_users(id,email,password_hash,role,status,created_at,display_name,phone_e164) VALUES($1,NULL,$2,$3,$4,$5,$6,$7) RETURNING account_number,phone_e164,phone_verified_at,alternate_number`, u.ID, u.PasswordHash, u.Role, u.Status, u.CreatedAt, u.DisplayName, u.PhoneE164), u)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "wallet_users_phone_e164_unique" {
 		return User{}, ErrPhoneAlreadyRegistered
@@ -72,7 +91,7 @@ func (s *PostgresStore) CreatePhoneUserWithSession(ctx context.Context, u User, 
 	if err != nil {
 		return User{}, err
 	}
-	if _, err = tx.Exec(ctx, `INSERT INTO wallet_auth_sessions(token_hash,user_id,expires_at,refresh_token_hash,refresh_expires_at,family_id) VALUES($1,$2,$3,$4,$5,$6)`, session.TokenHash, session.UserID, session.ExpiresAt, session.RefreshTokenHash, session.RefreshExpiresAt, session.FamilyID); err != nil {
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_auth_sessions(token_hash,user_id,expires_at,refresh_token_hash,refresh_expires_at,family_id,user_agent,ip_address) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, session.TokenHash, session.UserID, session.ExpiresAt, nullableAuthHash(session.RefreshTokenHash), nullableAuthTime(session.RefreshExpiresAt), nullableAuthHash(session.FamilyID), nullableAuthText(session.UserAgent), nullableAuthText(session.IPAddress)); err != nil {
 		return User{}, err
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id) VALUES($1,'auth.register.phone','user',$1)`, u.ID); err != nil {
@@ -111,13 +130,32 @@ func scanUser(row pgx.Row) (User, error) {
 	}
 	return u, err
 }
+func nullableAuthText(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
+}
+func nullableAuthHash(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
+}
+func nullableAuthTime(value time.Time) any {
+	if value.IsZero() {
+		return nil
+	}
+	return value
+}
+
 func (s *PostgresStore) CreateSessionWithAudit(ctx context.Context, session Session, action, targetID string) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, `INSERT INTO wallet_auth_sessions(token_hash,user_id,expires_at,refresh_token_hash,refresh_expires_at,family_id) VALUES($1,$2,$3,$4,$5,$6)`, session.TokenHash, session.UserID, session.ExpiresAt, session.RefreshTokenHash, session.RefreshExpiresAt, session.FamilyID); err != nil {
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_auth_sessions(token_hash,user_id,expires_at,refresh_token_hash,refresh_expires_at,family_id,user_agent,ip_address) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, session.TokenHash, session.UserID, session.ExpiresAt, nullableAuthHash(session.RefreshTokenHash), nullableAuthTime(session.RefreshExpiresAt), nullableAuthHash(session.FamilyID), nullableAuthText(session.UserAgent), nullableAuthText(session.IPAddress)); err != nil {
 		return err
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id) VALUES($1,$2,'user',$3)`, session.UserID, action, targetID); err != nil {
@@ -233,6 +271,38 @@ func (s *PostgresStore) ChangePasswordAndRevokeSessions(ctx context.Context, use
 	return tx.Commit(ctx)
 }
 
+func (s *PostgresStore) ResetPasswordAndRevokeSessions(ctx context.Context, userID, phone, newHash string) error {
+	if userID == "" || phone == "" || newHash == "" {
+		return ErrInvalidInput
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var lockedUserID string
+	err = tx.QueryRow(ctx, `SELECT id FROM wallet_users
+		WHERE id=$1 AND phone_e164=$2 AND status='active' AND phone_verified_at IS NOT NULL
+		FOR UPDATE`, userID, phone).Scan(&lockedUserID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrUnauthenticated
+	}
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `UPDATE wallet_users SET password_hash=$2,updated_at=now() WHERE id=$1`, userID, newHash); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `UPDATE wallet_auth_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL`, userID); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id)
+		VALUES($1,'auth.password_recovered','user',$1)`, userID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 func (s *PostgresStore) SessionByTokenHash(ctx context.Context, hash string) (Session, error) {
 	var out Session
 	err := s.pool.QueryRow(ctx, `SELECT token_hash,user_id,expires_at FROM wallet_auth_sessions WHERE token_hash=$1 AND revoked_at IS NULL`, hash).Scan(&out.TokenHash, &out.UserID, &out.ExpiresAt)
@@ -240,6 +310,76 @@ func (s *PostgresStore) SessionByTokenHash(ctx context.Context, hash string) (Se
 		return Session{}, ErrUnauthenticated
 	}
 	return out, err
+}
+func (s *PostgresStore) ActiveSessionsByUser(ctx context.Context, userID string) ([]Session, error) {
+	rows, err := s.pool.Query(ctx, `SELECT token_hash,user_id,GREATEST(expires_at,COALESCE(refresh_expires_at,expires_at)),created_at,COALESCE(user_agent,''),COALESCE(ip_address::text,'') FROM wallet_auth_sessions
+ WHERE user_id=$1 AND revoked_at IS NULL AND GREATEST(expires_at,COALESCE(refresh_expires_at,expires_at)) > now() ORDER BY created_at DESC`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]Session, 0)
+	for rows.Next() {
+		var item Session
+		if err := rows.Scan(&item.TokenHash, &item.UserID, &item.ExpiresAt, &item.CreatedAt, &item.UserAgent, &item.IPAddress); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+func (s *PostgresStore) RevokeOwnedSession(ctx context.Context, hash, userID string) error {
+	if len(hash) != 64 || userID == "" {
+		return ErrUnauthenticated
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `UPDATE wallet_auth_sessions SET revoked_at=now()
+ WHERE token_hash=$1 AND user_id=$2 AND revoked_at IS NULL AND GREATEST(expires_at,COALESCE(refresh_expires_at,expires_at)) > now()`, hash, userID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrUnauthenticated
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id)
+ VALUES($1,'auth.session.revoked','session',$2)`, userID, hash[:16]); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+func (s *PostgresStore) HasKnownDevice(ctx context.Context, userID, userAgent string) (bool, error) {
+	if userID == "" || userAgent == "" {
+		return false, nil
+	}
+	var exists bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM wallet_auth_sessions WHERE user_id=$1 AND user_agent=$2)`, userID, userAgent).Scan(&exists)
+	return exists, err
+}
+
+func (s *PostgresStore) RevokeOtherSessionsWithAudit(ctx context.Context, userID, currentHash string) (int64, error) {
+	if userID == "" || len(currentHash) != 64 {
+		return 0, ErrUnauthenticated
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `UPDATE wallet_auth_sessions SET revoked_at=now() WHERE user_id=$1 AND token_hash<>$2 AND revoked_at IS NULL`, userID, currentHash)
+	if err != nil {
+		return 0, err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id) VALUES($1,'auth.sessions.others_revoked','session',$2)`, userID, currentHash[:16]); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
 }
 func (s *PostgresStore) SessionByRefreshTokenHash(ctx context.Context, hash string) (Session, error) {
 	var out Session
@@ -282,8 +422,8 @@ func (s *PostgresStore) RotateSessionWithAudit(ctx context.Context, oldRefreshHa
 	if tag.RowsAffected() != 1 {
 		return ErrUnauthenticated
 	}
-	if _, err = tx.Exec(ctx, `INSERT INTO wallet_auth_sessions(token_hash,user_id,expires_at,refresh_token_hash,refresh_expires_at,family_id)
-		VALUES($1,$2,$3,$4,$5,$6)`, next.TokenHash, next.UserID, next.ExpiresAt, next.RefreshTokenHash, next.RefreshExpiresAt, next.FamilyID); err != nil {
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_auth_sessions(token_hash,user_id,expires_at,refresh_token_hash,refresh_expires_at,family_id,user_agent,ip_address)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, next.TokenHash, next.UserID, next.ExpiresAt, next.RefreshTokenHash, next.RefreshExpiresAt, next.FamilyID, nullableAuthText(next.UserAgent), nullableAuthText(next.IPAddress)); err != nil {
 		return err
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id)
@@ -327,6 +467,24 @@ func (s *PostgresStore) RevokeSessionWithAudit(ctx context.Context, hash, userID
 		return ErrUnauthenticated
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id) VALUES($1,'auth.logout','session',$2)`, userID, hash[:16]); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *PostgresStore) RevokeAllSessionsWithAudit(ctx context.Context, userID string) error {
+	if userID == "" {
+		return ErrUnauthenticated
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, `UPDATE wallet_auth_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL`, userID); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id) VALUES($1,'auth.logout_all','user',$1)`, userID); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
