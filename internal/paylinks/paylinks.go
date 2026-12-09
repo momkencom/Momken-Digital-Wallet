@@ -142,12 +142,35 @@ func (s *Service) SimulatePayment(ctx context.Context, id string) (Link, error) 
 	if id == "" {
 		return Link{}, ErrInvalid
 	}
+	// Resolve expiry before attempting payment. The store transition is still
+	// authoritative under concurrency; its returned state is checked below.
+	link, err := s.Get(ctx, id)
+	if err != nil {
+		return Link{}, err
+	}
+	if link.Status != "unpaid" || !link.Demo {
+		return Link{}, ErrConflict
+	}
 	// Sandbox payment is performed by the authenticated payer, not necessarily the link owner.
-	return s.store.Transition(ctx, "", id, "paid", s.now().UTC())
+	link, err = s.store.Transition(ctx, "", id, "paid", s.now().UTC())
+	if err != nil {
+		return Link{}, err
+	}
+	if link.Status != "paid" {
+		return Link{}, ErrConflict
+	}
+	return link, nil
 }
 func (s *Service) Cancel(ctx context.Context, owner, id string) (Link, error) {
 	if owner == "" || id == "" {
 		return Link{}, ErrInvalid
 	}
-	return s.store.Transition(ctx, owner, id, "cancelled", s.now().UTC())
+	link, err := s.store.Transition(ctx, owner, id, "cancelled", s.now().UTC())
+	if err != nil {
+		return Link{}, err
+	}
+	if link.Status != "cancelled" {
+		return Link{}, ErrConflict
+	}
+	return link, nil
 }

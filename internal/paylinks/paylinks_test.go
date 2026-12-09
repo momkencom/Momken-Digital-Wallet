@@ -164,9 +164,12 @@ func TestPaylinkExpiresAfterTwentyFourHoursAndCannotBePaid(t *testing.T) {
 		t.Fatalf("unexpected expiry: %s", link.ExpiresAt)
 	}
 	now = link.ExpiresAt
-	got, err := service.SimulatePayment(context.Background(), link.ID)
+	if _, err = service.SimulatePayment(context.Background(), link.ID); err != ErrConflict {
+		t.Fatalf("expired payment attempt must conflict, got %v", err)
+	}
+	got, err := service.Get(context.Background(), link.ID)
 	if err != nil || got.Status != "expired" {
-		t.Fatalf("expired link should not be paid: %+v %v", got, err)
+		t.Fatalf("expiry must still be persisted: %+v %v", got, err)
 	}
 }
 
