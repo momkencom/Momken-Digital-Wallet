@@ -80,6 +80,27 @@ func TestHandlerCreatesListsAndPubliclyResolvesOpaqueLink(t *testing.T) {
 	if ownerResolve.Code != http.StatusOK || !strings.Contains(ownerResolve.Body.String(), `"can_cancel":true`) {
 		t.Fatalf("owner resolve should expose cancel control: %d %s", ownerResolve.Code, ownerResolve.Body.String())
 	}
+
+	payerAuth := auth.NewService(&authStore{}, nil)
+	payerLogin, err := payerAuth.Register(context.Background(), "sandbox-payer@example.com", "long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	payerHandler := NewHandler(payerAuth, repo)
+	payerResolve := httptest.NewRecorder()
+	payerGet := httptest.NewRequest(http.MethodGet, "/v1/paylinks/"+l.ID, nil)
+	payerGet.Header.Set("Authorization", "Bearer "+payerLogin.Token)
+	payerHandler.ServeHTTP(payerResolve, payerGet)
+	if payerResolve.Code != http.StatusOK || !strings.Contains(payerResolve.Body.String(), `"can_cancel":false`) {
+		t.Fatalf("payer must not receive owner cancel permission: %d %s", payerResolve.Code, payerResolve.Body.String())
+	}
+	payerSettle := httptest.NewRecorder()
+	payerPost := httptest.NewRequest(http.MethodPost, "/v1/paylinks/"+l.ID+"/sandbox/pay", nil)
+	payerPost.Header.Set("Authorization", "Bearer "+payerLogin.Token)
+	payerHandler.ServeHTTP(payerSettle, payerPost)
+	if payerSettle.Code != http.StatusOK || !strings.Contains(payerSettle.Body.String(), `"status":"paid"`) {
+		t.Fatalf("authenticated non-owner payer should be able to simulate payment: %d %s", payerSettle.Code, payerSettle.Body.String())
+	}
 }
 func TestHandlerRejectsUnknownFieldsAndInvalidAmounts(t *testing.T) {
 	a := auth.NewService(&authStore{}, nil)
@@ -176,5 +197,43 @@ func TestPublicPaylinkPageDisplaysTerminalStatus(t *testing.T) {
 	NewHandler(nil, repo).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/pay/"+link.ID, nil))
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "Status: cancelled") || strings.Contains(response.Body.String(), "Open in Momken Wallet") {
 		t.Fatalf("terminal page should show status and hide CTA: %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestPaylinkEventsEndpointIsAuthenticatedAndOwnerOnly(t *testing.T) {
+	a := auth.NewService(&authStore{}, nil)
+	login, err := a.Register(context.Background(), "timeline-owner@example.com", "long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := NewService(&memoryStore{})
+	link, err := repo.Create(context.Background(), login.User.ID, "Timeline", 100, "YER", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := NewHandler(a, repo)
+	noAuth := httptest.NewRecorder()
+	h.ServeHTTP(noAuth, httptest.NewRequest(http.MethodGet, "/v1/paylinks/"+link.ID+"/events", nil))
+	if noAuth.Code != http.StatusUnauthorized {
+		t.Fatalf("expected auth, got %d", noAuth.Code)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/v1/paylinks/"+link.ID+"/events", nil)
+	req.Header.Set("Authorization", "Bearer "+login.Token)
+	got := httptest.NewRecorder()
+	h.ServeHTTP(got, req)
+	if got.Code != http.StatusOK || !strings.Contains(got.Body.String(), `"type":"created"`) {
+		t.Fatalf("owner timeline: %d %s", got.Code, got.Body.String())
+	}
+	shareReq := httptest.NewRequest(http.MethodPost, "/v1/paylinks/"+link.ID+"/events/shared", nil)
+	shareReq.Header.Set("Authorization", "Bearer "+login.Token)
+	shared := httptest.NewRecorder()
+	h.ServeHTTP(shared, shareReq)
+	if shared.Code != http.StatusCreated {
+		t.Fatalf("record successful share: %d %s", shared.Code, shared.Body.String())
+	}
+	listAgain := httptest.NewRecorder()
+	h.ServeHTTP(listAgain, req)
+	if listAgain.Code != http.StatusOK || !strings.Contains(listAgain.Body.String(), `"type":"shared"`) {
+		t.Fatalf("shared event missing from timeline: %d %s", listAgain.Code, listAgain.Body.String())
 	}
 }

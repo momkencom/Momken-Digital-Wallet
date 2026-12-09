@@ -23,6 +23,8 @@ func NewHandler(a *auth.Service, s *Service) http.Handler {
 	m.HandleFunc("POST /v1/paylinks", h.create)
 	m.HandleFunc("GET /v1/paylinks", h.list)
 	m.HandleFunc("GET /v1/paylinks/{id}", h.get)
+	m.HandleFunc("GET /v1/paylinks/{id}/events", h.events)
+	m.HandleFunc("POST /v1/paylinks/{id}/events/shared", h.shared)
 	m.HandleFunc("POST /v1/paylinks/{id}/sandbox/pay", h.simulatePayment)
 	m.HandleFunc("POST /v1/paylinks/{id}/cancel", h.cancel)
 	m.HandleFunc("GET /pay/{id}", h.page)
@@ -101,6 +103,40 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	write(w, 200, map[string]any{"paylinks": items})
 }
+func (h *Handler) shared(w http.ResponseWriter, r *http.Request) {
+	u, ok := h.user(w, r)
+	if !ok {
+		return
+	}
+	err := h.service.RecordShared(r.Context(), u.ID, r.PathValue("id"))
+	if errors.Is(err, ErrNotFound) {
+		write(w, http.StatusNotFound, map[string]string{"error": "paylink not found"})
+		return
+	}
+	if err != nil {
+		write(w, http.StatusInternalServerError, map[string]string{"error": "share event could not be recorded"})
+		return
+	}
+	write(w, http.StatusCreated, map[string]bool{"recorded": true})
+}
+
+func (h *Handler) events(w http.ResponseWriter, r *http.Request) {
+	u, ok := h.user(w, r)
+	if !ok {
+		return
+	}
+	items, err := h.service.Events(r.Context(), u.ID, r.PathValue("id"))
+	if errors.Is(err, ErrNotFound) {
+		write(w, http.StatusNotFound, map[string]string{"error": "paylink not found"})
+		return
+	}
+	if err != nil {
+		write(w, http.StatusInternalServerError, map[string]string{"error": "paylink events could not be loaded"})
+		return
+	}
+	write(w, http.StatusOK, map[string]any{"events": items})
+}
+
 func (h *Handler) simulatePayment(w http.ResponseWriter, r *http.Request) {
 	_, ok := h.user(w, r)
 	if !ok {

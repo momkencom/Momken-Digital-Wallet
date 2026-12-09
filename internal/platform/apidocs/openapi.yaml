@@ -63,6 +63,25 @@ paths:
       responses:
         "200": {description: Public payment request details; no payment is initiated}
         "404": {description: Payment request not found}
+  /v1/paylinks/{id}/events:
+    get:
+      tags: [Paylinks]
+      summary: Read the event timeline for an owned payment request
+      description: Owner-only audit history. Events include creation, confirmed share-sheet selection, sandbox settlement, cancellation, and expiry.
+      parameters: [{$ref: "#/components/parameters/GenericID"}]
+      responses:
+        "200": {description: Ordered event history}
+        "401": {description: Authentication or phone verification required}
+        "404": {description: Request not found or not owned by caller}
+  /v1/paylinks/{id}/events/shared:
+    post:
+      tags: [Paylinks]
+      summary: Record a successful share action for an owned request
+      parameters: [{$ref: "#/components/parameters/GenericID"}]
+      responses:
+        "201": {description: Share event recorded}
+        "401": {description: Authentication required}
+        "404": {description: Request not found or not owned by caller}
   /v1/paylinks/{id}/sandbox/pay:
     post:
       tags: [Paylinks]

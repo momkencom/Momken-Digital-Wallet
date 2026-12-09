@@ -28,11 +28,18 @@ type Link struct {
 	CanCancel   bool      `json:"can_cancel"`
 }
 
+type Event struct {
+	Type      string    `json:"type"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
 type Store interface {
 	Create(context.Context, Link) (Link, error)
 	ListByOwner(context.Context, string) ([]Link, error)
 	Get(context.Context, string) (Link, error)
 	Transition(context.Context, string, string, string, time.Time) (Link, error)
+	Events(context.Context, string, string) ([]Event, error)
+	RecordShared(context.Context, string, string, time.Time) error
 }
 
 type Service struct {
@@ -106,6 +113,29 @@ func ParseAmount(raw string) (int64, error) {
 		return 0, ErrInvalid
 	}
 	return n.Int64(), nil
+}
+
+func (s *Service) Events(ctx context.Context, owner, id string) ([]Event, error) {
+	if owner == "" || id == "" {
+		return nil, ErrInvalid
+	}
+	// Resolve the link first so overdue unpaid requests transition to expired
+	// before the owner reads its timeline.
+	link, err := s.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if link.OwnerUserID != owner {
+		return nil, ErrNotFound
+	}
+	return s.store.Events(ctx, owner, id)
+}
+
+func (s *Service) RecordShared(ctx context.Context, owner, id string) error {
+	if owner == "" || id == "" {
+		return ErrInvalid
+	}
+	return s.store.RecordShared(ctx, owner, id, s.now().UTC())
 }
 
 func (s *Service) SimulatePayment(ctx context.Context, id string) (Link, error) {
