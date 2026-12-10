@@ -211,50 +211,39 @@ paths:
     post:
       security: []
       tags: [Authentication]
-      summary: Register customer with email or phone
-      description: Exactly one of email or phone is required. Phone registrations start in pending_verification state; the returned restricted session can only request and verify the phone OTP. Wallet APIs remain unavailable until OTP verification activates the account.
+      summary: Register customer using a Yemen mobile number only
+      description: Email is not accepted as an authentication identifier. Phone registrations start in pending_verification state; the returned restricted session can only request and verify the phone OTP. Wallet APIs remain unavailable until OTP verification activates the account.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              oneOf:
-                - type: object
-                  required: [email, password]
-                  properties:
-                    email: {type: string, format: email}
-                    password: {type: string, minLength: 12, maxLength: 128, format: password}
-                    display_name: {type: string, maxLength: 320}
-                - type: object
-                  required: [phone, password]
-                  properties:
-                    phone: {type: string, pattern: "^[0-9]{9}$", description: Yemen mobile number}
-                    password: {type: string, minLength: 12, maxLength: 128, format: password}
-                    display_name: {type: string, maxLength: 320}
-      responses: {"201": {description: Account created; phone registration session is restricted until verification}, "400": {description: Invalid input}, "409": {description: Account exists}}
+              type: object
+              required: [phone, password]
+              additionalProperties: false
+              properties:
+                phone: {type: string, pattern: "^[0-9]{9}$", description: Yemen mobile number}
+                password: {type: string, minLength: 12, maxLength: 128, format: password}
+                display_name: {type: string, maxLength: 320}
+      responses: {"201": {description: Account created; phone registration session is restricted until verification}, "400": {description: Invalid input or email identifier rejected}, "409": {description: Account exists}}
   /v1/auth/login:
     post:
       security: []
       tags: [Authentication]
-      summary: Customer and staff login with password and mandatory phone OTP
-      description: Customer, merchant, agent, operations, and admin accounts must have a verified phone. Active accounts receive a purpose-bound login OTP challenge and no session; POST /v1/auth/phone/login/verify must complete it before access and refresh tokens are issued. Staff without an enrolled phone receive a five-minute enrollment-only token that can access only phone verification; successful enrollment revokes that token.
+      summary: Customer and staff login using mobile number, password, and mandatory phone OTP
+      description: Phone number is the only supported authentication identifier; email login is rejected. Active customer and staff accounts with a verified phone receive a purpose-bound login OTP challenge and no session; POST /v1/auth/phone/login/verify must complete it before access and refresh tokens are issued. Staff invited without a verified phone receive a five-minute enrollment-only token that can access only phone verification; successful enrollment revokes that token.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              oneOf:
-                - type: object
-                  required: [email, password]
-                  properties:
-                    email: {type: string, format: email}
-                    password: {type: string, minLength: 12, maxLength: 128, format: password}
-                - type: object
-                  required: [phone, password]
-                  properties:
-                    phone: {type: string, pattern: "^[0-9]{9}$", description: Yemen mobile number}
-                    password: {type: string, minLength: 12, maxLength: 128, format: password}
-      responses: {"202": {description: Login OTP challenge or restricted staff phone-enrollment token; no operational session issued}, "401": {description: Invalid credentials}, "429": {description: OTP rate limit}, "503": {description: Phone second factor unavailable}}
+              type: object
+              required: [phone, password]
+              additionalProperties: false
+              properties:
+                phone: {type: string, pattern: "^[0-9]{9}$", description: Yemen mobile number}
+                password: {type: string, minLength: 1, maxLength: 128, format: password}
+      responses: {"202": {description: Login OTP challenge or restricted staff phone-enrollment token; no operational session issued}, "400": {description: Email login or invalid input rejected}, "401": {description: Invalid credentials}, "429": {description: OTP rate limit}, "503": {description: Phone second factor unavailable}}
   /v1/auth/refresh:
     post:
       security: []
@@ -636,10 +625,11 @@ paths:
           application/json:
             schema:
               type: object
-              required: [token, password]
+              required: [token, password, phone]
               properties:
                 token: {type: string}
-                password: {type: string, minLength: 12, format: password}
+                phone: {type: string, pattern: "^[0-9]{9}$", description: Yemen mobile number used for authentication and mandatory OTP enrollment}
+                password: {type: string, minLength: 12, maxLength: 128, format: password}
       responses: {"201": {description: Staff account created}, "410": {description: Invitation expired or revoked}}
   /v1/admin/roles:
     get:

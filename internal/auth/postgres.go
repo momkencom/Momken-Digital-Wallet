@@ -107,7 +107,7 @@ func (s *PostgresStore) UserByEmail(ctx context.Context, email string) (User, er
 	return scanUser(s.pool.QueryRow(ctx, `SELECT id,email,password_hash,role,status,created_at,account_number,phone_e164,phone_verified_at,display_name,alternate_number FROM wallet_users WHERE lower(email)=$1`, email))
 }
 func (s *PostgresStore) UserByPhone(ctx context.Context, phone string) (User, error) {
-	return scanUser(s.pool.QueryRow(ctx, `SELECT id,email,password_hash,role,status,created_at,account_number,phone_e164,phone_verified_at,display_name,alternate_number FROM wallet_users WHERE phone_e164=$1 AND phone_verified_at IS NOT NULL`, phone))
+	return scanUser(s.pool.QueryRow(ctx, `SELECT id,email,password_hash,role,status,created_at,account_number,phone_e164,phone_verified_at,display_name,alternate_number FROM wallet_users WHERE phone_e164=$1`, phone))
 }
 func (s *PostgresStore) UserByID(ctx context.Context, id string) (User, error) {
 	return scanUser(s.pool.QueryRow(ctx, `SELECT id,email,password_hash,role,status,created_at,account_number,phone_e164,phone_verified_at,display_name,alternate_number FROM wallet_users WHERE id=$1`, id))

@@ -14,7 +14,7 @@ import (
 func TestRegisterEndpointCreatesCustomerAndReturnsNoPasswordHash(t *testing.T) {
 	svc := NewService(newMemoryStore(), testClock{time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC)})
 	handler := NewHandler(svc)
-	req := httptest.NewRequest(http.MethodPost, "/v1/auth/register", bytes.NewBufferString(`{"email":"new@example.com","password":"a-long-password-123"}`))
+	req := httptest.NewRequest(http.MethodPost, "/v1/auth/register", bytes.NewBufferString(`{"phone":"777454765","password":"a-long-password-123"}`))
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusCreated {
@@ -24,7 +24,7 @@ func TestRegisterEndpointCreatesCustomerAndReturnsNoPasswordHash(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.User.Role != "customer" || result.Token == "" {
+	if result.User.Role != "customer" || result.User.PhoneE164 != "+967777454765" || result.Token == "" {
 		t.Fatalf("unexpected registration result: %+v", result)
 	}
 	if bytes.Contains(rec.Body.Bytes(), []byte("password_hash")) || bytes.Contains(rec.Body.Bytes(), []byte("argon2")) {
@@ -33,7 +33,7 @@ func TestRegisterEndpointCreatesCustomerAndReturnsNoPasswordHash(t *testing.T) {
 }
 func TestRegisterEndpointRejectsClientSuppliedRole(t *testing.T) {
 	handler := NewHandler(NewService(newMemoryStore(), nil))
-	req := httptest.NewRequest(http.MethodPost, "/v1/auth/register", bytes.NewBufferString(`{"email":"new@example.com","password":"a-long-password-123","role":"admin"}`))
+	req := httptest.NewRequest(http.MethodPost, "/v1/auth/register", bytes.NewBufferString(`{"phone":"777454765","password":"a-long-password-123","role":"admin"}`))
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
@@ -140,18 +140,12 @@ func TestChangePasswordEndpointRequiresBearerAndRevokesSession(t *testing.T) {
 func TestRegisterAcceptsDisplayNameAndMeCanUpdateIt(t *testing.T) {
 	service := NewService(newMemoryStore(), testClock{time.Now().UTC()})
 	handler := NewHandler(service)
-	register := httptest.NewRequest(http.MethodPost, "/v1/auth/register", bytes.NewBufferString(`{"email":"profile-http@example.com","password":"long-password-123","display_name":"Customer One"}`))
-	registered := httptest.NewRecorder()
-	handler.ServeHTTP(registered, register)
-	if registered.Code != http.StatusCreated {
-		t.Fatalf("expected 201, got %d: %s", registered.Code, registered.Body.String())
-	}
-	var result Result
-	if err := json.Unmarshal(registered.Body.Bytes(), &result); err != nil {
+	result, err := service.RegisterWithName(t.Context(), "profile-http@example.com", "long-password-123", "Customer One")
+	if err != nil {
 		t.Fatal(err)
 	}
 	if result.User.DisplayName != "Customer One" {
-		t.Fatalf("display name missing from registration response: %+v", result.User)
+		t.Fatalf("display name missing from account creation: %+v", result.User)
 	}
 	update := httptest.NewRequest(http.MethodPatch, "/v1/auth/me", bytes.NewBufferString(`{"display_name":"Customer Two"}`))
 	update.Header.Set("Authorization", "Bearer "+result.Token)
@@ -336,7 +330,7 @@ func TestPasswordRecoveryCompletionEndpointValidatesAndResetsPassword(t *testing
 	}
 }
 
-func TestPendingStaffLoginReturnsRestrictedPhoneEnrollmentToken(t *testing.T) {
+func TestPendingStaffEmailLoginIsRejected(t *testing.T) {
 	store := newMemoryStore()
 	user := User{ID: "pending-admin-http", Email: "pending-admin-http@example.com", Role: "admin", Status: "pending_verification", PasswordHash: mustHashPassword(t, "staff-password-123")}
 	store.usersByEmail[user.Email] = user
@@ -344,15 +338,8 @@ func TestPendingStaffLoginReturnsRestrictedPhoneEnrollmentToken(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/v1/auth/login", strings.NewReader(`{"email":"pending-admin-http@example.com","password":"staff-password-123"}`))
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, req)
-	if response.Code != http.StatusAccepted || !strings.Contains(response.Body.String(), `"mfa_enrollment_required":true`) || strings.Contains(response.Body.String(), "refresh_token") {
-		t.Fatalf("pending staff must receive a restricted enrollment token without refresh: %d %s", response.Code, response.Body.String())
-	}
-	var body map[string]any
-	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
-		t.Fatal(err)
-	}
-	if body["access_token"] == "" {
-		t.Fatal("restricted enrollment token missing")
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("email-only staff login must be rejected: %d %s", response.Code, response.Body.String())
 	}
 }
 
@@ -374,5 +361,41 @@ func TestRevokeOtherSessionsEndpointKeepsCurrentSession(t *testing.T) {
 	}
 	if store.revoked[hashToken(current.Token)] || !store.revoked[otherHash] {
 		t.Fatal("endpoint did not preserve current session and revoke the other session")
+	}
+}
+
+func TestPublicAuthEndpointsRejectEmailIdentifiers(t *testing.T) {
+	handler := NewHandler(NewService(newMemoryStore(), nil))
+	cases := []struct{ path, body string }{
+		{"/v1/auth/register", `{"email":"legacy@example.com","password":"a-long-password-123","display_name":"Legacy User"}`},
+		{"/v1/auth/login", `{"email":"legacy@example.com","password":"a-long-password-123"}`},
+		{"/v1/auth/login", `{"phone":"777454765","email":"legacy@example.com","password":"a-long-password-123"}`},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(http.MethodPost, tc.path, bytes.NewBufferString(tc.body))
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s must reject email-based auth with 400; got %d: %s", tc.path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestPublicPhoneRegistrationAndLoginAcceptPhoneOnly(t *testing.T) {
+	store := newMemoryStore()
+	service := NewService(store, testClock{time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)})
+	handler := NewHandler(service)
+	register := httptest.NewRequest(http.MethodPost, "/v1/auth/register", bytes.NewBufferString(`{"phone":"777454765","password":"a-long-password-123","display_name":"Phone Only"}`))
+	registered := httptest.NewRecorder()
+	handler.ServeHTTP(registered, register)
+	if registered.Code != http.StatusCreated {
+		t.Fatalf("phone registration failed: %d %s", registered.Code, registered.Body.String())
+	}
+	var result Result
+	if err := json.Unmarshal(registered.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.User.PhoneE164 != "+967777454765" || result.User.Email != "" {
+		t.Fatalf("expected phone-only identity: %+v", result.User)
 	}
 }

@@ -67,11 +67,7 @@ func (h *Handler) register(w http.ResponseWriter, r *http.Request) {
 	}
 	var result Result
 	var err error
-	if req.Phone != "" {
-		result, err = h.service.RegisterWithPhone(r.Context(), req.Phone, req.Password, req.DisplayName)
-	} else {
-		result, err = h.service.RegisterWithName(r.Context(), req.Email, req.Password, req.DisplayName)
-	}
+	result, err = h.service.RegisterWithPhone(r.Context(), req.Phone, req.Password, req.DisplayName)
 	if err != nil {
 		writeAuthError(w, err)
 		return
@@ -86,11 +82,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	}
 	var result Result
 	var err error
-	if req.Phone != "" {
-		result, err = h.service.LoginWithPhoneAndPassword(r.Context(), req.Phone, req.Password)
-	} else {
-		result, err = h.service.Login(r.Context(), req.Email, req.Password)
-	}
+	result, err = h.service.LoginWithPhoneAndPassword(r.Context(), req.Phone, req.Password)
 	if err != nil {
 		writeAuthError(w, err)
 		return
@@ -316,7 +308,7 @@ func decodeRegistrationRequest(w http.ResponseWriter, r *http.Request, dst *regi
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(dst); err != nil || (dst.Email == "" && dst.Phone == "") || (dst.Email != "" && dst.Phone != "") || dst.Password == "" || len(dst.DisplayName) > 320 {
+	if err := decoder.Decode(dst); err != nil || dst.Phone == "" || dst.Password == "" || len(dst.Phone) > 32 || len(dst.DisplayName) > 320 {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return false
 	}
@@ -420,12 +412,10 @@ func bearerToken(r *http.Request) (string, bool) {
 }
 
 type credentials struct {
-	Email    string `json:"email"`
 	Phone    string `json:"phone"`
 	Password string `json:"password"`
 }
 type registrationRequest struct {
-	Email       string `json:"email"`
 	Phone       string `json:"phone"`
 	Password    string `json:"password"`
 	DisplayName string `json:"display_name"`
@@ -435,7 +425,7 @@ func decodeCredentials(w http.ResponseWriter, r *http.Request, dst *credentials)
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(dst); err != nil || (dst.Email == "" && dst.Phone == "") || (dst.Email != "" && dst.Phone != "") || len(dst.Email) > 254 || len(dst.Phone) > 32 || dst.Password == "" || len(dst.Password) > 128 {
+	if err := decoder.Decode(dst); err != nil || dst.Phone == "" || len(dst.Phone) > 32 || dst.Password == "" || len(dst.Password) > 128 {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return false
 	}

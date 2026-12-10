@@ -1168,3 +1168,20 @@ func TestPhoneMFALoginNotificationFailureDoesNotBlockLogin(t *testing.T) {
 		t.Fatalf("notification failure must not block authenticated login: result=%+v calls=%d err=%v", result, notifier.calls, err)
 	}
 }
+
+func TestPendingStaffPhoneLoginReturnsRestrictedEnrollmentToken(t *testing.T) {
+	store := newMemoryStore()
+	user := User{
+		ID: "pending-phone-staff", PhoneE164: "+967777454765", Role: "admin",
+		Status: "pending_verification", PasswordHash: mustHashPassword(t, "staff-password-123"),
+	}
+	store.usersByPhone[user.PhoneE164] = user
+	service := NewService(store, testClock{time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)})
+	result, err := service.LoginWithPhoneAndPassword(t.Context(), "777454765", "staff-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.MFAEnrollmentRequired || result.Token == "" || result.RefreshToken != "" || result.User.ID != user.ID {
+		t.Fatalf("pending staff phone login must return restricted enrollment token only: %+v", result)
+	}
+}

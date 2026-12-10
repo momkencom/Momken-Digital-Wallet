@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/auth"
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/recipients"
 )
 
 var (
@@ -28,7 +29,7 @@ var (
 
 type AdminStaffLifecycleStore interface {
 	CreateAdminStaffInvitation(context.Context, string, string, string, string, time.Time) error
-	AcceptAdminStaffInvitation(context.Context, string, string, string) (string, error)
+	AcceptAdminStaffInvitation(context.Context, string, string, string, string) (string, error)
 	SetAdminStaffStatus(context.Context, string, string, string, string, string) (bool, error)
 	ListAdminStaffInvitations(context.Context, int) ([]AdminStaffInvitation, error)
 	RevokeAdminStaffInvitation(context.Context, string, string, string, string) (bool, error)
@@ -172,12 +173,14 @@ func (h *AdminStaffHandler) acceptInvitation(w http.ResponseWriter, r *http.Requ
 	var in struct {
 		Token    string
 		Password string
+		Phone    string
 	}
 	if !decodeStaffJSON(w, r, &in) {
 		return
 	}
-	if len(in.Token) < 32 || len(in.Token) > 256 || len(in.Password) < 12 || len(in.Password) > 128 {
-		writeWalletJSON(w, http.StatusBadRequest, map[string]string{"error": "valid invitation token and password of at least 12 characters required"})
+	identifier, phoneErr := recipients.NormalizeIdentifier(in.Phone)
+	if len(in.Token) < 32 || len(in.Token) > 256 || len(in.Password) < 12 || len(in.Password) > 128 || phoneErr != nil || identifier.Type != recipients.IdentifierMobile {
+		writeWalletJSON(w, http.StatusBadRequest, map[string]string{"error": "valid invitation token, Yemen mobile number, and password of at least 12 characters required"})
 		return
 	}
 	hash, err := auth.HashPassword(in.Password)
@@ -195,7 +198,7 @@ func (h *AdminStaffHandler) acceptInvitation(w http.ResponseWriter, r *http.Requ
 		writeWalletJSON(w, http.StatusInternalServerError, map[string]string{"error": "staff account could not be created"})
 		return
 	}
-	id, err := store.AcceptAdminStaffInvitation(r.Context(), staffTokenHash(in.Token), hash, userID)
+	id, err := store.AcceptAdminStaffInvitation(r.Context(), staffTokenHash(in.Token), hash, userID, identifier.Value)
 	if errors.Is(err, ErrStaffInvitationInvalid) {
 		writeWalletJSON(w, http.StatusBadRequest, map[string]string{"error": "invitation is invalid, expired, or already used"})
 		return

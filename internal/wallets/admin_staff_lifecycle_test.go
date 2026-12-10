@@ -11,18 +11,18 @@ import (
 
 type staffLifecycleFake struct {
 	adminStaffStoreFake
-	email, role, hash, actor   string
-	statusID, status, reason   string
-	revokedID                  string
-	acceptedHash, passwordHash string
+	email, role, hash, actor                  string
+	statusID, status, reason                  string
+	revokedID                                 string
+	acceptedHash, passwordHash, acceptedPhone string
 }
 
 func (s *staffLifecycleFake) CreateAdminStaffInvitation(_ context.Context, actor, email, role, hash string, _ time.Time) error {
 	s.actor, s.email, s.role, s.hash = actor, email, role, hash
 	return nil
 }
-func (s *staffLifecycleFake) AcceptAdminStaffInvitation(_ context.Context, hash, passwordHash, userID string) (string, error) {
-	s.acceptedHash, s.passwordHash = hash, passwordHash
+func (s *staffLifecycleFake) AcceptAdminStaffInvitation(_ context.Context, hash, passwordHash, userID, phone string) (string, error) {
+	s.acceptedHash, s.passwordHash, s.acceptedPhone = hash, passwordHash, phone
 	return "usr_created", nil
 }
 func (s *staffLifecycleFake) ListAdminStaffInvitations(context.Context, int) ([]AdminStaffInvitation, error) {
@@ -164,10 +164,10 @@ func TestStaffInvitationAcceptanceStartsPendingPhoneEnrollment(t *testing.T) {
 	service, _ := adminWalletAuth(t, "admin")
 	store := &staffLifecycleFake{}
 	handler := NewAdminStaffHandler(service, store)
-	req := httptest.NewRequest(http.MethodPost, "/v1/auth/accept-invitation", strings.NewReader(`{"token":"01234567890123456789012345678901","password":"strong-staff-password-123"}`))
+	req := httptest.NewRequest(http.MethodPost, "/v1/auth/accept-invitation", strings.NewReader(`{"token":"01234567890123456789012345678901","password":"strong-staff-password-123","phone":"+967 777 454 765"}`))
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, req)
-	if response.Code != http.StatusCreated || !strings.Contains(response.Body.String(), `"status":"pending_verification"`) {
+	if response.Code != http.StatusCreated || !strings.Contains(response.Body.String(), `"status":"pending_verification"`) || store.acceptedPhone != "+967777454765" {
 		t.Fatalf("staff must complete phone MFA enrollment before activation: %d %s", response.Code, response.Body.String())
 	}
 }

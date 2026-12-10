@@ -551,7 +551,7 @@ func (s *PostgresProvisioningStore) CreateAdminStaffInvitation(ctx context.Conte
 	return tx.Commit(ctx)
 }
 
-func (s *PostgresProvisioningStore) AcceptAdminStaffInvitation(ctx context.Context, tokenHash, passwordHash, userID string) (string, error) {
+func (s *PostgresProvisioningStore) AcceptAdminStaffInvitation(ctx context.Context, tokenHash, passwordHash, userID, phone string) (string, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return "", err
@@ -583,7 +583,7 @@ func (s *PostgresProvisioningStore) AcceptAdminStaffInvitation(ctx context.Conte
 	if !canManage || (role == "admin" && !canElevate) {
 		return "", ErrStaffInvitationInvalid
 	}
-	if _, err = tx.Exec(ctx, `INSERT INTO wallet_users(id,email,password_hash,role,status,created_at) VALUES($1,$2,$3,$4,'pending_verification',now())`, userID, email, passwordHash, role); err != nil {
+	if _, err = tx.Exec(ctx, `INSERT INTO wallet_users(id,email,password_hash,role,status,created_at,phone_e164) VALUES($1,$2,$3,$4,'pending_verification',now(),$5)`, userID, email, passwordHash, role, phone); err != nil {
 		return "", ErrStaffInvitationEmailExists
 	}
 	if _, err = tx.Exec(ctx, `UPDATE wallet_staff_invitations SET accepted_at=now() WHERE token_hash=$1`, tokenHash); err != nil {

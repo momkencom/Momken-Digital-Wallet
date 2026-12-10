@@ -348,13 +348,29 @@ func (s *Service) LoginWithPhoneAndPassword(ctx context.Context, rawPhone, passw
 		return Result{}, ErrInvalidCredentials
 	}
 	user, err := store.UserByPhone(ctx, identifier.Value)
-	if err != nil || user.Status != "active" || (!isStaffRole(user.Role) && user.Role != "customer") || user.PhoneVerifiedAt == nil {
+	if err != nil || (!isStaffRole(user.Role) && user.Role != "customer") ||
+		(user.Status != "active" && !(user.Status == "pending_verification" && isStaffRole(user.Role))) ||
+		(user.Status == "active" && user.PhoneVerifiedAt == nil) {
 		_ = argon2.IDKey([]byte(password), []byte("momken-wallet-dummy-salt"), argonIterations, argonMemory, argonParallelism, argonKeyLength)
 		return Result{}, ErrInvalidCredentials
 	}
 	valid, err := VerifyPassword(user.PasswordHash, password)
 	if err != nil || !valid {
 		return Result{}, ErrInvalidCredentials
+	}
+	if isStaffRole(user.Role) && user.Status == "pending_verification" {
+		token, err := randomToken(32)
+		if err != nil {
+			return Result{}, err
+		}
+		expires := s.clock.Now().Add(5 * time.Minute)
+		session := Session{TokenHash: hashToken(token), UserID: user.ID, ExpiresAt: expires}
+		withSessionMetadata(ctx, &session)
+		if err := s.store.CreateSessionWithAudit(ctx, session, "auth.staff.phone_enrollment_started", user.ID); err != nil {
+			return Result{}, fmt.Errorf("persist restricted staff phone enrollment session: %w", err)
+		}
+		user.PasswordHash = ""
+		return Result{User: user, Token: token, TokenType: "Bearer", ExpiresAt: expires, MFAEnrollmentRequired: true}, nil
 	}
 	if s.phoneLoginIssuer == nil {
 		return Result{}, ErrMFAUnavailable
