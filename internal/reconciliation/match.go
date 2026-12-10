@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"sort"
 	"strings"
+	"time"
 )
 
 type Finding string
@@ -26,23 +27,35 @@ const (
 )
 
 type Record struct {
-	Reference   string
-	Amount      string
-	Precision   int
-	Currency    string
-	Source      string
-	Destination string
-	Status      string
+	Reference         string
+	Amount            string
+	Precision         int
+	Currency          string
+	Source            string
+	Destination       string
+	Status            string
+	FeeAmount         string
+	MerchantNetAmount string
+	FeeBalanceID      string
+	FeeSplitSide      string
+}
+
+type DestinationLeg struct {
+	BalanceID     string
+	PreciseAmount string
 }
 
 type LedgerRecord struct {
-	Reference   string
-	Amount      string
-	Precision   int
-	Currency    string
-	Source      string
-	Destination string
-	Status      string
+	Reference    string
+	Amount       string
+	Precision    int
+	Currency     string
+	Source       string
+	Destination  string
+	Destinations []DestinationLeg
+	Sources      []DestinationLeg
+	Status       string
+	CreatedAt    time.Time
 }
 
 type Result struct {
@@ -121,10 +134,18 @@ func Match(application []Record, ledger []LedgerRecord) []Result {
 		if !strings.EqualFold(strings.TrimSpace(a.Currency), strings.TrimSpace(b.Currency)) {
 			add(ref, FindingCurrencyMismatch, a.Currency, a.Status)
 		}
-		if a.Source != b.Source {
+		if a.FeeSplitSide == "source" {
+			if !sourceLegsMatch(a, b) {
+				add(ref, FindingSourceMismatch, a.Currency, a.Status)
+			}
+		} else if a.Source != b.Source {
 			add(ref, FindingSourceMismatch, a.Currency, a.Status)
 		}
-		if a.Destination != b.Destination {
+		if a.FeeSplitSide == "source" {
+			if a.Destination != b.Destination {
+				add(ref, FindingDestinationMismatch, a.Currency, a.Status)
+			}
+		} else if !destinationsMatch(a, b) {
 			add(ref, FindingDestinationMismatch, a.Currency, a.Status)
 		}
 		if !strings.EqualFold(strings.TrimSpace(a.Status), strings.TrimSpace(b.Status)) {
@@ -143,4 +164,102 @@ func sameInteger(a, b string) bool {
 	x, okX := new(big.Int).SetString(strings.TrimSpace(a), 10)
 	y, okY := new(big.Int).SetString(strings.TrimSpace(b), 10)
 	return okX && okY && x.Cmp(y) == 0
+}
+
+func destinationsMatch(application Record, ledger LedgerRecord) bool {
+	fee := new(big.Int)
+	if application.FeeAmount != "" {
+		parsed, ok := new(big.Int).SetString(strings.TrimSpace(application.FeeAmount), 10)
+		if !ok || parsed.Sign() < 0 {
+			return false
+		}
+		fee.Set(parsed)
+	}
+	net := new(big.Int)
+	if application.MerchantNetAmount != "" {
+		parsed, ok := new(big.Int).SetString(strings.TrimSpace(application.MerchantNetAmount), 10)
+		if !ok || parsed.Sign() < 0 {
+			return false
+		}
+		net.Set(parsed)
+	} else {
+		amount, ok := new(big.Int).SetString(strings.TrimSpace(application.Amount), 10)
+		if !ok {
+			return false
+		}
+		net.Set(amount)
+	}
+	if len(ledger.Destinations) == 0 {
+		return fee.Sign() == 0 && application.Destination == ledger.Destination
+	}
+	expected := map[string]string{application.Destination: net.String()}
+	if fee.Sign() > 0 {
+		if strings.TrimSpace(application.FeeBalanceID) == "" || application.FeeBalanceID == application.Destination {
+			return false
+		}
+		expected[application.FeeBalanceID] = fee.String()
+	}
+	if len(expected) != len(ledger.Destinations) {
+		return false
+	}
+	seen := make(map[string]struct{}, len(ledger.Destinations))
+	for _, leg := range ledger.Destinations {
+		if leg.BalanceID == "" || leg.PreciseAmount == "" {
+			return false
+		}
+		if _, duplicate := seen[leg.BalanceID]; duplicate {
+			return false
+		}
+		seen[leg.BalanceID] = struct{}{}
+		expectedAmount, exists := expected[leg.BalanceID]
+		if !exists || !sameInteger(expectedAmount, leg.PreciseAmount) {
+			return false
+		}
+	}
+	if ledger.Destination != "" && ledger.Destination != application.Destination {
+		return false
+	}
+	return true
+}
+
+func sourceLegsMatch(application Record, ledger LedgerRecord) bool {
+	fee, ok := new(big.Int).SetString(strings.TrimSpace(application.FeeAmount), 10)
+	if !ok || fee.Sign() < 0 {
+		return false
+	}
+	net, ok := new(big.Int).SetString(strings.TrimSpace(application.MerchantNetAmount), 10)
+	if !ok || net.Sign() < 0 {
+		return false
+	}
+	if len(ledger.Sources) == 0 {
+		return fee.Sign() == 0 && application.Source == ledger.Source
+	}
+	expected := map[string]string{application.Source: net.String()}
+	if fee.Sign() > 0 {
+		if strings.TrimSpace(application.FeeBalanceID) == "" || application.FeeBalanceID == application.Source {
+			return false
+		}
+		expected[application.FeeBalanceID] = fee.String()
+	}
+	if len(expected) != len(ledger.Sources) {
+		return false
+	}
+	seen := make(map[string]struct{}, len(ledger.Sources))
+	for _, leg := range ledger.Sources {
+		if leg.BalanceID == "" || leg.PreciseAmount == "" {
+			return false
+		}
+		if _, duplicate := seen[leg.BalanceID]; duplicate {
+			return false
+		}
+		seen[leg.BalanceID] = struct{}{}
+		expectedAmount, exists := expected[leg.BalanceID]
+		if !exists || !sameInteger(expectedAmount, leg.PreciseAmount) {
+			return false
+		}
+	}
+	if ledger.Source != "" && ledger.Source != application.Source {
+		return false
+	}
+	return true
 }

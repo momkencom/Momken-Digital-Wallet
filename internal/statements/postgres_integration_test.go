@@ -51,9 +51,9 @@ func TestPostgresStatementHistoryIncludesTransfersPurchasesFundingAndRefunds(t *
 	CREATE TABLE wallets(id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL, blnk_balance_id TEXT NOT NULL, currency TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active');
 	CREATE TABLE wallet_transfers(id TEXT, actor_id TEXT, source_wallet_id TEXT, destination_wallet_id TEXT, precise_amount NUMERIC, amount_precision BIGINT, currency TEXT, description TEXT, status TEXT, created_at TIMESTAMPTZ);
 	CREATE TABLE wallet_merchants(user_id TEXT, business_name TEXT);
-	CREATE TABLE wallet_purchases(id TEXT, actor_user_id TEXT, merchant_user_id TEXT, source_wallet_id TEXT, destination_balance_id TEXT, precise_amount NUMERIC, amount_precision BIGINT, currency TEXT, description TEXT, status TEXT, created_at TIMESTAMPTZ);
+	CREATE TABLE wallet_purchases(id TEXT, actor_user_id TEXT, merchant_user_id TEXT, source_wallet_id TEXT, source_balance_id TEXT, destination_balance_id TEXT, precise_amount NUMERIC, amount_precision BIGINT, currency TEXT, description TEXT, status TEXT, created_at TIMESTAMPTZ, fee_amount NUMERIC(78,0) NOT NULL DEFAULT 0, merchant_net_amount NUMERIC(78,0) NOT NULL DEFAULT 0, fee_balance_id TEXT NOT NULL DEFAULT '', blnk_transaction_id TEXT);
 	CREATE TABLE wallet_synthetic_fundings(id TEXT, actor_user_id TEXT, wallet_id TEXT, precise_amount NUMERIC, amount_precision BIGINT, currency TEXT, status TEXT, created_at TIMESTAMPTZ);
-	CREATE TABLE wallet_purchase_refunds(id TEXT, actor_user_id TEXT, purchase_id TEXT, source_wallet_id TEXT, destination_wallet_id TEXT, source_balance_id TEXT, destination_balance_id TEXT, precise_amount NUMERIC, amount_precision BIGINT, currency TEXT, description TEXT, status TEXT, created_at TIMESTAMPTZ);`
+	CREATE TABLE wallet_purchase_refunds(id TEXT, actor_user_id TEXT, purchase_id TEXT, source_wallet_id TEXT, destination_wallet_id TEXT, source_balance_id TEXT, destination_balance_id TEXT, precise_amount NUMERIC, amount_precision BIGINT, currency TEXT, description TEXT, status TEXT, created_at TIMESTAMPTZ, fee_amount NUMERIC(78,0) NOT NULL DEFAULT 0, merchant_net_amount NUMERIC(78,0) NOT NULL DEFAULT 0, fee_balance_id TEXT NOT NULL DEFAULT '', blnk_transaction_id TEXT);`
 	if _, err := pool.Exec(ctx, ddl); err != nil {
 		t.Fatalf("create isolated statement schema: %v", err)
 	}
@@ -74,12 +74,12 @@ func TestPostgresStatementHistoryIncludesTransfersPurchasesFundingAndRefunds(t *
 		INSERT INTO wallet_merchants(user_id,business_name) VALUES ('merchant-1','Coffee House');
 		INSERT INTO wallet_transfers(id,actor_id,source_wallet_id,destination_wallet_id,precise_amount,amount_precision,currency,description,status,created_at)
 			VALUES ('transfer-1','customer-1','wallet-1','wallet-2',1000,2,'YER','Peer transfer','applied',$1);
-		INSERT INTO wallet_purchases(id,actor_user_id,merchant_user_id,source_wallet_id,destination_balance_id,precise_amount,amount_precision,currency,description,status,created_at)
-			VALUES ('purchase-1','customer-1','merchant-1','wallet-1','bln-merchant-1',2500,2,'YER','Coffee purchase','applied',$1);
+		INSERT INTO wallet_purchases(id,actor_user_id,merchant_user_id,source_wallet_id,source_balance_id,destination_balance_id,precise_amount,amount_precision,currency,description,status,created_at,fee_amount,merchant_net_amount,fee_balance_id,blnk_transaction_id)
+			VALUES ('purchase-1','customer-1','merchant-1','wallet-1','bln-customer-1','bln-merchant-1',2500,2,'YER','Coffee purchase','applied',$1,250,2250,'bln-fees','txn-purchase-1');
 		INSERT INTO wallet_synthetic_fundings(id,actor_user_id,wallet_id,precise_amount,amount_precision,currency,status,created_at)
 			VALUES ('funding-1','customer-1','wallet-1',5000,2,'YER','applied',$1);
-		INSERT INTO wallet_purchase_refunds(id,actor_user_id,purchase_id,source_wallet_id,destination_wallet_id,source_balance_id,destination_balance_id,precise_amount,amount_precision,currency,description,status,created_at)
-			VALUES ('refund-1','merchant-1','purchase-1','wallet-merchant','wallet-1','bln-merchant-1','bln-customer-1',500,2,'YER','Coffee refund','applied',$1);
+		INSERT INTO wallet_purchase_refunds(id,actor_user_id,purchase_id,source_wallet_id,destination_wallet_id,source_balance_id,destination_balance_id,precise_amount,amount_precision,currency,description,status,created_at,fee_amount,merchant_net_amount,fee_balance_id,blnk_transaction_id)
+			VALUES ('refund-1','merchant-1','purchase-1','wallet-merchant','wallet-1','bln-merchant-1','bln-customer-1',500,2,'YER','Coffee refund','applied',$1,25,475,'bln-fees','txn-refund-1');
 	`, pgx.QueryExecModeSimpleProtocol, now)
 	conn.Release()
 	if err != nil {
@@ -114,13 +114,13 @@ func TestPostgresStatementHistoryIncludesTransfersPurchasesFundingAndRefunds(t *
 	if seen["transfer-1"].Direction != "debit" || seen["transfer-1"].CounterpartyName != "Peer Two" {
 		t.Fatalf("transfer history or counterparty is incorrect: %#v", seen["transfer-1"])
 	}
-	if seen["purchase-1"].Direction != "debit" || seen["purchase-1"].CounterpartyName != "Coffee House" {
+	if seen["purchase-1"].Direction != "debit" || seen["purchase-1"].CounterpartyName != "Coffee House" || seen["purchase-1"].Amount != "2500" || seen["purchase-1"].GrossAmount != "2500" || seen["purchase-1"].FeeAmount != "250" {
 		t.Fatalf("merchant purchase history is incorrect: %#v", seen["purchase-1"])
 	}
 	if seen["funding-1"].Direction != "credit" || seen["funding-1"].CounterpartyName != "Momken funding" {
 		t.Fatalf("synthetic funding history is incorrect: %#v", seen["funding-1"])
 	}
-	if seen["refund-1"].Direction != "credit" || seen["refund-1"].CounterpartyName != "Coffee House" {
+	if seen["refund-1"].Direction != "credit" || seen["refund-1"].CounterpartyName != "Coffee House" || seen["refund-1"].Amount != "500" || seen["refund-1"].GrossAmount != "500" || seen["refund-1"].FeeAmount != "25" {
 		t.Fatalf("purchase refund history is incorrect: %#v", seen["refund-1"])
 	}
 
@@ -135,9 +135,50 @@ func TestPostgresStatementHistoryIncludesTransfersPurchasesFundingAndRefunds(t *
 	for _, entry := range merchantEntries {
 		merchantSeen[entry.ID] = entry
 	}
-	if merchantSeen["purchase-1"].Direction != "credit" || merchantSeen["purchase-1"].CounterpartyName != "Buyer One" ||
-		merchantSeen["refund-1"].Direction != "debit" || merchantSeen["refund-1"].CounterpartyName != "Buyer One" {
+	if merchantSeen["purchase-1"].Direction != "credit" || merchantSeen["purchase-1"].CounterpartyName != "Buyer One" || merchantSeen["purchase-1"].Amount != "2250" || merchantSeen["purchase-1"].GrossAmount != "2500" || merchantSeen["purchase-1"].FeeAmount != "250" ||
+		merchantSeen["refund-1"].Direction != "debit" || merchantSeen["refund-1"].CounterpartyName != "Buyer One" || merchantSeen["refund-1"].Amount != "475" || merchantSeen["refund-1"].GrossAmount != "500" || merchantSeen["refund-1"].FeeAmount != "25" {
 		t.Fatalf("merchant statement must include purchase credit and payer/refund details: %#v", merchantSeen)
+	}
+
+	ledgerEntries := []Entry{
+		{ID: "child-purchase", Direction: "debit", Amount: "2500", LedgerParentTransactionID: "txn-purchase-1"},
+		{ID: "child-refund", Direction: "credit", Amount: "500", LedgerParentTransactionID: "txn-refund-1"},
+	}
+	enriched, err := store.EnrichLedgerEntries(ctx, "bln-customer-1", ledgerEntries)
+	if err != nil {
+		t.Fatalf("enrich Blnk ledger statement postings: %v", err)
+	}
+	enrichedByID := map[string]Entry{}
+	for _, entry := range enriched {
+		enrichedByID[entry.ID] = entry
+	}
+	if enrichedByID["purchase-1"].Amount != "2500" || enrichedByID["purchase-1"].GrossAmount != "2500" || enrichedByID["purchase-1"].FeeAmount != "250" || enrichedByID["purchase-1"].CounterpartyBalanceID != "bln-merchant-1" {
+		t.Fatalf("purchase debit must expose gross and fee allocation with merchant counterparty: %#v", enrichedByID["purchase-1"])
+	}
+	if enrichedByID["refund-1"].Amount != "500" || enrichedByID["refund-1"].GrossAmount != "500" || enrichedByID["refund-1"].FeeAmount != "25" || enrichedByID["refund-1"].CounterpartyBalanceID != "bln-merchant-1" {
+		t.Fatalf("refund credit must expose gross and reversed fee allocation with merchant counterparty: %#v", enrichedByID["refund-1"])
+	}
+
+	merchantLedgerEntries, err := store.EnrichLedgerEntries(ctx, "bln-merchant-1", []Entry{
+		{ID: "purchase-leg", Direction: "credit", Amount: "2250", LedgerParentTransactionID: "txn-purchase-1"},
+		{ID: "refund-leg", Direction: "debit", Amount: "475", LedgerParentTransactionID: "txn-refund-1"},
+	})
+	if err != nil {
+		t.Fatalf("enrich merchant ledger statement postings: %v", err)
+	}
+	if merchantLedgerEntries[0].Amount != "2250" || merchantLedgerEntries[0].FeeAmount != "250" ||
+		merchantLedgerEntries[1].Amount != "475" || merchantLedgerEntries[1].FeeAmount != "25" {
+		t.Fatalf("merchant statement must show net proceeds and merchant-funded refund portions: %#v", merchantLedgerEntries)
+	}
+	feeLedgerEntries, err := store.EnrichLedgerEntries(ctx, "bln-fees", []Entry{
+		{ID: "fee-purchase-leg", Direction: "credit", Amount: "250", LedgerParentTransactionID: "txn-purchase-1"},
+		{ID: "fee-refund-leg", Direction: "debit", Amount: "25", LedgerParentTransactionID: "txn-refund-1"},
+	})
+	if err != nil {
+		t.Fatalf("enrich platform fee ledger postings: %v", err)
+	}
+	if feeLedgerEntries[0].Amount != "250" || feeLedgerEntries[1].Amount != "25" {
+		t.Fatalf("platform fee account must show fee income and fee reversals: %#v", feeLedgerEntries)
 	}
 
 	adminEntries, err := store.ListAdminEntries(ctx, "wallet-1", 20, 0, time.Time{}, time.Time{})

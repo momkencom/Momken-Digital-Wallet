@@ -65,3 +65,14 @@ func TestRefundPolicyUsesOriginalCurrencyPrecisionButAllowsSmallPartialRefunds(t
 		t.Fatalf("refund policy must allow partial amounts while the purchase lock enforces remaining amount: %+v", got)
 	}
 }
+
+func TestRefundResponseIncludesGrossFeeAndMerchantNetAmounts(t *testing.T) {
+	got := refundResponse(transfers.Transfer{
+		ID: "refund-1", Amount: "6000", FeeAmount: "160", MerchantNetAmount: "5840",
+		Currency: "YER", Status: transfers.StatusApplied,
+	}, "purchase-1")
+	body, ok := got["refund"].(map[string]any)
+	if !ok || body["gross_amount"] != "6000" || body["fee_amount"] != "160" || body["merchant_net_amount"] != "5840" {
+		t.Fatalf("refund response must expose exact gross, fee, and merchant-net amounts: %#v", got)
+	}
+}

@@ -37,7 +37,7 @@ func (s *PostgresStore) Reserve(ctx context.Context, in transfers.Transfer) (tra
 		return transfers.Transfer{}, false, err
 	}
 	defer tx.Rollback(ctx)
-	existing, err := scanPurchase(tx.QueryRow(ctx, `SELECT id,actor_user_id,idempotency_key,request_fingerprint,reference,source_wallet_id,point_number,source_balance_id,destination_balance_id,precise_amount::text,amount_precision,currency_policy_version,currency,description,status,COALESCE(blnk_transaction_id,''),created_at FROM wallet_purchases WHERE actor_user_id=$1 AND idempotency_key=$2`, in.ActorID, in.IdempotencyKey))
+	existing, err := scanPurchase(tx.QueryRow(ctx, `SELECT id,actor_user_id,idempotency_key,request_fingerprint,reference,source_wallet_id,point_number,source_balance_id,destination_balance_id,precise_amount::text,amount_precision,currency_policy_version,currency,description,status,COALESCE(blnk_transaction_id,''),created_at,fee_amount::text,merchant_net_amount::text,COALESCE(fee_policy_version,0),fee_balance_id FROM wallet_purchases WHERE actor_user_id=$1 AND idempotency_key=$2`, in.ActorID, in.IdempotencyKey))
 	if err == nil {
 		if err = tx.Commit(ctx); err != nil {
 			return transfers.Transfer{}, false, err
@@ -52,12 +52,12 @@ func (s *PostgresStore) Reserve(ctx context.Context, in transfers.Transfer) (tra
 	if err != nil {
 		return transfers.Transfer{}, false, transfers.ErrUnauthorized
 	}
-	tag, err := tx.Exec(ctx, `INSERT INTO wallet_purchases(id,actor_user_id,idempotency_key,request_fingerprint,reference,source_wallet_id,merchant_user_id,merchant_point_id,point_number,source_balance_id,destination_balance_id,precise_amount,amount_precision,currency_policy_version,currency,description,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) ON CONFLICT(actor_user_id,idempotency_key) DO NOTHING`, in.ID, in.ActorID, in.IdempotencyKey, in.RequestFingerprint, in.Reference, in.SourceWalletID, merchantID, pointID, in.DestinationWalletID, in.SourceBalanceID, in.DestinationBalanceID, in.Amount, in.Precision, in.CurrencyPolicyVersion, in.Currency, in.Description, in.Status)
+	tag, err := tx.Exec(ctx, `INSERT INTO wallet_purchases(id,actor_user_id,idempotency_key,request_fingerprint,reference,source_wallet_id,merchant_user_id,merchant_point_id,point_number,source_balance_id,destination_balance_id,precise_amount,amount_precision,currency_policy_version,currency,description,status,fee_amount,merchant_net_amount,fee_policy_version,fee_balance_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,NULLIF($20,0),$21) ON CONFLICT(actor_user_id,idempotency_key) DO NOTHING`, in.ID, in.ActorID, in.IdempotencyKey, in.RequestFingerprint, in.Reference, in.SourceWalletID, merchantID, pointID, in.DestinationWalletID, in.SourceBalanceID, in.DestinationBalanceID, in.Amount, in.Precision, in.CurrencyPolicyVersion, in.Currency, in.Description, in.Status, defaultFeeAmount(in), defaultMerchantNetAmount(in), in.FeePolicyVersion, in.FeeBalanceID)
 	if err != nil {
 		return transfers.Transfer{}, false, err
 	}
 	created := tag.RowsAffected() == 1
-	out, err := scanPurchase(tx.QueryRow(ctx, `SELECT id,actor_user_id,idempotency_key,request_fingerprint,reference,source_wallet_id,point_number,source_balance_id,destination_balance_id,precise_amount::text,amount_precision,currency_policy_version,currency,description,status,COALESCE(blnk_transaction_id,''),created_at FROM wallet_purchases WHERE actor_user_id=$1 AND idempotency_key=$2`, in.ActorID, in.IdempotencyKey))
+	out, err := scanPurchase(tx.QueryRow(ctx, `SELECT id,actor_user_id,idempotency_key,request_fingerprint,reference,source_wallet_id,point_number,source_balance_id,destination_balance_id,precise_amount::text,amount_precision,currency_policy_version,currency,description,status,COALESCE(blnk_transaction_id,''),created_at,fee_amount::text,merchant_net_amount::text,COALESCE(fee_policy_version,0),fee_balance_id FROM wallet_purchases WHERE actor_user_id=$1 AND idempotency_key=$2`, in.ActorID, in.IdempotencyKey))
 	if err != nil {
 		return transfers.Transfer{}, false, err
 	}
@@ -71,9 +71,23 @@ func (s *PostgresStore) Reserve(ctx context.Context, in transfers.Transfer) (tra
 	}
 	return out, created, nil
 }
+
+func defaultFeeAmount(in transfers.Transfer) string {
+	if in.FeeAmount == "" {
+		return "0"
+	}
+	return in.FeeAmount
+}
+func defaultMerchantNetAmount(in transfers.Transfer) string {
+	if in.MerchantNetAmount == "" {
+		return in.Amount
+	}
+	return in.MerchantNetAmount
+}
+
 func scanPurchase(row pgx.Row) (transfers.Transfer, error) {
 	var t transfers.Transfer
-	err := row.Scan(&t.ID, &t.ActorID, &t.IdempotencyKey, &t.RequestFingerprint, &t.Reference, &t.SourceWalletID, &t.DestinationWalletID, &t.SourceBalanceID, &t.DestinationBalanceID, &t.Amount, &t.Precision, &t.CurrencyPolicyVersion, &t.Currency, &t.Description, &t.Status, &t.BlnkTransactionID, &t.CreatedAt)
+	err := row.Scan(&t.ID, &t.ActorID, &t.IdempotencyKey, &t.RequestFingerprint, &t.Reference, &t.SourceWalletID, &t.DestinationWalletID, &t.SourceBalanceID, &t.DestinationBalanceID, &t.Amount, &t.Precision, &t.CurrencyPolicyVersion, &t.Currency, &t.Description, &t.Status, &t.BlnkTransactionID, &t.CreatedAt, &t.FeeAmount, &t.MerchantNetAmount, &t.FeePolicyVersion, &t.FeeBalanceID)
 	return t, err
 }
 func (s *PostgresStore) Update(ctx context.Context, id, status, txnID string) error {
@@ -124,7 +138,7 @@ func (s *PostgresStore) ListReconciliation(ctx context.Context, limit int) ([]tr
 	if limit < 1 || limit > 100 {
 		return nil, errors.New("invalid purchase reconciliation limit")
 	}
-	rows, err := s.pool.Query(ctx, `SELECT id,actor_user_id,idempotency_key,request_fingerprint,reference,source_wallet_id,point_number,source_balance_id,destination_balance_id,precise_amount::text,amount_precision,currency_policy_version,currency,description,status,COALESCE(blnk_transaction_id,''),created_at FROM wallet_purchases WHERE status IN ('initiating','pending','unknown') ORDER BY created_at ASC,id ASC LIMIT $1`, limit)
+	rows, err := s.pool.Query(ctx, `SELECT id,actor_user_id,idempotency_key,request_fingerprint,reference,source_wallet_id,point_number,source_balance_id,destination_balance_id,precise_amount::text,amount_precision,currency_policy_version,currency,description,status,COALESCE(blnk_transaction_id,''),created_at,fee_amount::text,merchant_net_amount::text,COALESCE(fee_policy_version,0),fee_balance_id FROM wallet_purchases WHERE status IN ('initiating','pending','unknown') ORDER BY created_at ASC,id ASC LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -140,7 +154,7 @@ func (s *PostgresStore) ListReconciliation(ctx context.Context, limit int) ([]tr
 	return items, rows.Err()
 }
 func (s *PostgresStore) GetReconciliation(ctx context.Context, id string) (transfers.Transfer, bool, error) {
-	item, err := scanPurchase(s.pool.QueryRow(ctx, `SELECT id,actor_user_id,idempotency_key,request_fingerprint,reference,source_wallet_id,point_number,source_balance_id,destination_balance_id,precise_amount::text,amount_precision,currency_policy_version,currency,description,status,COALESCE(blnk_transaction_id,''),created_at FROM wallet_purchases WHERE id=$1`, id))
+	item, err := scanPurchase(s.pool.QueryRow(ctx, `SELECT id,actor_user_id,idempotency_key,request_fingerprint,reference,source_wallet_id,point_number,source_balance_id,destination_balance_id,precise_amount::text,amount_precision,currency_policy_version,currency,description,status,COALESCE(blnk_transaction_id,''),created_at,fee_amount::text,merchant_net_amount::text,COALESCE(fee_policy_version,0),fee_balance_id FROM wallet_purchases WHERE id=$1`, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return transfers.Transfer{}, false, nil
 	}

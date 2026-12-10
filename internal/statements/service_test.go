@@ -228,3 +228,17 @@ func TestValidQueryCapsStatementOffsetToBoundedLedgerScan(t *testing.T) {
 		t.Fatal("maximum supported statement offset should remain valid")
 	}
 }
+
+func TestStatementCombinesAtomicSplitLegsIntoOneWalletMovement(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	entries, err := entriesFromLedgerTransactions("bln-customer", "YER", []ledger.TransactionSnapshot{
+		{Reference: "refund-leg-1", ParentTransactionID: "txn-refund-root", PreciseAmount: "5840", Precision: 2, Currency: "YER", Source: "bln-merchant", Destination: "bln-customer", Status: "APPLIED", CreatedAt: now},
+		{Reference: "refund-leg-2", ParentTransactionID: "txn-refund-root", PreciseAmount: "160", Precision: 2, Currency: "YER", Source: "bln-fees", Destination: "bln-customer", Status: "APPLIED", CreatedAt: now},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Direction != "credit" || entries[0].Amount != "6000" || entries[0].LedgerParentTransactionID != "txn-refund-root" {
+		t.Fatalf("atomic split legs must appear as one gross wallet movement: %#v", entries)
+	}
+}

@@ -25,13 +25,25 @@ type Client struct {
 	httpClient *http.Client
 }
 
+type DestinationLeg struct {
+	BalanceID     string
+	PreciseAmount *big.Int
+}
+
+type SourceLeg struct {
+	BalanceID     string
+	PreciseAmount *big.Int
+}
+
 type TransactionRequest struct {
 	PreciseAmount      *big.Int
 	Precision          int64
 	Currency           string
 	Reference          string
 	Source             string
+	Sources            []SourceLeg
 	Destination        string
+	Destinations       []DestinationLeg
 	Description        string
 	MetaData           blnkgo.MetaData
 	InflightExpiryDate *time.Time
@@ -117,8 +129,59 @@ func (c *Client) CreateTransaction(input TransactionRequest) (*blnkgo.Transactio
 	if strings.TrimSpace(input.Reference) == "" || input.Reference != strings.TrimSpace(input.Reference) {
 		return nil, fmt.Errorf("%w: unique transaction reference is required", ErrInvalidRequest)
 	}
-	if strings.TrimSpace(input.Source) == "" || strings.TrimSpace(input.Destination) == "" || input.Source != strings.TrimSpace(input.Source) || input.Destination != strings.TrimSpace(input.Destination) || input.Source == input.Destination {
-		return nil, fmt.Errorf("%w: source and destination must be different non-empty balances", ErrInvalidRequest)
+	var sources []blnkgo.Source
+	var destinations []blnkgo.Source
+	switch {
+	case len(input.Sources) > 0:
+		if input.Source != "" || input.Destination == "" || input.Destination != strings.TrimSpace(input.Destination) || len(input.Sources) < 2 || len(input.Destinations) > 0 {
+			return nil, fmt.Errorf("%w: multi-source transactions require one destination and at least two sources", ErrInvalidRequest)
+		}
+		seen := make(map[string]struct{}, len(input.Sources))
+		total := new(big.Int)
+		sources = make([]blnkgo.Source, 0, len(input.Sources))
+		for _, leg := range input.Sources {
+			if leg.BalanceID == "" || leg.BalanceID != strings.TrimSpace(leg.BalanceID) ||
+				leg.BalanceID == input.Destination || leg.PreciseAmount == nil || leg.PreciseAmount.Sign() <= 0 {
+				return nil, fmt.Errorf("%w: split source must have a unique balance and positive exact amount", ErrInvalidRequest)
+			}
+			if _, duplicate := seen[leg.BalanceID]; duplicate {
+				return nil, fmt.Errorf("%w: duplicate split source", ErrInvalidRequest)
+			}
+			seen[leg.BalanceID] = struct{}{}
+			total.Add(total, leg.PreciseAmount)
+			sources = append(sources, blnkgo.Source{Identifier: leg.BalanceID, PreciseDistribution: leg.PreciseAmount.String()})
+		}
+		if total.Cmp(input.PreciseAmount) != 0 {
+			return nil, fmt.Errorf("%w: split source amounts must sum exactly to the transaction amount", ErrInvalidRequest)
+		}
+	case len(input.Destinations) > 0:
+		if input.Source == "" || input.Source != strings.TrimSpace(input.Source) || input.Destination != "" || len(input.Destinations) < 2 {
+			return nil, fmt.Errorf("%w: split destinations require one source and at least two destinations", ErrInvalidRequest)
+		}
+		seen := make(map[string]struct{}, len(input.Destinations))
+		total := new(big.Int)
+		destinations = make([]blnkgo.Source, 0, len(input.Destinations))
+		for _, leg := range input.Destinations {
+			if leg.BalanceID == "" || leg.BalanceID != strings.TrimSpace(leg.BalanceID) ||
+				leg.BalanceID == input.Source || leg.PreciseAmount == nil || leg.PreciseAmount.Sign() <= 0 {
+				return nil, fmt.Errorf("%w: split destination must have a unique balance and positive exact amount", ErrInvalidRequest)
+			}
+			if _, duplicate := seen[leg.BalanceID]; duplicate {
+				return nil, fmt.Errorf("%w: duplicate split destination", ErrInvalidRequest)
+			}
+			seen[leg.BalanceID] = struct{}{}
+			total.Add(total, leg.PreciseAmount)
+			destinations = append(destinations, blnkgo.Source{Identifier: leg.BalanceID, PreciseDistribution: leg.PreciseAmount.String()})
+		}
+		if total.Cmp(input.PreciseAmount) != 0 {
+			return nil, fmt.Errorf("%w: split destination amounts must sum exactly to the transaction amount", ErrInvalidRequest)
+		}
+	default:
+		if strings.TrimSpace(input.Source) == "" || input.Source != strings.TrimSpace(input.Source) ||
+			strings.TrimSpace(input.Destination) == "" || input.Destination != strings.TrimSpace(input.Destination) ||
+			input.Source == input.Destination {
+			return nil, fmt.Errorf("%w: source and destination must be different non-empty balances", ErrInvalidRequest)
+		}
 	}
 
 	amount := new(big.Int).Set(input.PreciseAmount)
@@ -129,7 +192,10 @@ func (c *Client) CreateTransaction(input TransactionRequest) (*blnkgo.Transactio
 			Currency:      input.Currency,
 			Reference:     input.Reference,
 			Source:        input.Source,
+			Sources:       sources,
 			Destination:   input.Destination,
+			Destinations:  destinations,
+			Atomic:        len(sources) > 0 || len(destinations) > 0,
 			Description:   input.Description,
 			MetaData:      input.MetaData,
 			SkipQueue:     true,
@@ -186,15 +252,16 @@ func (c *Client) GetBalance(balanceID string, withQueued bool) (*blnkgo.LedgerBa
 }
 
 type TransactionSnapshot struct {
-	Reference     string
-	PreciseAmount string
-	Precision     int
-	Currency      string
-	Source        string
-	Destination   string
-	Description   string
-	Status        string
-	CreatedAt     time.Time
+	Reference           string
+	ParentTransactionID string
+	PreciseAmount       string
+	Precision           int
+	Currency            string
+	Source              string
+	Destination         string
+	Description         string
+	Status              string
+	CreatedAt           time.Time
 }
 
 // ListTransactionsForBalance uses Blnk's database filter endpoint so statement
@@ -206,12 +273,12 @@ func (c *Client) ListTransactionsForBalance(balanceID string, limit, offset int,
 		limit < 1 || limit > 100 || offset < 0 || offset > 1000 {
 		return nil, 0, fmt.Errorf("%w: invalid wallet transaction page request", ErrInvalidRequest)
 	}
-	target := offset + limit
-	debits, debitCount, err := c.listAppliedBalanceSide(balanceID, "source", target, from, to)
+	rawTarget := minInt((offset+limit)*2, 2200)
+	debits, debitCount, err := c.listAppliedBalanceSide(balanceID, "source", rawTarget, from, to)
 	if err != nil {
 		return nil, 0, err
 	}
-	credits, creditCount, err := c.listAppliedBalanceSide(balanceID, "destination", target, from, to)
+	credits, creditCount, err := c.listAppliedBalanceSide(balanceID, "destination", rawTarget, from, to)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -223,21 +290,66 @@ func (c *Client) ListTransactionsForBalance(balanceID string, limit, offset int,
 		}
 		seenReferences[item.Reference] = struct{}{}
 	}
-	sort.Slice(items, func(i, j int) bool {
-		if !items[i].CreatedAt.Equal(items[j].CreatedAt) {
-			return items[i].CreatedAt.After(items[j].CreatedAt)
+
+	grouped := make([]TransactionSnapshot, 0, len(items))
+	groupIndexes := make(map[string]int, len(items))
+	for _, item := range items {
+		if item.ParentTransactionID == "" {
+			grouped = append(grouped, item)
+			continue
 		}
-		return items[i].Reference > items[j].Reference
-	})
-	total := debitCount + creditCount
-	if int64(len(items)) < minInt64(int64(target), total) {
-		return nil, 0, errors.New("Blnk wallet transaction extract is shorter than its reported count")
+		direction := ""
+		switch {
+		case item.Source == balanceID && item.Destination != balanceID:
+			direction = "debit"
+		case item.Destination == balanceID && item.Source != balanceID:
+			direction = "credit"
+		default:
+			return nil, 0, errors.New("Blnk returned a split leg outside the requested wallet")
+		}
+		key := item.ParentTransactionID + "\x00" + direction
+		if index, exists := groupIndexes[key]; exists {
+			current, ok := new(big.Int).SetString(grouped[index].PreciseAmount, 10)
+			legAmount, legOK := new(big.Int).SetString(item.PreciseAmount, 10)
+			if !ok || !legOK || legAmount.Sign() <= 0 {
+				return nil, 0, errors.New("Blnk split legs contain an invalid precise amount")
+			}
+			current.Add(current, legAmount)
+			grouped[index].PreciseAmount = current.String()
+			if direction == "debit" && grouped[index].Destination != item.Destination {
+				grouped[index].Destination = ""
+			}
+			if direction == "credit" && grouped[index].Source != item.Source {
+				grouped[index].Source = ""
+			}
+			if item.CreatedAt.After(grouped[index].CreatedAt) {
+				grouped[index].CreatedAt = item.CreatedAt
+			}
+			continue
+		}
+		groupIndexes[key] = len(grouped)
+		grouped = append(grouped, item)
 	}
-	if offset >= len(items) {
+	sort.Slice(grouped, func(i, j int) bool {
+		if !grouped[i].CreatedAt.Equal(grouped[j].CreatedAt) {
+			return grouped[i].CreatedAt.After(grouped[j].CreatedAt)
+		}
+		return grouped[i].Reference > grouped[j].Reference
+	})
+	rawTotal := debitCount + creditCount
+	complete := int64(len(debits)) == debitCount && int64(len(credits)) == creditCount
+	if len(grouped) < offset+limit && int64(len(items)) < rawTotal {
+		return nil, 0, errors.New("Blnk split transaction scan did not cover the requested statement page")
+	}
+	total := int64(-1)
+	if complete {
+		total = int64(len(grouped))
+	}
+	if offset >= len(grouped) {
 		return []TransactionSnapshot{}, total, nil
 	}
-	end := minInt(offset+limit, len(items))
-	page := append([]TransactionSnapshot(nil), items[offset:end]...)
+	end := minInt(offset+limit, len(grouped))
+	page := append([]TransactionSnapshot(nil), grouped[offset:end]...)
 	return page, total, nil
 }
 
@@ -329,7 +441,7 @@ func (c *Client) listAppliedBalanceSide(balanceID, field string, target int, fro
 				return nil, 0, fmt.Errorf("Blnk wallet transaction %d has an invalid reference", i)
 			}
 			items = append(items, TransactionSnapshot{
-				Reference: reference, PreciseAmount: txn.PreciseAmount.String(), Precision: int(txn.Precision),
+				Reference: reference, ParentTransactionID: txn.ParentTransactionID, PreciseAmount: txn.PreciseAmount.String(), Precision: int(txn.Precision),
 				Currency: txn.Currency, Source: txn.Source, Destination: txn.Destination,
 				Description: txn.Description, Status: string(txn.Status), CreatedAt: txn.CreatedAt,
 			})

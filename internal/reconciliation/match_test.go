@@ -88,3 +88,61 @@ func TestMatchCarriesCurrencyAndStatusIntoFinding(t *testing.T) {
 		t.Fatalf("finding dimensions missing or not normalized: %#v", result)
 	}
 }
+
+func TestMatchAcceptsExactMerchantFeeSplitPosting(t *testing.T) {
+	app := Record{
+		Reference: "purchase-fee-1", Amount: "10000", Precision: 2, Currency: "YER",
+		Source: "bln-customer", Destination: "bln-merchant", Status: "applied",
+		FeeAmount: "267", MerchantNetAmount: "9733", FeeBalanceID: "bln-platform-fees", FeeSplitSide: "destination",
+	}
+	ledger := LedgerRecord{
+		Reference: app.Reference, Amount: "10000", Precision: 2, Currency: "YER",
+		Source: "bln-customer", Status: "APPLIED",
+		Destinations: []DestinationLeg{
+			{BalanceID: "bln-merchant", PreciseAmount: "9733"},
+			{BalanceID: "bln-platform-fees", PreciseAmount: "267"},
+		},
+	}
+	if got := Match([]Record{app}, []LedgerRecord{ledger}); len(got) != 0 {
+		t.Fatalf("exact merchant fee split should reconcile: %#v", got)
+	}
+}
+
+func TestMatchDetectsMerchantFeeSplitDestinationOrAllocationMismatch(t *testing.T) {
+	app := Record{
+		Reference: "purchase-fee-2", Amount: "10000", Precision: 2, Currency: "YER",
+		Source: "bln-customer", Destination: "bln-merchant", Status: "applied",
+		FeeAmount: "267", MerchantNetAmount: "9733", FeeBalanceID: "bln-platform-fees",
+	}
+	ledger := LedgerRecord{
+		Reference: app.Reference, Amount: "10000", Precision: 2, Currency: "YER",
+		Source: "bln-customer", Status: "APPLIED",
+		Destinations: []DestinationLeg{
+			{BalanceID: "bln-merchant", PreciseAmount: "9700"},
+			{BalanceID: "bln-platform-fees", PreciseAmount: "300"},
+		},
+	}
+	got := Match([]Record{app}, []LedgerRecord{ledger})
+	if len(got) != 1 || got[0].Finding != FindingDestinationMismatch {
+		t.Fatalf("fee allocation mismatch must be detected: %#v", got)
+	}
+}
+
+func TestMatchAcceptsExactRefundFeeSourceSplitPosting(t *testing.T) {
+	app := Record{
+		Reference: "purchase_refund_fee", Amount: "6000", Precision: 2, Currency: "YER",
+		Source: "bln-merchant", Destination: "bln-customer", Status: "applied",
+		FeeAmount: "160", MerchantNetAmount: "5840", FeeBalanceID: "bln-platform-fees", FeeSplitSide: "source",
+	}
+	ledger := LedgerRecord{
+		Reference: app.Reference, Amount: "6000", Precision: 2, Currency: "YER",
+		Destination: "bln-customer", Status: "APPLIED",
+		Sources: []DestinationLeg{
+			{BalanceID: "bln-merchant", PreciseAmount: "5840"},
+			{BalanceID: "bln-platform-fees", PreciseAmount: "160"},
+		},
+	}
+	if got := Match([]Record{app}, []LedgerRecord{ledger}); len(got) != 0 {
+		t.Fatalf("exact refund fee source split should reconcile: %#v", got)
+	}
+}

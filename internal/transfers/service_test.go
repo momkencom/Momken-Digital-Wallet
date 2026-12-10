@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	blnkgo "github.com/blnkfinance/blnk-go"
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/fees"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/ledger"
 )
 
@@ -409,5 +410,106 @@ func TestTransferRejectsUnknownReferenceNamespace(t *testing.T) {
 	}
 	if store.exists {
 		t.Fatal("unsupported operation namespace must not reserve a financial operation")
+	}
+}
+
+type fakeMerchantFeePolicies struct {
+	policy fees.Policy
+	err    error
+}
+
+func (p fakeMerchantFeePolicies) ActivePolicy(context.Context, string) (fees.Policy, error) {
+	return p.policy, p.err
+}
+
+func TestMerchantPurchaseFeeUsesExactAtomicLedgerSplit(t *testing.T) {
+	store := &fakeStore{}
+	ledgerClient := &fakeLedger{}
+	policy := fees.Policy{
+		Version: 3, Currency: "YER", Enabled: true, RateBPS: 267,
+		FixedAmount: "0", MinAmount: "0", MaxAmount: "0",
+		RoundingMode: fees.RoundingFloor, PlatformBalanceID: "bln-platform-fees",
+	}
+	service := NewServiceWithMerchantFees(store, ledgerClient, fakeAuthorizer{source: "bln-customer", destination: "bln-merchant"}, testPolicy(), fakeMerchantFeePolicies{policy: policy})
+	request := validRequest()
+	request.Amount = big.NewInt(10000)
+	request.ApplyMerchantFee = true
+	got, err := service.Transfer(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.FeeAmount != "267" || got.MerchantNetAmount != "9733" || got.FeePolicyVersion != 3 || got.FeeBalanceID != "bln-platform-fees" {
+		t.Fatalf("fee allocation was not persisted in operation: %+v", got)
+	}
+	if ledgerClient.createRequest.Destination != "" || len(ledgerClient.createRequest.Destinations) != 2 ||
+		ledgerClient.createRequest.Destinations[0].BalanceID != "bln-merchant" ||
+		ledgerClient.createRequest.Destinations[0].PreciseAmount.String() != "9733" ||
+		ledgerClient.createRequest.Destinations[1].BalanceID != "bln-platform-fees" ||
+		ledgerClient.createRequest.Destinations[1].PreciseAmount.String() != "267" {
+		t.Fatalf("ledger must receive exact single-transaction split destinations: %+v", ledgerClient.createRequest)
+	}
+	if store.transfer.FeeAmount != "267" || store.transfer.MerchantNetAmount != "9733" {
+		t.Fatalf("durable reservation must retain exact fee allocation: %+v", store.transfer)
+	}
+}
+
+func TestMerchantPurchaseFeeFailsClosedWhenPolicyOrFeeBalanceIsInvalid(t *testing.T) {
+	request := validRequest()
+	request.ApplyMerchantFee = true
+	for _, tc := range []struct {
+		name        string
+		provider    MerchantFeePolicyProvider
+		destination string
+	}{
+		{"missing provider", nil, "bln-merchant"},
+		{"fee balance equals merchant", fakeMerchantFeePolicies{policy: fees.Policy{Version: 2, Currency: "YER", Enabled: true, RateBPS: 100, FixedAmount: "0", MinAmount: "0", MaxAmount: "0", RoundingMode: fees.RoundingFloor, PlatformBalanceID: "bln-merchant"}}, "bln-merchant"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ledgerClient := &fakeLedger{}
+			service := NewServiceWithMerchantFees(&fakeStore{}, ledgerClient, fakeAuthorizer{source: "bln-customer", destination: tc.destination}, testPolicy(), tc.provider)
+			if _, err := service.Transfer(context.Background(), request); !errors.Is(err, ErrInvalidTransfer) {
+				t.Fatalf("invalid fee configuration must fail closed, got %v", err)
+			}
+			if ledgerClient.created != 0 {
+				t.Fatal("invalid fee configuration must not reach Blnk")
+			}
+		})
+	}
+}
+
+func TestRefundServicePostsAtomicMultiSourceFeeReversal(t *testing.T) {
+	req := Request{
+		ActorID: "merchant-1", IdempotencyKey: "refund-1", SourceWalletID: "merchant-wallet",
+		DestinationWalletID: "purchase-1", Amount: big.NewInt(6000), Currency: "YER",
+		ReferencePrefix: "purchase_refund_", ParentOperationID: "purchase-1",
+	}
+	reserved := Transfer{
+		ID: "refund-record-1", ActorID: req.ActorID, IdempotencyKey: req.IdempotencyKey,
+		RequestFingerprint: fingerprint(req), Reference: "purchase_refund_0123456789abcdef0123456789abcdef",
+		SourceWalletID: req.SourceWalletID, DestinationWalletID: req.DestinationWalletID,
+		SourceBalanceID: "bln-merchant", DestinationBalanceID: "bln-customer",
+		Amount: "6000", Precision: 100, CurrencyPolicyVersion: 1, Currency: "YER",
+		Status: StatusInitiating, FeeAmount: "160", MerchantNetAmount: "5840",
+		FeePolicyVersion: 2, FeeBalanceID: "bln-fees",
+		SourceLegs: []ledger.SourceLeg{
+			{BalanceID: "bln-merchant", PreciseAmount: big.NewInt(5840)},
+			{BalanceID: "bln-fees", PreciseAmount: big.NewInt(160)},
+		},
+	}
+	store := &fakeStore{exists: true, transfer: reserved}
+	ledgerClient := &fakeLedger{}
+	service := newTestService(store, ledgerClient, fakeAuthorizer{source: "bln-merchant", destination: "bln-customer"})
+	got, err := service.Transfer(context.Background(), req)
+	if err != nil || got.Status != StatusApplied {
+		t.Fatalf("refund should complete with fee reversal: %+v err=%v", got, err)
+	}
+	post := ledgerClient.createRequest
+	if post.Source != "" || post.Destination != "bln-customer" || len(post.Sources) != 2 ||
+		post.Sources[0].BalanceID != "bln-merchant" || post.Sources[0].PreciseAmount.String() != "5840" ||
+		post.Sources[1].BalanceID != "bln-fees" || post.Sources[1].PreciseAmount.String() != "160" {
+		t.Fatalf("ledger refund must reverse merchant and fee balances as exact source legs: %+v", post)
+	}
+	if post.PreciseAmount.String() != "6000" || post.MetaData["refund_fee_amount"] != "160" {
+		t.Fatalf("refund ledger request lost gross amount or fee allocation metadata: %+v", post)
 	}
 }

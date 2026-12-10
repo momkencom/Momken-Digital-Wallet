@@ -79,7 +79,7 @@ func TestPurchasePassesAuthenticatedActorAndIdempotencyKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exec := &fakeExecutor{result: transfers.Transfer{ID: "p_1", Amount: "2500", Currency: "YER", Status: transfers.StatusApplied}}
+	exec := &fakeExecutor{result: transfers.Transfer{ID: "p_1", Amount: "2500", Currency: "YER", Status: transfers.StatusApplied, FeeAmount: "250", MerchantNetAmount: "2250"}}
 	h := NewHandler(a, exec)
 	req := httptest.NewRequest(http.MethodPost, "/v1/purchases", strings.NewReader("{\"source_wallet_id\":\"wallet-1\",\"point_number\":\"123456789012\",\"amount\":\"2500\",\"currency\":\"YER\",\"description\":\"coffee\"}"))
 	req.Header.Set("Authorization", "Bearer "+login.Token)
@@ -92,8 +92,13 @@ func TestPurchasePassesAuthenticatedActorAndIdempotencyKey(t *testing.T) {
 	if got := res.Header().Get("Cache-Control"); got != "no-store" {
 		t.Fatalf("purchase response must not be cached, got Cache-Control %q", got)
 	}
-	if exec.calls != 1 || exec.request.ActorID != login.User.ID || exec.request.DestinationWalletID != "123456789012" || exec.request.IdempotencyKey != "purchase-001" {
+	if exec.calls != 1 || exec.request.ActorID != login.User.ID || exec.request.DestinationWalletID != "123456789012" || exec.request.IdempotencyKey != "purchase-001" || !exec.request.ApplyMerchantFee {
 		t.Fatalf("wrong execution request: %+v", exec.request)
+	}
+	for _, field := range []string{`"gross_amount":"2500"`, `"fee_amount":"250"`, `"merchant_net_amount":"2250"`} {
+		if !strings.Contains(res.Body.String(), field) {
+			t.Fatalf("purchase response omitted fee allocation field %s: %s", field, res.Body.String())
+		}
 	}
 	for _, secret := range []string{"source_balance_id", "destination_balance_id", "reference", "blnk_transaction_id", "wallet-1"} {
 		if strings.Contains(res.Body.String(), secret) {

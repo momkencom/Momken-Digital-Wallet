@@ -12,6 +12,7 @@ import (
 	"time"
 
 	blnkgo "github.com/blnkfinance/blnk-go"
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/fees"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/ledger"
 )
 
@@ -40,6 +41,7 @@ type Request struct {
 	Description         string
 	ReferencePrefix     string
 	ParentOperationID   string
+	ApplyMerchantFee    bool
 }
 
 type Transfer struct {
@@ -63,6 +65,11 @@ type Transfer struct {
 	Direction                 string
 	CounterpartyName          string
 	CounterpartyAccountNumber string
+	FeeAmount                 string
+	MerchantNetAmount         string
+	FeePolicyVersion          int64
+	FeeBalanceID              string
+	SourceLegs                []ledger.SourceLeg
 }
 
 type Store interface {
@@ -90,20 +97,29 @@ type PolicyProvider interface {
 	ActivePolicy(context.Context, string) (Policy, error)
 }
 
+type MerchantFeePolicyProvider interface {
+	ActivePolicy(context.Context, string) (fees.Policy, error)
+}
+
 type Authorizer interface {
 	// ResolveBalances verifies actor ownership/control and returns trusted Blnk IDs.
 	ResolveBalances(context.Context, string, string, string, string) (string, string, error)
 }
 
 type Service struct {
-	store      Store
-	ledger     Ledger
-	authorizer Authorizer
-	policies   PolicyProvider
+	store        Store
+	ledger       Ledger
+	authorizer   Authorizer
+	policies     PolicyProvider
+	merchantFees MerchantFeePolicyProvider
 }
 
 func NewService(store Store, ledgerClient Ledger, authorizer Authorizer, policies PolicyProvider) *Service {
-	return &Service{store: store, ledger: ledgerClient, authorizer: authorizer, policies: policies}
+	return NewServiceWithMerchantFees(store, ledgerClient, authorizer, policies, nil)
+}
+
+func NewServiceWithMerchantFees(store Store, ledgerClient Ledger, authorizer Authorizer, policies PolicyProvider, merchantFees MerchantFeePolicyProvider) *Service {
+	return &Service{store: store, ledger: ledgerClient, authorizer: authorizer, policies: policies, merchantFees: merchantFees}
 }
 
 func (s *Service) Transfer(ctx context.Context, req Request) (Transfer, error) {
@@ -132,11 +148,35 @@ func (s *Service) Transfer(ctx context.Context, req Request) (Transfer, error) {
 	if err != nil || policy.Version <= 0 || policy.Currency != req.Currency || policy.Precision <= 0 || policy.RoundingMode != "reject" || policy.MinAmount == nil || policy.MaxAmount == nil || policy.MinAmount.Sign() <= 0 || policy.MaxAmount.Cmp(policy.MinAmount) < 0 || req.Amount.Cmp(policy.MinAmount) < 0 || req.Amount.Cmp(policy.MaxAmount) > 0 {
 		return Transfer{}, ErrInvalidTransfer
 	}
+	feeAmount, merchantNetAmount, feeBalanceID := "0", req.Amount.String(), ""
+	feePolicyVersion := int64(0)
+	if req.ApplyMerchantFee {
+		if s.merchantFees == nil {
+			return Transfer{}, ErrInvalidTransfer
+		}
+		feePolicy, feeErr := s.merchantFees.ActivePolicy(ctx, req.Currency)
+		if feeErr != nil {
+			return Transfer{}, ErrInvalidTransfer
+		}
+		feeQuote, quoteErr := fees.Calculate(req.Amount, req.Currency, feePolicy)
+		if quoteErr != nil {
+			return Transfer{}, ErrInvalidTransfer
+		}
+		feeAmount = feeQuote.FeeAmount.String()
+		merchantNetAmount = feeQuote.MerchantNetAmount.String()
+		feePolicyVersion = feeQuote.PolicyVersion
+		if feeQuote.FeeAmount.Sign() > 0 {
+			feeBalanceID = feeQuote.PlatformBalanceID
+		}
+	}
 	sourceBalance, destinationBalance, err := s.authorizer.ResolveBalances(ctx, req.ActorID, req.SourceWalletID, req.DestinationWalletID, req.Currency)
 	if err != nil {
 		return Transfer{}, fmt.Errorf("%w: %v", ErrUnauthorized, err)
 	}
 	if strings.TrimSpace(sourceBalance) == "" || strings.TrimSpace(destinationBalance) == "" || sourceBalance == destinationBalance {
+		return Transfer{}, ErrInvalidTransfer
+	}
+	if feeAmount != "0" && (feeBalanceID == "" || feeBalanceID == sourceBalance || feeBalanceID == destinationBalance) {
 		return Transfer{}, ErrInvalidTransfer
 	}
 
@@ -156,6 +196,7 @@ func (s *Service) Transfer(ctx context.Context, req Request) (Transfer, error) {
 		SourceBalanceID: sourceBalance, DestinationBalanceID: destinationBalance,
 		Amount: req.Amount.String(), Precision: policy.Precision, CurrencyPolicyVersion: policy.Version, Currency: req.Currency,
 		Description: req.Description, Status: StatusInitiating,
+		FeeAmount: feeAmount, MerchantNetAmount: merchantNetAmount, FeePolicyVersion: feePolicyVersion, FeeBalanceID: feeBalanceID,
 	}
 	reserved, created, err := s.store.Reserve(ctx, candidate)
 	if err != nil {
@@ -223,13 +264,51 @@ func (s *Service) Transfer(ctx context.Context, req Request) (Transfer, error) {
 	}
 
 	expiresAt := time.Now().UTC().Add(15 * time.Minute)
-	txn, err := s.ledger.CreateTransaction(ledger.TransactionRequest{
+	metadata := transactionMetadata(referencePrefix, reserved.ID, req.ParentOperationID, reserved.CurrencyPolicyVersion)
+	ledgerRequest := ledger.TransactionRequest{
 		PreciseAmount: new(big.Int).Set(req.Amount), Precision: reserved.Precision,
 		Currency: reserved.Currency, Reference: reserved.Reference,
 		Source: reserved.SourceBalanceID, Destination: reserved.DestinationBalanceID, Description: reserved.Description,
-		MetaData:           transactionMetadata(referencePrefix, reserved.ID, req.ParentOperationID, reserved.CurrencyPolicyVersion),
-		InflightExpiryDate: &expiresAt,
-	})
+		MetaData: metadata, InflightExpiryDate: &expiresAt,
+	}
+	if len(reserved.SourceLegs) > 0 {
+		total := new(big.Int)
+		for _, leg := range reserved.SourceLegs {
+			if leg.PreciseAmount == nil || leg.PreciseAmount.Sign() <= 0 || leg.BalanceID == "" ||
+				leg.BalanceID == reserved.DestinationBalanceID {
+				return Transfer{}, ErrInvalidTransfer
+			}
+			total.Add(total, leg.PreciseAmount)
+		}
+		gross, ok := new(big.Int).SetString(reserved.Amount, 10)
+		if !ok || total.Cmp(gross) != 0 || len(reserved.SourceLegs) < 2 {
+			return Transfer{}, ErrInvalidTransfer
+		}
+		ledgerRequest.Source = ""
+		ledgerRequest.Sources = append([]ledger.SourceLeg(nil), reserved.SourceLegs...)
+		metadata["refund_fee_amount"] = reserved.FeeAmount
+		metadata["refund_merchant_net_amount"] = reserved.MerchantNetAmount
+		metadata["merchant_fee_policy_version"] = reserved.FeePolicyVersion
+	} else if reserved.FeeAmount != "" && reserved.FeeAmount != "0" {
+		fee, feeOK := new(big.Int).SetString(reserved.FeeAmount, 10)
+		net, netOK := new(big.Int).SetString(reserved.MerchantNetAmount, 10)
+		gross, grossOK := new(big.Int).SetString(reserved.Amount, 10)
+		if !feeOK || !netOK || !grossOK || fee.Sign() <= 0 || net.Sign() <= 0 ||
+			new(big.Int).Add(new(big.Int).Set(fee), net).Cmp(gross) != 0 ||
+			reserved.FeeBalanceID == "" || reserved.FeePolicyVersion <= 0 ||
+			reserved.FeeBalanceID == reserved.SourceBalanceID || reserved.FeeBalanceID == reserved.DestinationBalanceID {
+			return Transfer{}, ErrInvalidTransfer
+		}
+		ledgerRequest.Destination = ""
+		ledgerRequest.Destinations = []ledger.DestinationLeg{
+			{BalanceID: reserved.DestinationBalanceID, PreciseAmount: net},
+			{BalanceID: reserved.FeeBalanceID, PreciseAmount: fee},
+		}
+		metadata["merchant_fee_amount"] = fee.String()
+		metadata["merchant_net_amount"] = net.String()
+		metadata["merchant_fee_policy_version"] = reserved.FeePolicyVersion
+	}
+	txn, err := s.ledger.CreateTransaction(ledgerRequest)
 	if err != nil {
 		txn, err = s.ledger.GetTransactionByReference(reserved.Reference)
 		if err != nil || txn == nil {
@@ -317,7 +396,7 @@ func transactionMetadata(referencePrefix, operationID, parentOperationID string,
 }
 
 func fingerprint(req Request) string {
-	raw := strings.Join([]string{req.ActorID, req.SourceWalletID, req.DestinationWalletID, req.Amount.String(), req.Currency, req.Description}, "\x00")
+	raw := strings.Join([]string{req.ActorID, req.SourceWalletID, req.DestinationWalletID, req.Amount.String(), req.Currency, req.Description, fmt.Sprintf("merchant_fee=%t", req.ApplyMerchantFee)}, "\x00")
 	if req.ReferencePrefix != "" && req.ReferencePrefix != "wallet_" {
 		raw += "\x00" + req.ReferencePrefix + "\x00" + req.ParentOperationID
 	}

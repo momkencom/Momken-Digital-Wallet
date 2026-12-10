@@ -122,8 +122,17 @@ func (h *RefundHandler) refund(w http.ResponseWriter, r *http.Request) {
 }
 
 func refundResponse(refund transfers.Transfer, purchaseID string) map[string]any {
+	feeAmount := refund.FeeAmount
+	if feeAmount == "" {
+		feeAmount = "0"
+	}
+	merchantNetAmount := refund.MerchantNetAmount
+	if merchantNetAmount == "" {
+		merchantNetAmount = refund.Amount
+	}
 	return map[string]any{"refund": map[string]any{
 		"id": refund.ID, "purchase_id": purchaseID, "amount": refund.Amount,
+		"gross_amount": refund.Amount, "fee_amount": feeAmount, "merchant_net_amount": merchantNetAmount,
 		"currency": refund.Currency, "status": refund.Status, "created_at": refund.CreatedAt,
 	}}
 }

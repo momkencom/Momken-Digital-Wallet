@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math/big"
 
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/ledger"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/transfers"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -71,13 +72,15 @@ func (s *RefundStore) Reserve(ctx context.Context, in transfers.Transfer) (trans
 	}
 
 	var purchaseActor, merchantID, customerWalletID, purchaseSourceBalance, purchaseDestinationBalance string
-	var originalAmount, currency, purchaseStatus string
-	var originalPrecision, originalPolicyVersion int64
+	var originalAmount, originalFeeAmount, originalMerchantNet, originalFeeBalanceID, currency, purchaseStatus string
+	var originalPrecision, originalPolicyVersion, originalFeePolicyVersion int64
 	err = tx.QueryRow(ctx, `SELECT actor_user_id,merchant_user_id,source_wallet_id,source_balance_id,destination_balance_id,
-		precise_amount::text,amount_precision,currency_policy_version,currency,status
+		precise_amount::text,amount_precision,currency_policy_version,currency,status,fee_amount::text,merchant_net_amount::text,
+		COALESCE(fee_policy_version,0),fee_balance_id
 		FROM wallet_purchases WHERE id=$1 FOR UPDATE`, in.DestinationWalletID).Scan(
 		&purchaseActor, &merchantID, &customerWalletID, &purchaseSourceBalance, &purchaseDestinationBalance,
-		&originalAmount, &originalPrecision, &originalPolicyVersion, &currency, &purchaseStatus)
+		&originalAmount, &originalPrecision, &originalPolicyVersion, &currency, &purchaseStatus,
+		&originalFeeAmount, &originalMerchantNet, &originalFeePolicyVersion, &originalFeeBalanceID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return transfers.Transfer{}, false, transfers.ErrUnauthorized
@@ -122,9 +125,9 @@ func (s *RefundStore) Reserve(ctx context.Context, in transfers.Transfer) (trans
 	if !ok {
 		return transfers.Transfer{}, false, errors.New("purchase has invalid precise amount")
 	}
-	var reservedAmount string
-	err = tx.QueryRow(ctx, `SELECT COALESCE(sum(precise_amount),0)::text FROM wallet_purchase_refunds
-		WHERE purchase_id=$1 AND status IN ('initiating','pending','applied','unknown')`, in.DestinationWalletID).Scan(&reservedAmount)
+	var reservedAmount, reservedFeeAmount string
+	err = tx.QueryRow(ctx, `SELECT COALESCE(sum(precise_amount),0)::text,COALESCE(sum(fee_amount),0)::text FROM wallet_purchase_refunds
+		WHERE purchase_id=$1 AND status IN ('initiating','pending','applied','unknown')`, in.DestinationWalletID).Scan(&reservedAmount, &reservedFeeAmount)
 	if err != nil {
 		return transfers.Transfer{}, false, err
 	}
@@ -132,18 +135,39 @@ func (s *RefundStore) Reserve(ctx context.Context, in transfers.Transfer) (trans
 	if !ok {
 		return transfers.Transfer{}, false, errors.New("purchase refund reservations have invalid precise amount")
 	}
-	if validateRefundAmount(original, reserved, requested) != nil {
-		return transfers.Transfer{}, false, ErrRefundLimitExceeded
+	reservedFees, ok := new(big.Int).SetString(reservedFeeAmount, 10)
+	if !ok {
+		return transfers.Transfer{}, false, errors.New("purchase refund reservations have invalid fee amount")
 	}
-
+	originalFee, feeOK := new(big.Int).SetString(originalFeeAmount, 10)
+	originalNet, netOK := new(big.Int).SetString(originalMerchantNet, 10)
+	if !feeOK || !netOK || new(big.Int).Add(new(big.Int).Set(originalFee), originalNet).Cmp(original) != 0 ||
+		(originalFee.Sign() > 0 && (originalFeeBalanceID == "" || originalFeePolicyVersion <= 0 ||
+			originalFeeBalanceID == purchaseSourceBalance || originalFeeBalanceID == purchaseDestinationBalance)) {
+		return transfers.Transfer{}, false, errors.New("purchase fee allocation is invalid")
+	}
+	refundFee, refundNet, allocationErr := calculateRefundAllocation(original, originalFee, reserved, reservedFees, requested)
+	if allocationErr != nil {
+		return transfers.Transfer{}, false, allocationErr
+	}
+	in.FeeAmount, in.MerchantNetAmount = refundFee.String(), refundNet.String()
+	if refundFee.Sign() > 0 {
+		in.FeePolicyVersion, in.FeeBalanceID = originalFeePolicyVersion, originalFeeBalanceID
+		in.SourceLegs = []ledger.SourceLeg{
+			{BalanceID: purchaseDestinationBalance, PreciseAmount: new(big.Int).Set(refundNet)},
+			{BalanceID: originalFeeBalanceID, PreciseAmount: new(big.Int).Set(refundFee)},
+		}
+	}
 	tag, err := tx.Exec(ctx, `INSERT INTO wallet_purchase_refunds(
 		id,actor_user_id,purchase_id,idempotency_key,request_fingerprint,reference,source_wallet_id,destination_wallet_id,
-		source_balance_id,destination_balance_id,precise_amount,amount_precision,currency_policy_version,currency,description,status
-	) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+		source_balance_id,destination_balance_id,precise_amount,amount_precision,currency_policy_version,currency,description,status,
+		fee_amount,merchant_net_amount,fee_policy_version,fee_balance_id
+	) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,NULLIF($19,0),$20)
 	ON CONFLICT(actor_user_id,idempotency_key) DO NOTHING`,
 		in.ID, in.ActorID, in.DestinationWalletID, in.IdempotencyKey, in.RequestFingerprint, in.Reference,
 		in.SourceWalletID, customerWalletID, in.SourceBalanceID, in.DestinationBalanceID,
-		in.Amount, originalPrecision, originalPolicyVersion, currency, in.Description, in.Status)
+		in.Amount, originalPrecision, originalPolicyVersion, currency, in.Description, in.Status,
+		in.FeeAmount, in.MerchantNetAmount, in.FeePolicyVersion, in.FeeBalanceID)
 	if err != nil {
 		return transfers.Transfer{}, false, err
 	}
@@ -166,14 +190,26 @@ func (s *RefundStore) Reserve(ctx context.Context, in transfers.Transfer) (trans
 
 const refundSelect = `SELECT id,actor_user_id,idempotency_key,request_fingerprint,reference,source_wallet_id,purchase_id,
 	source_balance_id,destination_balance_id,precise_amount::text,amount_precision,currency_policy_version,currency,
-	description,status,COALESCE(blnk_transaction_id,''),created_at FROM wallet_purchase_refunds`
+	description,status,COALESCE(blnk_transaction_id,''),created_at,fee_amount::text,merchant_net_amount::text,COALESCE(fee_policy_version,0),fee_balance_id FROM wallet_purchase_refunds`
 
 func scanRefund(row pgx.Row) (transfers.Transfer, error) {
 	var item transfers.Transfer
 	err := row.Scan(&item.ID, &item.ActorID, &item.IdempotencyKey, &item.RequestFingerprint, &item.Reference,
 		&item.SourceWalletID, &item.DestinationWalletID, &item.SourceBalanceID, &item.DestinationBalanceID,
 		&item.Amount, &item.Precision, &item.CurrencyPolicyVersion, &item.Currency, &item.Description,
-		&item.Status, &item.BlnkTransactionID, &item.CreatedAt)
+		&item.Status, &item.BlnkTransactionID, &item.CreatedAt, &item.FeeAmount, &item.MerchantNetAmount,
+		&item.FeePolicyVersion, &item.FeeBalanceID)
+	if err == nil && item.FeeAmount != "" && item.FeeAmount != "0" {
+		fee, feeOK := new(big.Int).SetString(item.FeeAmount, 10)
+		net, netOK := new(big.Int).SetString(item.MerchantNetAmount, 10)
+		if !feeOK || !netOK || fee.Sign() <= 0 || net.Sign() <= 0 || item.FeeBalanceID == "" || item.FeePolicyVersion <= 0 {
+			return transfers.Transfer{}, errors.New("stored purchase refund fee allocation is invalid")
+		}
+		item.SourceLegs = []ledger.SourceLeg{
+			{BalanceID: item.SourceBalanceID, PreciseAmount: net},
+			{BalanceID: item.FeeBalanceID, PreciseAmount: fee},
+		}
+	}
 	return item, err
 }
 

@@ -17,6 +17,7 @@ import (
 
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/auth"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/currencypolicies"
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/fees"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/ledger"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/paylinks"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/phoneverification"
@@ -87,11 +88,18 @@ func main() {
 	}
 	defer db.Close()
 	var purchaseRefundSchemaReady bool
-	if err := db.QueryRow(ctx, "SELECT to_regclass('wallet_purchase_refunds') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_purchase_refunds') AND tgname='wallet_purchase_refunds_immutable_trigger' AND NOT tgisinternal)").Scan(&purchaseRefundSchemaReady); err != nil {
-		log.Fatalf("validate purchase refund schema (apply migration 0035): %v", err)
+	if err := db.QueryRow(ctx, "SELECT to_regclass('wallet_purchase_refunds') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_purchase_refunds') AND tgname='wallet_purchase_refunds_immutable_trigger' AND NOT tgisinternal) AND position('NEW.fee_amount' IN pg_get_functiondef('prevent_wallet_purchase_refund_financial_mutation()'::regprocedure)) > 0 AND (SELECT count(*)=4 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='wallet_purchase_refunds' AND column_name IN ('fee_amount','merchant_net_amount','fee_policy_version','fee_balance_id'))").Scan(&purchaseRefundSchemaReady); err != nil {
+		log.Fatalf("validate purchase refund schema (apply migrations 0035 and 0037): %v", err)
 	}
 	if !purchaseRefundSchemaReady {
-		log.Fatalf("purchase refund and statement history require migration 0035")
+		log.Fatalf("purchase refund and statement history require migrations 0035 and 0037")
+	}
+	var merchantFeePolicySchemaReady bool
+	if err := db.QueryRow(ctx, "SELECT to_regclass('wallet_merchant_fee_policies') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_merchant_fee_policies') AND tgname='wallet_merchant_fee_policy_immutable_trigger' AND NOT tgisinternal) AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_purchases') AND tgname='wallet_purchase_fee_allocation_immutable_trigger' AND NOT tgisinternal) AND (SELECT count(*)=4 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='wallet_purchases' AND column_name IN ('fee_amount','merchant_net_amount','fee_policy_version','fee_balance_id'))").Scan(&merchantFeePolicySchemaReady); err != nil {
+		log.Fatalf("validate merchant fee policy schema (apply migration 0036): %v", err)
+	}
+	if !merchantFeePolicySchemaReady {
+		log.Fatalf("merchant fee policy module requires migration 0036")
 	}
 	cache := redis.NewClient(&redis.Options{Addr: cfg.RedisAddress, Password: cfg.RedisPassword, DB: cfg.RedisDB})
 	defer cache.Close()
@@ -110,6 +118,7 @@ func main() {
 		}
 	}
 	provisioningService := wallets.NewProvisioningService(walletStore, ledgerClient, cfg.BlnkCustomerLedgerID)
+	var feeBalanceVerifier fees.BalanceVerifier
 	var statementService *statements.Service
 	if cfg.BlnkBalanceReadAPIKey != "" {
 		balanceURL, parseErr := url.Parse(cfg.BlnkBaseURL)
@@ -120,6 +129,7 @@ func main() {
 		if clientErr != nil {
 			log.Fatalf("configure Blnk balance-read client: %v", clientErr)
 		}
+		feeBalanceVerifier = fees.NewBlnkBalanceVerifier(balanceClient, cfg.BlnkCustomerLedgerID)
 		var statementLedger statements.Ledger = statements.NewBlnkLedger(balanceClient)
 		if cfg.BlnkStatementReadAPIKey != "" {
 			statementClient, clientErr := ledger.NewClient(balanceURL, cfg.BlnkStatementReadAPIKey)
@@ -130,6 +140,7 @@ func main() {
 		}
 		statementService = statements.NewService(statements.NewPostgresStore(db), statementLedger)
 	}
+	feePolicyService := fees.NewService(fees.NewPostgresStore(db), feeBalanceVerifier, nil)
 	walletAuthorizer := wallets.NewWalletAuthorizer(db)
 	transferStore := transfers.NewPostgresStore(db)
 	var transferService *transfers.Service
@@ -162,6 +173,9 @@ func main() {
 	mux.Handle("/v1/admin/permissions", adminAccessHandler)
 	mux.Handle("/v1/admin/audit-events", wallets.NewAdminAuditHandler(authService, walletStore))
 	mux.Handle("/v1/admin/transfers", transfers.NewAdminTransferHandlerWithAuthorization(authService, transfers.NewPostgresStore(db), walletStore))
+	feePolicyHandler := fees.NewHandlerWithAuthorization(authService, feePolicyService, walletStore)
+	mux.Handle("/v1/admin/merchant-fee-policies", feePolicyHandler)
+	mux.Handle("/v1/admin/merchant-fee-policies/", feePolicyHandler)
 	registerAdminReconciliationReadRoutes(mux, authService, db)
 	if cfg.BlnkTransferAPIKey != "" {
 		transferURL, parseErr := url.Parse(cfg.BlnkBaseURL)
@@ -174,7 +188,7 @@ func main() {
 		}
 		transferService = transfers.NewService(transferStore, transferLedger, walletAuthorizer, transfers.NewPostgresPolicyProvider(db))
 		purchaseStore = purchases.NewPostgresStore(db)
-		purchaseService = transfers.NewService(purchaseStore, transferLedger, purchases.NewPostgresAuthorizer(db), transfers.NewPostgresPolicyProvider(db))
+		purchaseService = transfers.NewServiceWithMerchantFees(purchaseStore, transferLedger, purchases.NewPostgresAuthorizer(db), transfers.NewPostgresPolicyProvider(db), feePolicyService)
 		purchaseRefundStore = purchases.NewRefundStore(db)
 		purchaseRefundExecutor = transfers.NewService(purchaseRefundStore, transferLedger, purchases.NewRefundAuthorizer(db), purchases.NewRefundPolicyProvider(transfers.NewPostgresPolicyProvider(db)))
 		reconciliationService := reconciliation.NewPreviewService(reconciliation.NewPostgresSource(db), reconciliation.NewBlnkSource(transferLedger))

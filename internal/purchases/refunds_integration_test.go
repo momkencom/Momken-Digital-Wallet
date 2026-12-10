@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/fees"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/transfers"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -49,12 +50,17 @@ func TestPostgresRefundReservationsSerializeAndNeverExceedPurchaseAmount(t *test
 	}
 	defer pool.Close()
 	ddl := `CREATE TABLE wallet_purchases(
-		id TEXT PRIMARY KEY, actor_user_id TEXT, merchant_user_id TEXT, source_wallet_id TEXT,
-		source_balance_id TEXT, destination_balance_id TEXT, precise_amount NUMERIC(78,0),
-		amount_precision BIGINT, currency_policy_version BIGINT, currency TEXT, status TEXT
+		id TEXT PRIMARY KEY, actor_user_id TEXT, idempotency_key TEXT, request_fingerprint CHAR(64),
+		reference TEXT, source_wallet_id TEXT, merchant_user_id TEXT, merchant_point_id TEXT,
+		point_number VARCHAR(12), source_balance_id TEXT, destination_balance_id TEXT,
+		precise_amount NUMERIC(78,0), amount_precision BIGINT, currency_policy_version BIGINT,
+		currency TEXT, description TEXT, status TEXT, blnk_transaction_id TEXT,
+		created_at TIMESTAMPTZ DEFAULT now(), updated_at TIMESTAMPTZ DEFAULT now(),
+		UNIQUE(actor_user_id,idempotency_key), UNIQUE(reference)
 	);
 	CREATE TABLE wallet_users(id TEXT PRIMARY KEY, role TEXT, status TEXT);
 	CREATE TABLE wallet_merchants(user_id TEXT, status TEXT);
+	CREATE TABLE wallet_merchant_points(id TEXT PRIMARY KEY, merchant_user_id TEXT, point_number TEXT, status TEXT);
 	CREATE TABLE wallets(
 		id TEXT PRIMARY KEY, owner_user_id TEXT, currency TEXT, status TEXT,
 		provisioning_state TEXT, blnk_balance_id TEXT
@@ -62,7 +68,10 @@ func TestPostgresRefundReservationsSerializeAndNeverExceedPurchaseAmount(t *test
 	CREATE TABLE wallet_currency_policies(currency VARCHAR(3), version BIGINT, PRIMARY KEY(currency,version));
 	CREATE TABLE wallet_security_audit(
 		actor_user_id TEXT, action TEXT, target_type TEXT, target_id TEXT, correlation_id TEXT
-	);`
+	);
+	CREATE TABLE wallet_permissions(permission_key TEXT PRIMARY KEY,resource TEXT,action TEXT,description TEXT);
+	CREATE TABLE wallet_role_permissions(role_key TEXT,permission_key TEXT REFERENCES wallet_permissions(permission_key),PRIMARY KEY(role_key,permission_key));`
+
 	if _, err := pool.Exec(ctx, ddl); err != nil {
 		t.Fatalf("create isolated refund schema: %v", err)
 	}
@@ -85,6 +94,7 @@ func TestPostgresRefundReservationsSerializeAndNeverExceedPurchaseAmount(t *test
 	_, err = pool.Exec(ctx, `
 		INSERT INTO wallet_users(id,role,status) VALUES ('customer-1','customer','active'),('merchant-1','merchant','active');
 		INSERT INTO wallet_merchants(user_id,status) VALUES ('merchant-1','active');
+		INSERT INTO wallet_merchant_points(id,merchant_user_id,point_number,status) VALUES ('point-1','merchant-1','123456','active');
 		INSERT INTO wallet_purchases(id,actor_user_id,merchant_user_id,source_wallet_id,source_balance_id,destination_balance_id,precise_amount,amount_precision,currency_policy_version,currency,status)
 		VALUES ('purchase-1','customer-1','merchant-1','customer-wallet','bln-customer','bln-merchant',10000,2,3,'YER','applied');
 		INSERT INTO wallets(id,owner_user_id,currency,status,provisioning_state,blnk_balance_id) VALUES
@@ -94,8 +104,70 @@ func TestPostgresRefundReservationsSerializeAndNeverExceedPurchaseAmount(t *test
 	if err != nil {
 		t.Fatalf("seed original purchase: %v", err)
 	}
+	feeMigration, err := os.ReadFile("../../migrations/0036_merchant_fee_policies.sql")
+	if err != nil {
+		t.Fatalf("read merchant fee migration: %v", err)
+	}
+	conn, err = pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, feeMigrationErr := conn.Exec(ctx, string(feeMigration), pgx.QueryExecModeSimpleProtocol)
+	conn.Release()
+	if feeMigrationErr != nil {
+		t.Fatalf("apply merchant fee migration in isolated schema: %v", feeMigrationErr)
+	}
+	refundFeeMigration, err := os.ReadFile("../../migrations/0037_purchase_refund_fee_allocation.sql")
+	if err != nil {
+		t.Fatalf("read refund fee migration: %v", err)
+	}
+	conn, err = pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, refundFeeMigrationErr := conn.Exec(ctx, string(refundFeeMigration), pgx.QueryExecModeSimpleProtocol)
+	conn.Release()
+	if refundFeeMigrationErr != nil {
+		t.Fatalf("apply refund fee migration: %v", refundFeeMigrationErr)
+	}
+	feePolicyStore := fees.NewPostgresStore(pool)
+	feeDraft, err := feePolicyStore.CreateDraft(ctx, fees.Policy{
+		Currency: "YER", Enabled: true, RateBPS: 267, FixedAmount: "0",
+		MinAmount: "0", MaxAmount: "0", RoundingMode: fees.RoundingFloor,
+		PlatformBalanceID: "bln-fees", Status: "draft", CreatedBy: "customer-1",
+	})
+	if err != nil {
+		t.Fatalf("create fee policy fixture: %v", err)
+	}
+	if _, err := feePolicyStore.Approve(ctx, "YER", feeDraft.Version, "merchant-1", time.Now().UTC()); err != nil {
+		t.Fatalf("approve fee policy fixture: %v", err)
+	}
+	purchaseStore := NewPostgresStore(pool)
+	purchaseCandidate := transfers.Transfer{
+		ID: "purchase-fee-1", ActorID: "customer-1", IdempotencyKey: "purchase-fee-key",
+		RequestFingerprint: strings.Repeat("a", 64), Reference: "wallet_purchase_fee_1",
+		SourceWalletID: "customer-wallet", DestinationWalletID: "123456",
+		SourceBalanceID: "bln-customer", DestinationBalanceID: "bln-merchant",
+		Amount: "10000", Precision: 2, CurrencyPolicyVersion: 3, Currency: "YER",
+		Status: transfers.StatusInitiating, FeeAmount: "267", MerchantNetAmount: "9733",
+		FeePolicyVersion: feeDraft.Version, FeeBalanceID: "bln-fees",
+	}
+	purchaseReserved, purchaseCreated, err := purchaseStore.Reserve(ctx, purchaseCandidate)
+	if err != nil || !purchaseCreated || purchaseReserved.FeeAmount != "267" || purchaseReserved.MerchantNetAmount != "9733" || purchaseReserved.FeePolicyVersion != feeDraft.Version {
+		t.Fatalf("purchase fee allocation was not durably reserved: %+v created=%t err=%v", purchaseReserved, purchaseCreated, err)
+	}
+	if err := purchaseStore.Update(ctx, purchaseReserved.ID, transfers.StatusApplied, "blnk-purchase-fee"); err != nil {
+		t.Fatalf("mark fee purchase applied: %v", err)
+	}
+	replayCandidate := purchaseCandidate
+	replayCandidate.ID, replayCandidate.FeeAmount, replayCandidate.MerchantNetAmount, replayCandidate.FeeBalanceID = "purchase-fee-2", "500", "9500", "bln-fees-other"
+	replayedPurchase, wasCreated, err := purchaseStore.Reserve(ctx, replayCandidate)
+	if err != nil || wasCreated || replayedPurchase.ID != purchaseReserved.ID || replayedPurchase.FeeAmount != "267" || replayedPurchase.MerchantNetAmount != "9733" {
+		t.Fatalf("purchase retry must replay original immutable fee allocation: %+v created=%t err=%v", replayedPurchase, wasCreated, err)
+	}
+
 	authorizer := NewRefundAuthorizer(pool)
-	merchantBalance, customerBalance, err := authorizer.ResolveBalances(ctx, "merchant-1", "merchant-wallet", "purchase-1", "YER")
+	merchantBalance, customerBalance, err := authorizer.ResolveBalances(ctx, "merchant-1", "merchant-wallet", "purchase-fee-1", "YER")
 	if err != nil || merchantBalance != "bln-merchant" || customerBalance != "bln-customer" {
 		t.Fatalf("refund authorizer must resolve original merchant/customer balances: merchant=%q customer=%q err=%v", merchantBalance, customerBalance, err)
 	}
@@ -104,8 +176,8 @@ func TestPostgresRefundReservationsSerializeAndNeverExceedPurchaseAmount(t *test
 	}
 	store := NewRefundStore(pool)
 	candidates := []transfers.Transfer{
-		{ID: "refund-a", ActorID: "merchant-1", IdempotencyKey: "refund-key-a", RequestFingerprint: strings.Repeat("a", 64), Reference: "purchase_refund_" + strings.Repeat("a", 32), SourceWalletID: "merchant-wallet", DestinationWalletID: "purchase-1", SourceBalanceID: "bln-merchant", DestinationBalanceID: "bln-customer", Amount: "6000", Precision: 2, CurrencyPolicyVersion: 1, Currency: "YER", Status: transfers.StatusInitiating},
-		{ID: "refund-b", ActorID: "merchant-1", IdempotencyKey: "refund-key-b", RequestFingerprint: strings.Repeat("b", 64), Reference: "purchase_refund_" + strings.Repeat("b", 32), SourceWalletID: "merchant-wallet", DestinationWalletID: "purchase-1", SourceBalanceID: "bln-merchant", DestinationBalanceID: "bln-customer", Amount: "6000", Precision: 2, CurrencyPolicyVersion: 1, Currency: "YER", Status: transfers.StatusInitiating},
+		{ID: "refund-a", ActorID: "merchant-1", IdempotencyKey: "refund-key-a", RequestFingerprint: strings.Repeat("a", 64), Reference: "purchase_refund_" + strings.Repeat("a", 32), SourceWalletID: "merchant-wallet", DestinationWalletID: "purchase-fee-1", SourceBalanceID: "bln-merchant", DestinationBalanceID: "bln-customer", Amount: "6000", Precision: 2, CurrencyPolicyVersion: 1, Currency: "YER", Status: transfers.StatusInitiating},
+		{ID: "refund-b", ActorID: "merchant-1", IdempotencyKey: "refund-key-b", RequestFingerprint: strings.Repeat("b", 64), Reference: "purchase_refund_" + strings.Repeat("b", 32), SourceWalletID: "merchant-wallet", DestinationWalletID: "purchase-fee-1", SourceBalanceID: "bln-merchant", DestinationBalanceID: "bln-customer", Amount: "6000", Precision: 2, CurrencyPolicyVersion: 1, Currency: "YER", Status: transfers.StatusInitiating},
 	}
 	type outcome struct {
 		candidate transfers.Transfer
@@ -149,6 +221,11 @@ func TestPostgresRefundReservationsSerializeAndNeverExceedPurchaseAmount(t *test
 	if successful.result.CurrencyPolicyVersion != 3 {
 		t.Fatalf("refund must retain the original purchase policy version, got %d", successful.result.CurrencyPolicyVersion)
 	}
+	if successful.result.FeeAmount != "160" || successful.result.MerchantNetAmount != "5840" || len(successful.result.SourceLegs) != 2 ||
+		successful.result.SourceLegs[0].BalanceID != "bln-merchant" || successful.result.SourceLegs[0].PreciseAmount.String() != "5840" ||
+		successful.result.SourceLegs[1].BalanceID != "bln-fees" || successful.result.SourceLegs[1].PreciseAmount.String() != "160" {
+		t.Fatalf("partial refund must reverse merchant proceeds and platform fee atomically: %+v", successful.result)
+	}
 	precisionMismatch := candidates[0]
 	precisionMismatch.ID = "refund-precision-mismatch"
 	precisionMismatch.IdempotencyKey = "refund-precision-mismatch"
@@ -161,6 +238,9 @@ func TestPostgresRefundReservationsSerializeAndNeverExceedPurchaseAmount(t *test
 	}
 	if _, err := pool.Exec(ctx, "UPDATE wallet_purchase_refunds SET precise_amount=1 WHERE id=$1", successful.result.ID); err == nil {
 		t.Fatal("refund financial amount must be immutable")
+	}
+	if _, err := pool.Exec(ctx, "UPDATE wallet_purchase_refunds SET fee_amount=1 WHERE id=$1", successful.result.ID); err == nil {
+		t.Fatal("refund fee allocation must be immutable")
 	}
 	if _, err := pool.Exec(ctx, "DELETE FROM wallet_purchase_refunds WHERE id=$1", successful.result.ID); err == nil {
 		t.Fatal("refund ledger record must not be deletable")
@@ -184,12 +264,16 @@ func TestPostgresRefundReservationsSerializeAndNeverExceedPurchaseAmount(t *test
 	second := transfers.Transfer{
 		ID: "refund-c", ActorID: "merchant-1", IdempotencyKey: "refund-key-c",
 		RequestFingerprint: strings.Repeat("c", 64), Reference: "purchase_refund_" + strings.Repeat("c", 32),
-		SourceWalletID: "merchant-wallet", DestinationWalletID: "purchase-1",
+		SourceWalletID: "merchant-wallet", DestinationWalletID: "purchase-fee-1",
 		SourceBalanceID: "bln-merchant", DestinationBalanceID: "bln-customer",
 		Amount: "4000", Precision: 2, CurrencyPolicyVersion: 1, Currency: "YER", Status: transfers.StatusInitiating,
 	}
-	if _, created, err := store.Reserve(ctx, second); err != nil || !created {
+	secondRefund, created, err := store.Reserve(ctx, second)
+	if err != nil || !created {
 		t.Fatalf("remaining 4,000 should be refundable: created=%t err=%v", created, err)
+	}
+	if secondRefund.FeeAmount != "107" || secondRefund.MerchantNetAmount != "3893" {
+		t.Fatalf("final partial refund must reverse exact remaining fee: %+v", secondRefund)
 	}
 	third := second
 	third.ID, third.IdempotencyKey, third.Reference, third.Amount = "refund-d", "refund-key-d", "purchase_refund_"+strings.Repeat("d", 32), "1"
@@ -205,8 +289,8 @@ func TestPostgresRefundReservationsSerializeAndNeverExceedPurchaseAmount(t *test
 		t.Fatalf("refund reservations must stay within original purchase amount: count=%d total=%s", count, total)
 	}
 
-	_, err = pool.Exec(ctx, `INSERT INTO wallet_purchases(id,actor_user_id,merchant_user_id,source_wallet_id,source_balance_id,destination_balance_id,precise_amount,amount_precision,currency_policy_version,currency,status)
-		VALUES ('purchase-2','customer-1','merchant-1','customer-wallet','bln-customer','bln-merchant',10000,2,3,'YER','applied')`)
+	_, err = pool.Exec(ctx, `INSERT INTO wallet_purchases(id,actor_user_id,merchant_user_id,source_wallet_id,source_balance_id,destination_balance_id,precise_amount,amount_precision,currency_policy_version,currency,status,fee_amount,merchant_net_amount)
+		VALUES ('purchase-2','customer-1','merchant-1','customer-wallet','bln-customer','bln-merchant',10000,2,3,'YER','applied',0,10000)`)
 	if err != nil {
 		t.Fatal(err)
 	}

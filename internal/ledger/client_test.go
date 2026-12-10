@@ -308,12 +308,12 @@ func TestListTransactionsForBalanceUsesAppliedSourceAndDestinationFilters(t *tes
 			body.Filters[2].Field != "created_at" || body.Filters[2].Operator != "gte" || body.Filters[2].Value != "2026-12-01T00:00:00Z" || body.Filters[3].Field != "created_at" || body.Filters[3].Operator != "lte" || body.Filters[3].Value != "2026-12-31T23:59:59Z" {
 			t.Fatalf("each direction must be AND-filtered to applied wallet transactions: %#v", body)
 		}
-		if body.Limit != 25 || body.Offset != 0 || body.SortBy != "created_at" || body.SortOrder != "desc" || !body.IncludeCount {
+		if body.Limit != 50 || body.Offset != 0 || body.SortBy != "created_at" || body.SortOrder != "desc" || !body.IncludeCount {
 			t.Fatalf("unexpected bounded pagination request: %#v", body)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		if body.Filters[0].Field == "source" {
-			_, _ = w.Write([]byte("{\"data\":[{\"transaction_id\":\"txn_private_1\",\"reference\":\"wallet_ref_debit\",\"precise_amount\":12345678901234567890,\"precision\":100,\"currency\":\"YER\",\"source\":\"bln_wallet_1\",\"destination\":\"bln_other\",\"status\":\"APPLIED\",\"description\":\"Wallet debit\",\"created_at\":\"2026-12-10T04:00:00Z\"}],\"total_count\":1}"))
+			_, _ = w.Write([]byte("{\"data\":[{\"transaction_id\":\"txn_private_1\",\"parent_transaction\":\"txn_parent_1\",\"reference\":\"wallet_ref_debit\",\"precise_amount\":12345678901234567890,\"precision\":100,\"currency\":\"YER\",\"source\":\"bln_wallet_1\",\"destination\":\"bln_other\",\"status\":\"APPLIED\",\"description\":\"Wallet debit\",\"created_at\":\"2026-12-10T04:00:00Z\"}],\"total_count\":1}"))
 			return
 		}
 		if body.Filters[0].Field == "destination" {
@@ -341,7 +341,7 @@ func TestListTransactionsForBalanceUsesAppliedSourceAndDestinationFilters(t *tes
 	if got[0].Reference != "wallet_ref_credit" || got[1].Reference != "wallet_ref_debit" {
 		t.Fatalf("merged wallet page must be sorted newest first: %#v", got)
 	}
-	if got[1].PreciseAmount != "12345678901234567890" || got[1].Source != "bln_wallet_1" || got[1].Status != "APPLIED" {
+	if got[1].PreciseAmount != "12345678901234567890" || got[1].Source != "bln_wallet_1" || got[1].Status != "APPLIED" || got[1].ParentTransactionID != "txn_parent_1" {
 		t.Fatalf("precise amount or transaction fields were not preserved: %#v", got[1])
 	}
 }
@@ -495,5 +495,207 @@ func TestListTransactionsForBalanceFailsClosedWithoutPreciseAmount(t *testing.T)
 	}
 	if _, _, err := client.ListTransactionsForBalance("bln_wallet_1", 10, 0, time.Time{}, time.Time{}); err == nil {
 		t.Fatal("statement must reject floating-point-only transaction amounts")
+	}
+}
+
+func TestCreateTransactionSupportsExactMultiDestinationFeeSplit(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/transactions" {
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		var body struct {
+			Source        string  `json:"source"`
+			Destination   string  `json:"destination"`
+			PreciseAmount float64 `json:"precise_amount"`
+			Destinations  []struct {
+				Identifier          string `json:"identifier"`
+				PreciseDistribution string `json:"precise_distribution"`
+			} `json:"destinations"`
+			Inflight bool `json:"inflight"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if body.Source != "bln-customer" || body.Destination != "" || body.PreciseAmount != 10000 ||
+			len(body.Destinations) != 2 || body.Destinations[0].Identifier != "bln-merchant" ||
+			body.Destinations[0].PreciseDistribution != "9733" ||
+			body.Destinations[1].Identifier != "bln-fees" ||
+			body.Destinations[1].PreciseDistribution != "267" || !body.Inflight {
+			t.Fatalf("unexpected exact split transaction body: %+v", body)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte("{\"transaction_id\":\"txn_split\",\"reference\":\"purchase-split\",\"status\":\"INFLIGHT\"}"))
+	}))
+	defer server.Close()
+	parsed, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewClient(parsed, "scoped-test-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := client.CreateTransaction(TransactionRequest{
+		PreciseAmount: big.NewInt(10000), Precision: 100, Currency: "YER",
+		Reference: "purchase-split", Source: "bln-customer",
+		Destinations: []DestinationLeg{
+			{BalanceID: "bln-merchant", PreciseAmount: big.NewInt(9733)},
+			{BalanceID: "bln-fees", PreciseAmount: big.NewInt(267)},
+		},
+	})
+	if err != nil || got == nil || got.TransactionID != "txn_split" {
+		t.Fatalf("expected exact split transaction: %+v err=%v", got, err)
+	}
+}
+
+func TestCreateTransactionRejectsUnbalancedOrDuplicateSplitBeforeNetwork(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+	parsed, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewClient(parsed, "scoped-test-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []TransactionRequest{
+		{PreciseAmount: big.NewInt(10000), Precision: 100, Currency: "YER", Reference: "split-a", Source: "source",
+			Destinations: []DestinationLeg{{BalanceID: "merchant", PreciseAmount: big.NewInt(9000)}, {BalanceID: "fees", PreciseAmount: big.NewInt(999)}}},
+		{PreciseAmount: big.NewInt(10000), Precision: 100, Currency: "YER", Reference: "split-b", Source: "source",
+			Destinations: []DestinationLeg{{BalanceID: "merchant", PreciseAmount: big.NewInt(9000)}, {BalanceID: "merchant", PreciseAmount: big.NewInt(1000)}}},
+		{PreciseAmount: big.NewInt(10000), Precision: 100, Currency: "YER", Reference: "split-c", Source: "source", Destination: "merchant",
+			Destinations: []DestinationLeg{{BalanceID: "fees", PreciseAmount: big.NewInt(10000)}}},
+	}
+	for _, input := range tests {
+		if _, err := client.CreateTransaction(input); !errors.Is(err, ErrInvalidRequest) {
+			t.Fatalf("invalid split request reached Blnk: %+v err=%v", input, err)
+		}
+	}
+}
+
+func TestCreateTransactionSplitUsesAtomicExactDestinationLegs(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Atomic       bool   `json:"atomic"`
+			Destination  string `json:"destination"`
+			Destinations []struct {
+				Identifier          string `json:"identifier"`
+				PreciseDistribution string `json:"precise_distribution"`
+			} `json:"destinations"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if !body.Atomic || body.Destination != "" || len(body.Destinations) != 2 ||
+			body.Destinations[0].Identifier != "bln-merchant" || body.Destinations[0].PreciseDistribution != "9733" ||
+			body.Destinations[1].Identifier != "bln-fees" || body.Destinations[1].PreciseDistribution != "267" {
+			t.Fatalf("split posting must be atomic and preserve exact destination legs: %+v", body)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"transaction_id":"txn_split_1","reference":"purchase_split_1","status":"INFLIGHT"}`))
+	}))
+	defer server.Close()
+	baseURL, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewClient(baseURL, "scoped-test-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.CreateTransaction(TransactionRequest{
+		PreciseAmount: big.NewInt(10000), Precision: 100, Currency: "YER",
+		Reference: "purchase_split_1", Source: "bln-customer",
+		Destinations: []DestinationLeg{
+			{BalanceID: "bln-merchant", PreciseAmount: big.NewInt(9733)},
+			{BalanceID: "bln-fees", PreciseAmount: big.NewInt(267)},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCreateTransactionMultiSourceRefundUsesAtomicExactSourceLegs(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Atomic      bool   `json:"atomic"`
+			Source      string `json:"source"`
+			Destination string `json:"destination"`
+			Sources     []struct {
+				Identifier          string `json:"identifier"`
+				PreciseDistribution string `json:"precise_distribution"`
+			} `json:"sources"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if !body.Atomic || body.Source != "" || body.Destination != "bln-customer" || len(body.Sources) != 2 ||
+			body.Sources[0].Identifier != "bln-merchant" || body.Sources[0].PreciseDistribution != "5840" ||
+			body.Sources[1].Identifier != "bln-fees" || body.Sources[1].PreciseDistribution != "160" {
+			t.Fatalf("refund split must atomically source merchant net and platform fee: %+v", body)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"transaction_id":"txn_refund_split_1","reference":"refund_split_1","status":"INFLIGHT"}`))
+	}))
+	defer server.Close()
+	baseURL, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewClient(baseURL, "scoped-test-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.CreateTransaction(TransactionRequest{
+		PreciseAmount: big.NewInt(6000), Precision: 100, Currency: "YER",
+		Reference: "refund_split_1", Destination: "bln-customer",
+		Sources: []SourceLeg{
+			{BalanceID: "bln-merchant", PreciseAmount: big.NewInt(5840)},
+			{BalanceID: "bln-fees", PreciseAmount: big.NewInt(160)},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestListTransactionsForBalanceAggregatesAtomicSplitLegsBeforePagination(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Filters []struct {
+				Field string `json:"field"`
+			} `json:"filters"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if body.Filters[0].Field == "source" {
+			_, _ = w.Write([]byte(`{"data":[
+				{"transaction_id":"leg-1","parent_transaction":"txn-root","reference":"purchase_1","precise_amount":9733,"precision":100,"currency":"YER","source":"bln-customer","destination":"bln-merchant","status":"APPLIED","created_at":"2026-12-10T12:00:00Z"},
+				{"transaction_id":"leg-2","parent_transaction":"txn-root","reference":"purchase_2","precise_amount":267,"precision":100,"currency":"YER","source":"bln-customer","destination":"bln-fees","status":"APPLIED","created_at":"2026-12-10T12:00:00Z"}
+			],"total_count":2}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[],"total_count":0}`))
+	}))
+	defer server.Close()
+	baseURL, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewClient(baseURL, "statement-read-test-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, total, err := client.ListTransactionsForBalance("bln-customer", 10, 0, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 1 || len(got) != 1 || got[0].PreciseAmount != "10000" ||
+		got[0].ParentTransactionID != "txn-root" || got[0].Source != "bln-customer" || got[0].Destination != "" {
+		t.Fatalf("split legs must become one exact gross wallet movement: total=%d rows=%#v", total, got)
 	}
 }

@@ -87,7 +87,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		write(w, 400, map[string]string{"error": "valid Idempotency-Key header required"})
 		return
 	}
-	result, err := h.executor.Transfer(r.Context(), transfers.Request{ActorID: user.ID, IdempotencyKey: key, SourceWalletID: body.SourceWalletID, DestinationWalletID: body.PointNumber, Amount: amount, Currency: body.Currency, Description: body.Description})
+	result, err := h.executor.Transfer(r.Context(), transfers.Request{ActorID: user.ID, IdempotencyKey: key, SourceWalletID: body.SourceWalletID, DestinationWalletID: body.PointNumber, Amount: amount, Currency: body.Currency, Description: body.Description, ApplyMerchantFee: true})
 	if err != nil {
 		switch {
 		case errors.Is(err, transfers.ErrInvalidTransfer):
@@ -112,7 +112,19 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	write(w, status, response(result, body.PointNumber))
 }
 func response(t transfers.Transfer, point string) map[string]any {
-	return map[string]any{"purchase": map[string]any{"id": t.ID, "point_number": point, "amount": t.Amount, "currency": t.Currency, "status": t.Status, "description": t.Description, "created_at": t.CreatedAt}}
+	feeAmount := t.FeeAmount
+	if feeAmount == "" {
+		feeAmount = "0"
+	}
+	merchantNetAmount := t.MerchantNetAmount
+	if merchantNetAmount == "" {
+		merchantNetAmount = t.Amount
+	}
+	return map[string]any{"purchase": map[string]any{
+		"id": t.ID, "point_number": point, "amount": t.Amount, "gross_amount": t.Amount,
+		"fee_amount": feeAmount, "merchant_net_amount": merchantNetAmount,
+		"currency": t.Currency, "status": t.Status, "description": t.Description, "created_at": t.CreatedAt,
+	}}
 }
 func digits(s string) bool {
 	for i := 0; i < len(s); i++ {

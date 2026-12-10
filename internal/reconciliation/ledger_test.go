@@ -55,3 +55,62 @@ func TestBlnkSourcePreservesDuplicateCommittedReferencesForMatching(t *testing.T
 		t.Fatalf("duplicate committed references must remain visible to reconciliation: %#v", got)
 	}
 }
+
+func TestBlnkSourcePreservesExactMultiDestinationDistributions(t *testing.T) {
+	rows := []blnkgo.Transaction{{
+		ParentTransaction: blnkgo.ParentTransaction{
+			Reference: "purchase-fee", PreciseAmount: big.NewInt(10000), Precision: 2,
+			Currency: "YER", Source: "bln-customer", Status: blnkgo.PryTransactionStatusApplied,
+			Destinations: []blnkgo.Source{
+				{Identifier: "bln-merchant", PreciseDistribution: "9733"},
+				{Identifier: "bln-fees", PreciseDistribution: "267"},
+			},
+		},
+	}}
+	got, complete, err := NewBlnkSource(transactionListFake{rows: rows, complete: true}).ListLedgerRecords(t.Context(), 100, 2)
+	if err != nil || !complete || len(got) != 1 {
+		t.Fatalf("expected one complete multi-destination ledger record: %#v complete=%t err=%v", got, complete, err)
+	}
+	if len(got[0].Destinations) != 2 ||
+		got[0].Destinations[0] != (DestinationLeg{BalanceID: "bln-merchant", PreciseAmount: "9733"}) ||
+		got[0].Destinations[1] != (DestinationLeg{BalanceID: "bln-fees", PreciseAmount: "267"}) {
+		t.Fatalf("exact destination distributions were not preserved: %#v", got[0].Destinations)
+	}
+}
+
+func TestBlnkSourcePreservesExactMultiSourceDistributions(t *testing.T) {
+	rows := []blnkgo.Transaction{{
+		ParentTransaction: blnkgo.ParentTransaction{
+			Reference: "purchase-refund-fee", PreciseAmount: big.NewInt(6000), Precision: 2,
+			Currency: "YER", Destination: "bln-customer", Status: blnkgo.PryTransactionStatusApplied,
+			Sources: []blnkgo.Source{
+				{Identifier: "bln-merchant", PreciseDistribution: "5840"},
+				{Identifier: "bln-fees", PreciseDistribution: "160"},
+			},
+		},
+	}}
+	got, _, err := NewBlnkSource(transactionListFake{rows: rows, complete: true}).ListLedgerRecords(t.Context(), 100, 2)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("expected one ledger record: %#v err=%v", got, err)
+	}
+	if len(got[0].Sources) != 2 ||
+		got[0].Sources[0] != (DestinationLeg{BalanceID: "bln-merchant", PreciseAmount: "5840"}) ||
+		got[0].Sources[1] != (DestinationLeg{BalanceID: "bln-fees", PreciseAmount: "160"}) {
+		t.Fatalf("exact source distributions were not preserved: %#v", got[0].Sources)
+	}
+}
+
+func TestBlnkSourceAggregatesAppliedSplitLegsUnderParentReference(t *testing.T) {
+	rows := []blnkgo.Transaction{
+		{ParentTransaction: blnkgo.ParentTransaction{Reference: "wallet_purchase_1", PreciseAmount: big.NewInt(9733), Precision: 2, Currency: "YER", Source: "bln-customer", Destination: "bln-merchant", Status: blnkgo.PryTransactionStatusApplied}, ParentTransactionID: "txn-purchase-root"},
+		{ParentTransaction: blnkgo.ParentTransaction{Reference: "wallet_purchase_2", PreciseAmount: big.NewInt(267), Precision: 2, Currency: "YER", Source: "bln-customer", Destination: "bln-fees", Status: blnkgo.PryTransactionStatusApplied}, ParentTransactionID: "txn-purchase-root"},
+	}
+	got, complete, err := NewBlnkSource(transactionListFake{rows: rows, complete: true}).ListLedgerRecords(t.Context(), 100, 2)
+	if err != nil || !complete || len(got) != 1 {
+		t.Fatalf("split ledger legs must normalize into one operation: %#v complete=%t err=%v", got, complete, err)
+	}
+	if got[0].Reference != "wallet_purchase" || got[0].Amount != "10000" ||
+		got[0].Source != "bln-customer" || got[0].Destination != "" || len(got[0].Destinations) != 2 {
+		t.Fatalf("split transaction parent reference or amount was not reconstructed: %#v", got[0])
+	}
+}

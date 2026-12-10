@@ -46,3 +46,32 @@ func validateRefundAmount(original, reserved, requested *big.Int) error {
 	}
 	return nil
 }
+
+func calculateRefundAllocation(originalGross, originalFee, alreadyRefundedGross, alreadyRefundedFee, requested *big.Int) (*big.Int, *big.Int, error) {
+	if originalGross == nil || originalFee == nil || alreadyRefundedGross == nil || alreadyRefundedFee == nil || requested == nil ||
+		originalGross.Sign() <= 0 || originalFee.Sign() < 0 || originalFee.Cmp(originalGross) >= 0 ||
+		alreadyRefundedGross.Sign() < 0 || alreadyRefundedGross.Cmp(originalGross) > 0 ||
+		alreadyRefundedFee.Sign() < 0 || alreadyRefundedFee.Cmp(originalFee) > 0 ||
+		requested.Sign() <= 0 {
+		return nil, nil, ErrRefundLimitExceeded
+	}
+	remainingGross := new(big.Int).Sub(new(big.Int).Set(originalGross), alreadyRefundedGross)
+	if requested.Cmp(remainingGross) > 0 {
+		return nil, nil, ErrRefundLimitExceeded
+	}
+	remainingFee := new(big.Int).Sub(new(big.Int).Set(originalFee), alreadyRefundedFee)
+	var feeRefund *big.Int
+	if requested.Cmp(remainingGross) == 0 {
+		feeRefund = remainingFee
+	} else {
+		cumulativeGross := new(big.Int).Add(new(big.Int).Set(alreadyRefundedGross), requested)
+		cumulativeFee := new(big.Int).Mul(cumulativeGross, originalFee)
+		cumulativeFee.Quo(cumulativeFee, originalGross)
+		feeRefund = new(big.Int).Sub(cumulativeFee, alreadyRefundedFee)
+	}
+	if feeRefund.Sign() < 0 || feeRefund.Cmp(requested) >= 0 {
+		return nil, nil, ErrRefundLimitExceeded
+	}
+	merchantNet := new(big.Int).Sub(new(big.Int).Set(requested), feeRefund)
+	return feeRefund, merchantNet, nil
+}
