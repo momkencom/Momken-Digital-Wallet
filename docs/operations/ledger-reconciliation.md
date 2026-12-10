@@ -5,6 +5,10 @@ It compares normalized application posting records with normalized Blnk transact
 records by reference and reports missing records, duplicate references, and field
 mismatches (integer amount, precision, currency, source, destination, and status).
 
+## Current extract coverage update (2026-12-10)
+
+The current implementation reads every transaction returned by the bounded Blnk pagination scan; it no longer filters the ledger side to `wallet_` and `synthetic_` reference prefixes. The application-side extract now includes `wallet_transfers`, `wallet_synthetic_fundings`, and `wallet_purchases`. Blnk transactions from other posting classes are retained and can surface as `missing_application_record` findings rather than being silently discarded. This is a diagnostic signal only: those application posting sources are not yet normalized into the application extract, so the preview and persisted runs remain explicitly incomplete and must not be used for financial close. The application extract remains bounded to the newest 5,000 rows, and the Blnk extract remains bounded to 100 rows per page and 50 pages.
+
 ## Safety and completeness requirements
 
 - Matching does not create, commit, void, refund, reverse, or otherwise mutate ledger

@@ -16,7 +16,7 @@ func (f transactionListFake) ListTransactions(int, int) ([]blnkgo.Transaction, b
 	return f.rows, f.complete, nil
 }
 
-func TestBlnkSourceIncludesWalletAndSyntheticReferencesOnly(t *testing.T) {
+func TestBlnkSourceIncludesEveryLedgerPostingClass(t *testing.T) {
 	rows := []blnkgo.Transaction{
 		{ParentTransaction: blnkgo.ParentTransaction{Reference: "wallet_transfer", PreciseAmount: big.NewInt(123), Precision: 2, Currency: "YER", Source: "src", Destination: "dst", Status: blnkgo.PryTransactionStatusApplied}},
 		{ParentTransaction: blnkgo.ParentTransaction{Reference: "synthetic_funding", PreciseAmount: big.NewInt(456), Precision: 2, Currency: "SAR", Source: "test", Destination: "wallet", Status: blnkgo.PryTransactionStatusApplied}},
@@ -26,10 +26,13 @@ func TestBlnkSourceIncludesWalletAndSyntheticReferencesOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !complete || len(got) != 2 {
-		t.Fatalf("expected wallet and synthetic rows, got %#v", got)
+	if !complete || len(got) != 3 {
+		t.Fatalf("expected every Blnk transaction, got %#v", got)
 	}
-	if got[0].Amount != "123" || got[1].Amount != "456" {
+	if got[0].Amount != "123" || got[1].Amount != "456" || got[2].Amount != "789" {
 		t.Fatalf("precise amounts not preserved: %#v", got)
+	}
+	if got[2].Reference != "other_payment" || got[2].Currency != "USD" {
+		t.Fatalf("non-wallet posting was filtered or corrupted: %#v", got[2])
 	}
 }

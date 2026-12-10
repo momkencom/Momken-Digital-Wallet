@@ -3,7 +3,6 @@ package reconciliation
 import (
 	"context"
 	"math/big"
-	"strings"
 
 	blnkgo "github.com/blnkfinance/blnk-go"
 )
@@ -24,9 +23,6 @@ func (s *BlnkSource) ListLedgerRecords(_ context.Context, pageSize, maxPages int
 	}
 	items := make([]LedgerRecord, 0, len(transactions))
 	for _, txn := range transactions {
-		if !strings.HasPrefix(txn.Reference, "wallet_") && !strings.HasPrefix(txn.Reference, "synthetic_") {
-			continue
-		}
 		amount := ""
 		if txn.PreciseAmount != nil {
 			amount = txn.PreciseAmount.String()

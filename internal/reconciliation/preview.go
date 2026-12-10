@@ -51,12 +51,12 @@ func (s *PreviewService) Preview(ctx context.Context) (Preview, error) {
 		}
 		findings = filtered
 	}
-	return Preview{Complete: false, ApplicationRecordCount: len(app), LedgerRecordCount: len(ledger), Findings: findings, Scope: "wallet_transfers_and_synthetic_funding", CompletenessNote: completenessNote(complete)}, nil
+	return Preview{Complete: false, ApplicationRecordCount: len(app), LedgerRecordCount: len(ledger), Findings: findings, Scope: "wallet_transfers_synthetic_funding_and_merchant_purchases_vs_blnk_extract", CompletenessNote: completenessNote(complete)}, nil
 }
 
 func completenessNote(ledgerExtractComplete bool) string {
 	if !ledgerExtractComplete {
-		return "Blnk extract reached its safety page limit; results are partial. This preview covers internal wallet transfers and synthetic funding only and is not a complete ledger reconciliation or financial-close report."
+		return "Blnk extract reached its safety page limit; results are partial. This preview compares internal wallet transfers, synthetic funding, and merchant purchases against the bounded Blnk ledger extract. Other application posting classes are not yet covered; this is not a complete ledger reconciliation or financial-close report."
 	}
-	return "Blnk extract completed within the safety page limit. Application scope is internal wallet transfers and synthetic funding; this is not a complete ledger reconciliation or financial-close report."
+	return "Blnk extract completed within the safety page limit. Application scope is internal wallet transfers, synthetic funding, and merchant purchases. Other application posting classes remain outside the application extract; this is not a complete ledger reconciliation or financial-close report."
 }

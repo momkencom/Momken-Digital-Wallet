@@ -30,7 +30,7 @@ func TestRunServicePersistsPreviewWithActorAndFindings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.CreatedBy != "admin-1" || got.Scope != "wallet_transfers_and_synthetic_funding" {
+	if got.CreatedBy != "admin-1" || got.Scope != "wallet_transfers_synthetic_funding_and_merchant_purchases_vs_blnk_extract" {
 		t.Fatalf("run metadata missing: %#v", got)
 	}
 	if got.Complete {
