@@ -109,6 +109,31 @@ func TestTransferHandlerRequiresAuthentication(t *testing.T) {
 	}
 }
 
+func TestTransferRequiresAuthenticationBeforeCheckingDisabledExecutor(t *testing.T) {
+	a := auth.NewService(&transferAuthStore{}, nil)
+	h := NewHandler(a, nil, nil)
+	req := httptest.NewRequest(http.MethodPost, "/v1/transfers", strings.NewReader("{}"))
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated transfer must return 401 even when execution is disabled, got %d", res.Code)
+	}
+	store := &transferAuthStore{}
+	a = auth.NewService(store, nil)
+	login, err := a.Register(context.Background(), "disabled-transfer@example.com", "long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h = NewHandler(a, nil, nil)
+	req = httptest.NewRequest(http.MethodPost, "/v1/transfers", strings.NewReader("{}"))
+	req.Header.Set("Authorization", "Bearer "+login.Token)
+	res = httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusServiceUnavailable {
+		t.Fatalf("authenticated transfer must report disabled executor as 503, got %d", res.Code)
+	}
+}
+
 func TestRecipientLookupReturnsOnlySafeConfirmationDetails(t *testing.T) {
 	store := &transferAuthStore{}
 	authService := auth.NewService(store, nil)

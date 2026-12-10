@@ -173,6 +173,9 @@ func main() {
 	var purchaseStore *purchases.PostgresStore
 	var purchaseRefundExecutor purchases.Executor
 	var purchaseRefundStore *purchases.RefundStore
+	var transferReconciliationService *transfers.ReconciliationService
+	var purchaseReconciliationService *transfers.ReconciliationService
+	var purchaseRefundReconciliationService *transfers.ReconciliationService
 
 	mux := http.NewServeMux()
 	docsHandler := apidocs.NewHandler()
@@ -286,13 +289,22 @@ func main() {
 				}
 			}()
 		}
-		mux.Handle("/v1/admin/transfers/reconciliation", transfers.NewReconciliationHandlerWithAuthorization(authService, transfers.NewReconciliationService(transferStore, transferLedger), walletStore))
-		mux.Handle("/v1/admin/transfers/reconciliation/", transfers.NewReconciliationHandlerWithAuthorization(authService, transfers.NewReconciliationService(transferStore, transferLedger), walletStore))
-		mux.Handle("/v1/admin/purchases/reconciliation", transfers.NewReconciliationHandlerAtPath(authService, transfers.NewReconciliationService(purchaseStore, transferLedger), walletStore, "/v1/admin/purchases/reconciliation"))
-		mux.Handle("/v1/admin/purchases/reconciliation/", transfers.NewReconciliationHandlerAtPath(authService, transfers.NewReconciliationService(purchaseStore, transferLedger), walletStore, "/v1/admin/purchases/reconciliation"))
-		mux.Handle("/v1/admin/purchase-refunds/reconciliation", transfers.NewReconciliationHandlerAtPath(authService, transfers.NewReconciliationService(purchaseRefundStore, transferLedger), walletStore, "/v1/admin/purchase-refunds/reconciliation"))
-		mux.Handle("/v1/admin/purchase-refunds/reconciliation/", transfers.NewReconciliationHandlerAtPath(authService, transfers.NewReconciliationService(purchaseRefundStore, transferLedger), walletStore, "/v1/admin/purchase-refunds/reconciliation"))
+		transferReconciliationService = transfers.NewReconciliationService(transferStore, transferLedger)
+		purchaseReconciliationService = transfers.NewReconciliationService(purchaseStore, transferLedger)
+		purchaseRefundReconciliationService = transfers.NewReconciliationService(purchaseRefundStore, transferLedger)
 	}
+	// Register protected reconciliation routes even when the Blnk transfer
+	// executor is disabled. Unauthenticated callers still receive 401; an
+	// authorized operator receives 503 until the ledger dependency is ready.
+	transferReconciliationHandler := transfers.NewReconciliationHandlerWithAuthorization(authService, transferReconciliationService, walletStore)
+	mux.Handle("/v1/admin/transfers/reconciliation", transferReconciliationHandler)
+	mux.Handle("/v1/admin/transfers/reconciliation/", transferReconciliationHandler)
+	purchaseReconciliationHandler := transfers.NewReconciliationHandlerAtPath(authService, purchaseReconciliationService, walletStore, "/v1/admin/purchases/reconciliation")
+	mux.Handle("/v1/admin/purchases/reconciliation", purchaseReconciliationHandler)
+	mux.Handle("/v1/admin/purchases/reconciliation/", purchaseReconciliationHandler)
+	purchaseRefundReconciliationHandler := transfers.NewReconciliationHandlerAtPath(authService, purchaseRefundReconciliationService, walletStore, "/v1/admin/purchase-refunds/reconciliation")
+	mux.Handle("/v1/admin/purchase-refunds/reconciliation", purchaseRefundReconciliationHandler)
+	mux.Handle("/v1/admin/purchase-refunds/reconciliation/", purchaseRefundReconciliationHandler)
 	// Customer history is a database read and stays available when Blnk money
 	// movement is disabled. POST returns service unavailable until configured.
 	var purchaseExecutor purchases.Executor
@@ -334,6 +346,7 @@ func main() {
 	mux.Handle("/v1/auth/", auth.NewHandler(authService))
 	mux.Handle("/v1/admin/currency-policies", currencypolicies.NewHandlerWithAuthorization(authService, currencypolicies.NewService(currencypolicies.NewPostgresStore(db), nil), walletStore))
 	mux.Handle("/v1/admin/currency-policies/", currencypolicies.NewHandlerWithAuthorization(authService, currencypolicies.NewService(currencypolicies.NewPostgresStore(db), nil), walletStore))
+	var fundingService *syntheticfunding.Service
 	if cfg.SyntheticFundingEnabled {
 		fundingURL, parseErr := url.Parse(cfg.BlnkBaseURL)
 		if parseErr != nil {
@@ -343,14 +356,14 @@ func main() {
 		if clientErr != nil {
 			log.Fatalf("configure synthetic funding ledger client: %v", clientErr)
 		}
-		fundingService := syntheticfunding.NewService(
+		fundingService = syntheticfunding.NewService(
 			syntheticfunding.NewPostgresStore(db), fundingLedger,
 			syntheticfunding.NewPostgresWalletResolver(db, cfg.BlnkSyntheticLedgerID),
 			transfers.NewPostgresPolicyProvider(db),
 			syntheticfunding.Settings{Enabled: true, LedgerID: cfg.BlnkSyntheticLedgerID, SourceBalances: cfg.BlnkSyntheticSourceBalances},
 		)
-		mux.Handle("/v1/admin/synthetic-fundings", syntheticfunding.NewHandlerWithAuthorization(authService, fundingService, walletStore))
 	}
+	mux.Handle("/v1/admin/synthetic-fundings", syntheticfunding.NewHandlerWithAuthorization(authService, fundingService, walletStore))
 	rateLimiter := ratelimit.NewWithIdentitySecret(ratelimit.NewRedisCounter(cache), ratelimit.DefaultRules(), []byte(cfg.PhoneOTPHashSecret))
 	server := &http.Server{Addr: cfg.HTTPAddress, Handler: rateLimiter.Wrap(mux), ReadHeaderTimeout: 5 * time.Second}
 	go func() {

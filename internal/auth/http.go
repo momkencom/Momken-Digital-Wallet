@@ -214,13 +214,13 @@ type changePasswordRequest struct {
 }
 
 func (h *Handler) changePassword(w http.ResponseWriter, r *http.Request) {
-	var req changePasswordRequest
-	if !decodeChangePasswordRequest(w, r, &req) {
-		return
-	}
 	token, ok := bearerToken(r)
 	if !ok {
 		writeAuthError(w, ErrUnauthenticated)
+		return
+	}
+	var req changePasswordRequest
+	if !decodeChangePasswordRequest(w, r, &req) {
 		return
 	}
 	if err := h.service.ChangePassword(r.Context(), token, req.CurrentPassword, req.NewPassword); err != nil {
@@ -259,13 +259,13 @@ type updateMeRequest struct {
 }
 
 func (h *Handler) updateMe(w http.ResponseWriter, r *http.Request) {
-	var req updateMeRequest
-	if !decodeUpdateMeRequest(w, r, &req) {
-		return
-	}
 	token, ok := bearerToken(r)
 	if !ok {
 		writeAuthError(w, ErrUnauthenticated)
+		return
+	}
+	var req updateMeRequest
+	if !decodeUpdateMeRequest(w, r, &req) {
 		return
 	}
 	user, err := h.service.UpdateDisplayName(r.Context(), token, req.DisplayName)
@@ -281,6 +281,11 @@ type setAlternateNumberRequest struct {
 }
 
 func (h *Handler) setAlternateNumber(w http.ResponseWriter, r *http.Request) {
+	token, ok := bearerToken(r)
+	if !ok {
+		writeAuthError(w, ErrUnauthenticated)
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
@@ -291,11 +296,6 @@ func (h *Handler) setAlternateNumber(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
-		return
-	}
-	token, ok := bearerToken(r)
-	if !ok {
-		writeAuthError(w, ErrUnauthenticated)
 		return
 	}
 	user, err := h.service.SetAlternateNumber(r.Context(), token, req.AlternateNumber)

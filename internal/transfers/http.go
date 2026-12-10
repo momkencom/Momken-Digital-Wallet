@@ -83,8 +83,8 @@ type recipientLookupRequest struct {
 }
 
 func (h *Handler) lookupRecipient(w http.ResponseWriter, r *http.Request) {
-	if h.auth == nil || h.recipients == nil {
-		writeTransferJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "recipient lookup unavailable"})
+	if h == nil || h.auth == nil {
+		writeTransferJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "recipient lookup authentication unavailable"})
 		return
 	}
 	user, ok := h.currentUser(w, r)
@@ -93,6 +93,10 @@ func (h *Handler) lookupRecipient(w http.ResponseWriter, r *http.Request) {
 	}
 	if user.Role != "customer" {
 		writeTransferJSON(w, http.StatusForbidden, map[string]string{"error": "customer account required"})
+		return
+	}
+	if h.recipients == nil {
+		writeTransferJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "recipient lookup unavailable"})
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
@@ -142,8 +146,8 @@ func (h *Handler) lookupRecipient(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
-	if h.auth == nil || h.service == nil || h.recipients == nil {
-		writeTransferJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "transfers unavailable"})
+	if h == nil || h.auth == nil {
+		writeTransferJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "transfer authentication unavailable"})
 		return
 	}
 	user, ok := h.currentUser(w, r)
@@ -152,6 +156,10 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	}
 	if user.Role != "customer" {
 		writeTransferJSON(w, http.StatusForbidden, map[string]string{"error": "customer account required"})
+		return
+	}
+	if h.service == nil || h.recipients == nil {
+		writeTransferJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "transfers unavailable"})
 		return
 	}
 	var body createTransferRequest

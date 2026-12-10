@@ -170,12 +170,37 @@ func TestPurchaseRejectsMerchantSession(t *testing.T) {
 func TestPurchaseReturnsUnavailableWhenLedgerExecutorIsNotConfigured(t *testing.T) {
 	store := &testAuthStore{}
 	a := auth.NewService(store, nil)
+	login, err := a.Register(context.Background(), "purchase-unavailable@example.com", "long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
 	h := NewHandler(a, nil)
 	req := httptest.NewRequest(http.MethodPost, "/v1/purchases", strings.NewReader("{}"))
+	req.Header.Set("Authorization", "Bearer "+login.Token)
 	res := httptest.NewRecorder()
 	h.ServeHTTP(res, req)
 	if res.Code != http.StatusServiceUnavailable {
-		t.Fatalf("missing ledger executor must fail closed with 503, got %d", res.Code)
+		t.Fatalf("authenticated request without ledger executor must fail closed with 503, got %d", res.Code)
+	}
+}
+
+func TestPurchaseRequiresAuthenticationBeforeCheckingUnavailableExecutor(t *testing.T) {
+	h := NewHandler(auth.NewService(&testAuthStore{}, nil), nil)
+	req := httptest.NewRequest(http.MethodPost, "/v1/purchases", strings.NewReader("{}"))
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated request must return 401 even when executor is disabled, got %d", res.Code)
+	}
+}
+
+func TestMerchantRefundRequiresAuthenticationBeforeCheckingUnavailableExecutor(t *testing.T) {
+	h := NewRefundHandler(auth.NewService(&testAuthStore{}, nil), nil)
+	req := httptest.NewRequest(http.MethodPost, "/v1/merchant/purchases/purchase-1/refund", strings.NewReader("{}"))
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated refund must return 401 even when executor is disabled, got %d", res.Code)
 	}
 }
 

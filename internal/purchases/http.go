@@ -10,8 +10,8 @@ import (
 	"strings"
 
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/auth"
-	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/transfers"
 	limitspkg "github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/limits"
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/transfers"
 )
 
 type Executor interface {
@@ -36,8 +36,8 @@ func NewHandler(a *auth.Service, e Executor) http.Handler {
 	return m
 }
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
-	if h.auth == nil || h.executor == nil {
-		write(w, 503, map[string]string{"error": "purchase service unavailable"})
+	if h == nil || h.auth == nil {
+		write(w, http.StatusServiceUnavailable, map[string]string{"error": "purchase authentication unavailable"})
 		return
 	}
 	parts := strings.Fields(r.Header.Get("Authorization"))
@@ -56,6 +56,10 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	}
 	if user.PhoneVerifiedAt == nil {
 		write(w, 401, map[string]string{"error": "phone verification required"})
+		return
+	}
+	if h.executor == nil {
+		write(w, http.StatusServiceUnavailable, map[string]string{"error": "purchase service unavailable"})
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 8192)

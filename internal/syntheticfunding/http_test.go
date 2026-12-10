@@ -108,3 +108,20 @@ func TestSyntheticFundingRequiresExplicitExecutePermission(t *testing.T) {
 		t.Fatalf("admin without execute grant must be denied, got %d: %s", res.Code, res.Body.String())
 	}
 }
+
+func TestDisabledFundingServiceStillRequiresAdminAuthentication(t *testing.T) {
+	a, token := authToken(t, "admin")
+	h := NewHandlerWithAuthorization(a, nil, syntheticAdminPermission{})
+	unauth := httptest.NewRecorder()
+	h.ServeHTTP(unauth, httptest.NewRequest(http.MethodPost, "/v1/admin/synthetic-fundings", strings.NewReader("{}")))
+	if unauth.Code != http.StatusUnauthorized {
+		t.Fatalf("disabled funding endpoint must authenticate before returning unavailable, got %d", unauth.Code)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/v1/admin/synthetic-fundings", strings.NewReader("{}"))
+	req.Header.Set("Authorization", "Bearer "+token)
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusServiceUnavailable {
+		t.Fatalf("authorized request with disabled funding service must return 503, got %d", res.Code)
+	}
+}

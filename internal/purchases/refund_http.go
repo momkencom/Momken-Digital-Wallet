@@ -9,8 +9,8 @@ import (
 	"strings"
 
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/auth"
-	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/transfers"
 	limitspkg "github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/limits"
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/transfers"
 )
 
 type RefundHandler struct {
@@ -32,8 +32,8 @@ func NewRefundHandler(a *auth.Service, executor Executor) http.Handler {
 }
 
 func (h *RefundHandler) refund(w http.ResponseWriter, r *http.Request) {
-	if h == nil || h.auth == nil || h.executor == nil {
-		write(w, http.StatusServiceUnavailable, map[string]string{"error": "purchase refund service unavailable"})
+	if h == nil || h.auth == nil {
+		write(w, http.StatusServiceUnavailable, map[string]string{"error": "purchase refund authentication unavailable"})
 		return
 	}
 	parts := strings.Fields(r.Header.Get("Authorization"))
@@ -52,6 +52,10 @@ func (h *RefundHandler) refund(w http.ResponseWriter, r *http.Request) {
 	}
 	if user.PhoneVerifiedAt == nil {
 		write(w, http.StatusUnauthorized, map[string]string{"error": "phone verification required"})
+		return
+	}
+	if h.executor == nil {
+		write(w, http.StatusServiceUnavailable, map[string]string{"error": "purchase refund service unavailable"})
 		return
 	}
 	purchaseID := strings.TrimSpace(r.PathValue("id"))

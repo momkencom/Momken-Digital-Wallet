@@ -33,12 +33,16 @@ type fundRequest struct {
 }
 
 func (h *Handler) fund(w http.ResponseWriter, r *http.Request) {
-	if h.auth == nil || h.service == nil {
-		write(w, http.StatusServiceUnavailable, map[string]string{"error": "synthetic funding is unavailable"})
+	if h == nil || h.auth == nil {
+		write(w, http.StatusServiceUnavailable, map[string]string{"error": "synthetic funding authentication unavailable"})
 		return
 	}
 	user, ok := wallets.AuthorizeAdminPermission(w, r, h.auth, h.checker, "admin.funding.execute", "synthetic funding authorization unavailable")
 	if !ok {
+		return
+	}
+	if h.service == nil {
+		write(w, http.StatusServiceUnavailable, map[string]string{"error": "synthetic funding is unavailable"})
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)

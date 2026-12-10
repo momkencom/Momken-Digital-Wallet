@@ -35,6 +35,10 @@ func (h *ReconciliationHandler) list(w http.ResponseWriter, r *http.Request) {
 	if !h.admin(w, r, "admin.reconciliation.read") {
 		return
 	}
+	if h.service == nil {
+		http.Error(w, `{"error":"reconciliation unavailable"}`, http.StatusServiceUnavailable)
+		return
+	}
 	limit := 50
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
@@ -63,6 +67,10 @@ func (h *ReconciliationHandler) list(w http.ResponseWriter, r *http.Request) {
 }
 func (h *ReconciliationHandler) reconcile(w http.ResponseWriter, r *http.Request) {
 	if !h.admin(w, r, "admin.reconciliation.manage") {
+		return
+	}
+	if h.service == nil {
+		http.Error(w, `{"error":"reconciliation unavailable"}`, http.StatusServiceUnavailable)
 		return
 	}
 	item, err := h.service.Reconcile(r.Context(), r.PathValue("id"))

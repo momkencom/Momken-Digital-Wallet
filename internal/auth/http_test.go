@@ -166,7 +166,12 @@ func TestRegisterAcceptsDisplayNameAndMeCanUpdateIt(t *testing.T) {
 }
 
 func TestProfileUpdateRequiresAuthenticationAndStrictBody(t *testing.T) {
-	handler := NewHandler(NewService(newMemoryStore(), nil))
+	service := NewService(newMemoryStore(), nil)
+	created, err := service.Register(t.Context(), "strict-profile@example.com", "a-long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(service)
 	unauthorized := httptest.NewRequest(http.MethodPatch, "/v1/auth/me", bytes.NewBufferString(`{"display_name":"Valid Customer"}`))
 	unauthorizedResponse := httptest.NewRecorder()
 	handler.ServeHTTP(unauthorizedResponse, unauthorized)
@@ -175,6 +180,7 @@ func TestProfileUpdateRequiresAuthenticationAndStrictBody(t *testing.T) {
 	}
 	for _, body := range []string{`{"display_name":"Valid Customer","role":"admin"}`, `{"display_name":"Valid Customer"} {"extra":true}`} {
 		req := httptest.NewRequest(http.MethodPatch, "/v1/auth/me", bytes.NewBufferString(body))
+		req.Header.Set("Authorization", "Bearer "+created.Token)
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, req)
 		if response.Code != http.StatusBadRequest {
@@ -430,14 +436,14 @@ func TestEveryProtectedAuthRouteRejectsMissingBearerToken(t *testing.T) {
 		body   string
 	}{
 		{http.MethodGet, "/v1/auth/me", ""},
-		{http.MethodPatch, "/v1/auth/me", `{"display_name":"Valid Customer"}`},
-		{http.MethodPost, "/v1/auth/me/alternate-number", `{"alternate_number":"1234567890"}`},
+		{http.MethodPatch, "/v1/auth/me", ""},
+		{http.MethodPost, "/v1/auth/me/alternate-number", ""},
 		{http.MethodGet, "/v1/auth/sessions", ""},
 		{http.MethodDelete, "/v1/auth/sessions/" + strings.Repeat("a", 64), ""},
 		{http.MethodPost, "/v1/auth/sessions/revoke-others", ""},
 		{http.MethodPost, "/v1/auth/logout", ""},
 		{http.MethodPost, "/v1/auth/logout-all", ""},
-		{http.MethodPost, "/v1/auth/change-password", `{"current_password":"old-password-123","new_password":"new-password-456"}`},
+		{http.MethodPost, "/v1/auth/change-password", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
