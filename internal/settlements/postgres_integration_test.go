@@ -42,6 +42,15 @@ func TestSettlementMigrationEnforcesImmutableBalancedBatchesAndMakerChecker(t *t
 			t.Fatalf("settlement reconciliation migration missing invariant %q", fragment)
 		}
 	}
+	beneficiaryMigration, err := os.ReadFile("../../migrations/0043_merchant_beneficiary_onboarding.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fragment := range []string{"wallet_merchant_beneficiary_events", "wallet_beneficiary_guard", "wallet_beneficiary_events_immutable", "wallet_beneficiary_events_no_truncate", "admin.merchant_beneficiaries.verify"} {
+		if !strings.Contains(string(beneficiaryMigration), fragment) {
+			t.Fatalf("beneficiary migration missing %q", fragment)
+		}
+	}
 	payoutMigration, err := os.ReadFile("../../migrations/0042_merchant_payout_orchestration.sql")
 	if err != nil {
 		t.Fatal(err)
@@ -109,7 +118,7 @@ func TestSettlementMigrationEnforcesImmutableBalancedBatchesAndMakerChecker(t *t
 	if _, err := pool.Exec(ctx, ddl); err != nil {
 		t.Fatalf("create isolated settlement schema: %v", err)
 	}
-	for _, migrationPath := range []string{"../../migrations/0038_merchant_settlement_batches.sql", "../../migrations/0041_merchant_settlement_reconciliation.sql", "../../migrations/0042_merchant_payout_orchestration.sql"} {
+	for _, migrationPath := range []string{"../../migrations/0038_merchant_settlement_batches.sql", "../../migrations/0041_merchant_settlement_reconciliation.sql", "../../migrations/0042_merchant_payout_orchestration.sql", "../../migrations/0043_merchant_beneficiary_onboarding.sql"} {
 		migration := sql
 		if migrationPath != "../../migrations/0038_merchant_settlement_batches.sql" {
 			migrationBytes, readErr := os.ReadFile(migrationPath)
@@ -222,16 +231,40 @@ func TestSettlementMigrationEnforcesImmutableBalancedBatchesAndMakerChecker(t *t
 	if _, err := pool.Exec(ctx, "UPDATE wallet_merchant_settlement_batches SET status='cancelled',cancelled_at=now() WHERE id='batch-1'"); err == nil {
 		t.Fatal("approved settlement batches must not be cancelled")
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO wallet_merchant_payout_beneficiaries(id,merchant_user_id,provider_key,provider_reference,status,created_by,verified_by,verified_at)
-		VALUES('beneficiary-1','merchant-1','sandbox','token_ref_12345678','verified','maker','checker',now())`); err != nil {
-		t.Fatalf("insert verified tokenized beneficiary: %v", err)
-	}
 	payoutStore := NewPostgresStore(pool)
-	payout, err := payoutStore.CreatePayout(ctx, CreatePayoutRequest{ActorID: "maker", BatchID: "batch-1", BeneficiaryReference: "beneficiary-1", IdempotencyKey: "payout-idem-1"})
+	beneficiary, err := payoutStore.CreateBeneficiary(ctx, CreateBeneficiaryRequest{ActorID: "maker", MerchantUserID: "merchant-1", ProviderKey: "sandbox", ProviderReference: "token_ref_12345678", IdempotencyKey: "beneficiary-idem-1"})
+	if err != nil || beneficiary.Status != "pending" {
+		t.Fatalf("create pending beneficiary: %+v err=%v", beneficiary, err)
+	}
+	beneficiaryReplay, err := payoutStore.CreateBeneficiary(ctx, CreateBeneficiaryRequest{ActorID: "maker", MerchantUserID: "merchant-1", ProviderKey: "sandbox", ProviderReference: "token_ref_12345678", IdempotencyKey: "beneficiary-idem-1"})
+	if err != nil || beneficiaryReplay.ID != beneficiary.ID {
+		t.Fatalf("beneficiary idempotency replay: %+v err=%v", beneficiaryReplay, err)
+	}
+	if _, err = payoutStore.VerifyBeneficiary(ctx, VerifyBeneficiaryRequest{BeneficiaryID: beneficiary.ID, ActorID: "maker", VerificationMethod: "provider_confirmation", VerificationReference: "provider-case-0001"}); err == nil {
+		t.Fatal("beneficiary maker must not verify own reference")
+	}
+	verifiedBeneficiary, err := payoutStore.VerifyBeneficiary(ctx, VerifyBeneficiaryRequest{BeneficiaryID: beneficiary.ID, ActorID: "checker", VerificationMethod: "provider_confirmation", VerificationReference: "provider-case-0001"})
+	if err != nil || verifiedBeneficiary.Status != "verified" || verifiedBeneficiary.VerifiedBy != "checker" {
+		t.Fatalf("independent beneficiary verification: %+v err=%v", verifiedBeneficiary, err)
+	}
+	beneficiaryEvents, err := payoutStore.ListBeneficiaryEvents(ctx, beneficiary.ID, 10)
+	if err != nil || len(beneficiaryEvents) != 2 {
+		t.Fatalf("beneficiary event history: %+v err=%v", beneficiaryEvents, err)
+	}
+	if _, err = pool.Exec(ctx, "UPDATE wallet_merchant_payout_beneficiaries SET provider_reference='replacement_token_123' WHERE id=$1", beneficiary.ID); err == nil {
+		t.Fatal("beneficiary provider reference must be immutable")
+	}
+	if _, err = pool.Exec(ctx, "UPDATE wallet_merchant_beneficiary_events SET event_type='tampered' WHERE beneficiary_id=$1", beneficiary.ID); err == nil {
+		t.Fatal("beneficiary history must be immutable")
+	}
+	if _, err = pool.Exec(ctx, "TRUNCATE wallet_merchant_beneficiary_events"); err == nil {
+		t.Fatal("beneficiary history must reject truncate")
+	}
+	payout, err := payoutStore.CreatePayout(ctx, CreatePayoutRequest{ActorID: "maker", BatchID: "batch-1", BeneficiaryReference: beneficiary.ID, IdempotencyKey: "payout-idem-1"})
 	if err != nil || payout.Status != "pending_approval" || payout.Amount != "7786" || payout.ReconciliationRunID != "run-1" {
 		t.Fatalf("create payout request: payout=%+v err=%v", payout, err)
 	}
-	replayed, err := payoutStore.CreatePayout(ctx, CreatePayoutRequest{ActorID: "maker", BatchID: "batch-1", BeneficiaryReference: "beneficiary-1", IdempotencyKey: "payout-idem-1"})
+	replayed, err := payoutStore.CreatePayout(ctx, CreatePayoutRequest{ActorID: "maker", BatchID: "batch-1", BeneficiaryReference: beneficiary.ID, IdempotencyKey: "payout-idem-1"})
 	if err != nil || replayed.ID != payout.ID {
 		t.Fatalf("payout idempotency replay: %+v err=%v", replayed, err)
 	}
@@ -250,5 +283,13 @@ func TestSettlementMigrationEnforcesImmutableBalancedBatchesAndMakerChecker(t *t
 	}
 	if _, err := pool.Exec(ctx, "TRUNCATE wallet_merchant_payout_events"); err == nil {
 		t.Fatal("payout event history must reject truncate")
+	}
+	disabledBeneficiary, err := payoutStore.DisableBeneficiary(ctx, beneficiary.ID, "checker")
+	if err != nil || disabledBeneficiary.Status != "disabled" {
+		t.Fatalf("disable beneficiary reference: %+v err=%v", disabledBeneficiary, err)
+	}
+	finalBeneficiaryEvents, err := payoutStore.ListBeneficiaryEvents(ctx, beneficiary.ID, 10)
+	if err != nil || len(finalBeneficiaryEvents) != 3 {
+		t.Fatalf("beneficiary disable history: %+v err=%v", finalBeneficiaryEvents, err)
 	}
 }

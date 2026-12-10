@@ -39,6 +39,12 @@ func NewHandlerWithAuthorization(a *auth.Service, service *Service, checker wall
 	mux.HandleFunc("POST /v1/admin/merchant-payouts", h.createPayout)
 	mux.HandleFunc("GET /v1/admin/merchant-payouts/{id}", h.getPayout)
 	mux.HandleFunc("POST /v1/admin/merchant-payouts/{id}/approve", h.approvePayout)
+	mux.HandleFunc("GET /v1/admin/merchant-beneficiaries", h.listBeneficiaries)
+	mux.HandleFunc("POST /v1/admin/merchant-beneficiaries", h.createBeneficiary)
+	mux.HandleFunc("GET /v1/admin/merchant-beneficiaries/{id}", h.getBeneficiary)
+	mux.HandleFunc("GET /v1/admin/merchant-beneficiaries/{id}/events", h.listBeneficiaryEvents)
+	mux.HandleFunc("POST /v1/admin/merchant-beneficiaries/{id}/verify", h.verifyBeneficiary)
+	mux.HandleFunc("POST /v1/admin/merchant-beneficiaries/{id}/disable", h.disableBeneficiary)
 	return mux
 }
 
@@ -205,6 +211,10 @@ func parseBoundedInt(raw string, fallback, min, max int) (int, error) {
 
 func writeSettlementError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, ErrBeneficiarySelfApproval):
+		writeSettlementJSON(w, http.StatusForbidden, map[string]string{"error": "a different administrator must verify this beneficiary"})
+	case errors.Is(err, ErrBeneficiaryNotFound):
+		writeSettlementJSON(w, http.StatusNotFound, map[string]string{"error": "merchant beneficiary not found"})
 	case errors.Is(err, ErrPayoutNotEligible):
 		writeSettlementJSON(w, http.StatusConflict, map[string]string{"error": "payout requires an approved batch, latest matched reconciliation, and verified beneficiary"})
 	case errors.Is(err, ErrPayoutSelfApproval):
@@ -310,4 +320,124 @@ func (h *Handler) approvePayout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeSettlementJSON(w, 200, map[string]any{"payout": p, "execution_enabled": payoutExecutionEnabled})
+}
+
+type createBeneficiaryBody struct {
+	MerchantUserID    string `json:"merchant_user_id"`
+	ProviderKey       string `json:"provider_key"`
+	ProviderReference string `json:"provider_reference"`
+}
+type verifyBeneficiaryBody struct {
+	VerificationMethod    string `json:"verification_method"`
+	VerificationReference string `json:"verification_reference"`
+}
+
+func (h *Handler) listBeneficiaries(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.authorize(w, r, "admin.merchant_beneficiaries.read"); !ok {
+		return
+	}
+	q := r.URL.Query()
+	limit, err := parseBoundedInt(q.Get("limit"), 25, 1, 100)
+	if err != nil {
+		writeSettlementJSON(w, 400, map[string]string{"error": "invalid pagination"})
+		return
+	}
+	offset, err := parseBoundedInt(q.Get("offset"), 0, 0, 10000)
+	if err != nil {
+		writeSettlementJSON(w, 400, map[string]string{"error": "invalid pagination"})
+		return
+	}
+	items, err := h.service.ListBeneficiaries(r.Context(), q.Get("merchant_user_id"), q.Get("status"), limit, offset)
+	if err != nil {
+		writeSettlementError(w, err)
+		return
+	}
+	writeSettlementJSON(w, 200, map[string]any{"beneficiaries": items})
+}
+func (h *Handler) createBeneficiary(w http.ResponseWriter, r *http.Request) {
+	actor, ok := h.authorize(w, r, "admin.merchant_beneficiaries.manage")
+	if !ok {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	d := json.NewDecoder(r.Body)
+	d.DisallowUnknownFields()
+	var body createBeneficiaryBody
+	if d.Decode(&body) != nil {
+		writeSettlementJSON(w, 400, map[string]string{"error": "invalid request"})
+		return
+	}
+	if err := d.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		writeSettlementJSON(w, 400, map[string]string{"error": "invalid request"})
+		return
+	}
+	b, err := h.service.CreateBeneficiary(r.Context(), CreateBeneficiaryRequest{ActorID: actor.ID, MerchantUserID: body.MerchantUserID, ProviderKey: body.ProviderKey, ProviderReference: body.ProviderReference, IdempotencyKey: r.Header.Get("Idempotency-Key")})
+	if err != nil {
+		writeSettlementError(w, err)
+		return
+	}
+	writeSettlementJSON(w, http.StatusCreated, map[string]any{"beneficiary": b})
+}
+func (h *Handler) getBeneficiary(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.authorize(w, r, "admin.merchant_beneficiaries.read"); !ok {
+		return
+	}
+	b, err := h.service.GetBeneficiary(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeSettlementError(w, err)
+		return
+	}
+	writeSettlementJSON(w, 200, map[string]any{"beneficiary": b})
+}
+func (h *Handler) listBeneficiaryEvents(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.authorize(w, r, "admin.merchant_beneficiaries.read"); !ok {
+		return
+	}
+	limit, err := parseBoundedInt(r.URL.Query().Get("limit"), 50, 1, 100)
+	if err != nil {
+		writeSettlementJSON(w, 400, map[string]string{"error": "invalid limit"})
+		return
+	}
+	events, err := h.service.ListBeneficiaryEvents(r.Context(), r.PathValue("id"), limit)
+	if err != nil {
+		writeSettlementError(w, err)
+		return
+	}
+	writeSettlementJSON(w, 200, map[string]any{"events": events})
+}
+func (h *Handler) verifyBeneficiary(w http.ResponseWriter, r *http.Request) {
+	actor, ok := h.authorize(w, r, "admin.merchant_beneficiaries.verify")
+	if !ok {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	d := json.NewDecoder(r.Body)
+	d.DisallowUnknownFields()
+	var body verifyBeneficiaryBody
+	if d.Decode(&body) != nil {
+		writeSettlementJSON(w, 400, map[string]string{"error": "invalid request"})
+		return
+	}
+	if err := d.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		writeSettlementJSON(w, 400, map[string]string{"error": "invalid request"})
+		return
+	}
+	b, err := h.service.VerifyBeneficiary(r.Context(), VerifyBeneficiaryRequest{BeneficiaryID: r.PathValue("id"), ActorID: actor.ID, VerificationMethod: body.VerificationMethod, VerificationReference: body.VerificationReference})
+	if err != nil {
+		writeSettlementError(w, err)
+		return
+	}
+	writeSettlementJSON(w, 200, map[string]any{"beneficiary": b})
+}
+func (h *Handler) disableBeneficiary(w http.ResponseWriter, r *http.Request) {
+	actor, ok := h.authorize(w, r, "admin.merchant_beneficiaries.manage")
+	if !ok {
+		return
+	}
+	b, err := h.service.DisableBeneficiary(r.Context(), r.PathValue("id"), actor.ID)
+	if err != nil {
+		writeSettlementError(w, err)
+		return
+	}
+	writeSettlementJSON(w, 200, map[string]any{"beneficiary": b})
 }
