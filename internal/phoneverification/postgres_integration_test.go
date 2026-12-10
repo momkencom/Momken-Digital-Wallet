@@ -195,4 +195,53 @@ func TestPostgresOTPChallengeIsBoundToPurposeAndChallengeID(t *testing.T) {
 		t.Fatalf("latest OTP should remain verifiable: %v", err)
 	}
 
+	// Five incorrect guesses lock the challenge; even the correct code is
+	// rejected afterward. Each attempt is committed atomically by PostgreSQL.
+	attemptPhone := "+967777454770"
+	if _, err := pool.Exec(ctx, "INSERT INTO wallet_users(id,phone_e164,phone_verified_at,role,status) VALUES('attempt-customer',$1,$2,'customer','active')", attemptPhone, now); err != nil {
+		t.Fatal(err)
+	}
+	attemptChallenge := Challenge{ID: "attempt-limit", UserID: "attempt-customer", Phone: attemptPhone, Purpose: PurposeLogin, CodeHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Status: StatusSending, CreatedAt: now, ExpiresAt: now.Add(CodeTTL)}
+	if err := store.CreateChallenge(ctx, attemptChallenge); err != nil {
+		t.Fatalf("create attempt-limit challenge: %v", err)
+	}
+	if err := store.MarkAccepted(ctx, attemptChallenge.ID, "wa-attempt"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		if err := store.VerifyChallenge(ctx, attemptChallenge.ID, attemptChallenge.UserID, attemptPhone, PurposeLogin, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", now); !errors.Is(err, ErrInvalidCode) {
+			t.Fatalf("wrong OTP attempt %d should be rejected, got %v", i+1, err)
+		}
+	}
+	var attemptCount int
+	var attemptStatus string
+	if err := pool.QueryRow(ctx, "SELECT attempts,status FROM wallet_phone_otp_challenges WHERE id=$1", attemptChallenge.ID).Scan(&attemptCount, &attemptStatus); err != nil {
+		t.Fatal(err)
+	}
+	if attemptCount != 5 || attemptStatus != "locked" {
+		t.Fatalf("fifth invalid attempt must lock challenge: attempts=%d status=%s", attemptCount, attemptStatus)
+	}
+	if err := store.VerifyChallenge(ctx, attemptChallenge.ID, attemptChallenge.UserID, attemptPhone, PurposeLogin, attemptChallenge.CodeHash, now); !errors.Is(err, ErrInvalidCode) {
+		t.Fatalf("correct OTP must not bypass attempt lock: %v", err)
+	}
+
+	expiredPhone := "+967777454771"
+	if _, err := pool.Exec(ctx, "INSERT INTO wallet_users(id,phone_e164,phone_verified_at,role,status) VALUES('expired-customer',$1,$2,'customer','active')", expiredPhone, now); err != nil {
+		t.Fatal(err)
+	}
+	expiredChallenge := Challenge{ID: "expired-otp", UserID: "expired-customer", Phone: expiredPhone, Purpose: PurposeLogin, CodeHash: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", Status: StatusAccepted, CreatedAt: now.Add(-2 * CodeTTL), ExpiresAt: now.Add(-CodeTTL)}
+	if _, err := pool.Exec(ctx, "INSERT INTO wallet_phone_otp_challenges(id,user_id,phone_e164,purpose,code_hash,status,created_at,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)", expiredChallenge.ID, expiredChallenge.UserID, expiredChallenge.Phone, expiredChallenge.Purpose, expiredChallenge.CodeHash, expiredChallenge.Status, expiredChallenge.CreatedAt, expiredChallenge.ExpiresAt); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.VerifyChallenge(ctx, expiredChallenge.ID, expiredChallenge.UserID, expiredPhone, PurposeLogin, expiredChallenge.CodeHash, now); !errors.Is(err, ErrInvalidCode) {
+		t.Fatalf("expired OTP must be rejected even with the correct code: %v", err)
+	}
+	var expiredConsumed *time.Time
+	if err := pool.QueryRow(ctx, "SELECT consumed_at FROM wallet_phone_otp_challenges WHERE id=$1", expiredChallenge.ID).Scan(&expiredConsumed); err != nil {
+		t.Fatal(err)
+	}
+	if expiredConsumed != nil {
+		t.Fatal("expired OTP must not be marked verified")
+	}
+
 }
