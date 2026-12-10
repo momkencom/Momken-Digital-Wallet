@@ -89,6 +89,9 @@ func TestPurchasePassesAuthenticatedActorAndIdempotencyKey(t *testing.T) {
 	if res.Code != http.StatusCreated {
 		t.Fatalf("expected 201 got %d %s", res.Code, res.Body.String())
 	}
+	if got := res.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("purchase response must not be cached, got Cache-Control %q", got)
+	}
 	if exec.calls != 1 || exec.request.ActorID != login.User.ID || exec.request.DestinationWalletID != "123456789012" || exec.request.IdempotencyKey != "purchase-001" {
 		t.Fatalf("wrong execution request: %+v", exec.request)
 	}
