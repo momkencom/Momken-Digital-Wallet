@@ -44,6 +44,37 @@ func TestWAClientUsesTenantMessagesAPIAndDevicePairingChannel(t *testing.T) {
 	}
 }
 
+func TestWAClientDoesNotFollowOTPRedirects(t *testing.T) {
+	var redirected bool
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/messages":
+			http.Redirect(w, r, "/capture", http.StatusTemporaryRedirect)
+		case "/capture":
+			redirected = true
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte(`{"id":"unexpected","status":"accepted"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	client, err := NewWAClient(server.URL, "redirect-test-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	testClient := server.Client()
+	testClient.CheckRedirect = client.httpClient.CheckRedirect
+	client.httpClient = testClient
+	_, err = client.SendOTP(context.Background(), "967712345678", "654321")
+	if err == nil {
+		t.Fatal("OTP provider redirect must not be followed")
+	}
+	if redirected {
+		t.Fatal("OTP request was replayed to redirect destination")
+	}
+}
+
 func TestWAClientMarksAcceptedResponseWithoutMessageIDAsUnknown(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)

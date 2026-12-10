@@ -79,7 +79,7 @@ func NewWAClient(baseURL, apiKey string) (*WAClient, error) {
 		return nil, ErrProviderConfig
 	}
 	parsed.Path = strings.TrimRight(parsed.Path, "/")
-	return &WAClient{baseURL: parsed, apiKey: apiKey, httpClient: &http.Client{Timeout: 10 * time.Second}}, nil
+	return &WAClient{baseURL: parsed, apiKey: apiKey, httpClient: &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
 
 func (c *WAClient) SendOTP(ctx context.Context, to, code string) (string, error) {
