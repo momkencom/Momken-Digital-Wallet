@@ -285,4 +285,49 @@ func TestPostgresRefreshRotationAndReplayRevokeEntireFamily(t *testing.T) {
 	if replayAudit != 1 {
 		t.Fatalf("expected one refresh replay audit event, got %d", replayAudit)
 	}
+
+	// Two callers racing with the same live refresh credential must never
+	// leave two usable sessions in the same family.
+	const concurrentRefresh = "concurrent-refresh-token-for-postgres-integration"
+	concurrentHash := hashToken(concurrentRefresh)
+	concurrentFamily := strings.Repeat("c", 64)
+	if _, err := pool.Exec(ctx, `INSERT INTO wallet_auth_sessions(token_hash,user_id,expires_at,refresh_token_hash,refresh_expires_at,family_id)
+		VALUES($1,'refresh-user',$2,$3,$4,$5)`, strings.Repeat("d", 64), now.Add(time.Hour), concurrentHash, now.Add(24*time.Hour), concurrentFamily); err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	type refreshOutcome struct {
+		result Result
+		err    error
+	}
+	outcomes := make(chan refreshOutcome, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			<-start
+			result, err := service.Refresh(ctx, concurrentRefresh)
+			outcomes <- refreshOutcome{result: result, err: err}
+		}()
+	}
+	close(start)
+	successes, rejected := 0, 0
+	for i := 0; i < 2; i++ {
+		outcome := <-outcomes
+		if outcome.err == nil && outcome.result.Token != "" && outcome.result.RefreshToken != "" {
+			successes++
+		} else if errors.Is(outcome.err, ErrUnauthenticated) {
+			rejected++
+		} else {
+			t.Fatalf("concurrent refresh returned unexpected outcome: err=%v", outcome.err)
+		}
+	}
+	if successes != 1 || rejected != 1 {
+		t.Fatalf("expected exactly one successful rotation and one rejection, successes=%d rejected=%d", successes, rejected)
+	}
+	var activeConcurrent int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM wallet_auth_sessions WHERE family_id=$1 AND revoked_at IS NULL`, concurrentFamily).Scan(&activeConcurrent); err != nil {
+		t.Fatal(err)
+	}
+	if activeConcurrent != 0 {
+		t.Fatalf("concurrent replay must revoke the entire session family, active sessions=%d", activeConcurrent)
+	}
 }
