@@ -459,3 +459,22 @@ func TestEveryProtectedAuthRouteRejectsMissingBearerToken(t *testing.T) {
 		})
 	}
 }
+
+func TestProtectedProfileAndPasswordRoutesRejectInvalidBearerBeforeParsingBody(t *testing.T) {
+	handler := NewHandler(NewService(newMemoryStore(), testClock{time.Now().UTC()}))
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodPost, "/v1/auth/change-password"},
+		{http.MethodPatch, "/v1/auth/me"},
+		{http.MethodPost, "/v1/auth/me/alternate-number"},
+	} {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(""))
+			req.Header.Set("Authorization", "Bearer invalid-test-token")
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, req)
+			if response.Code != http.StatusUnauthorized {
+				t.Fatalf("invalid bearer token must be rejected before body validation, got %d: %s", response.Code, response.Body.String())
+			}
+		})
+	}
+}

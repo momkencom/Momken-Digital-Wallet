@@ -214,9 +214,8 @@ type changePasswordRequest struct {
 }
 
 func (h *Handler) changePassword(w http.ResponseWriter, r *http.Request) {
-	token, ok := bearerToken(r)
+	token, _, ok := h.authenticatedUser(w, r)
 	if !ok {
-		writeAuthError(w, ErrUnauthenticated)
 		return
 	}
 	var req changePasswordRequest
@@ -259,9 +258,8 @@ type updateMeRequest struct {
 }
 
 func (h *Handler) updateMe(w http.ResponseWriter, r *http.Request) {
-	token, ok := bearerToken(r)
+	token, _, ok := h.authenticatedUser(w, r)
 	if !ok {
-		writeAuthError(w, ErrUnauthenticated)
 		return
 	}
 	var req updateMeRequest
@@ -281,9 +279,8 @@ type setAlternateNumberRequest struct {
 }
 
 func (h *Handler) setAlternateNumber(w http.ResponseWriter, r *http.Request) {
-	token, ok := bearerToken(r)
+	token, _, ok := h.authenticatedUser(w, r)
 	if !ok {
-		writeAuthError(w, ErrUnauthenticated)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
@@ -400,10 +397,28 @@ func (h *Handler) logoutAll(w http.ResponseWriter, r *http.Request) {
 }
 func (h *Handler) currentUser(r *http.Request) (User, error) {
 	token, ok := bearerToken(r)
-	if !ok {
+	if !ok || h.service == nil {
 		return User{}, ErrUnauthenticated
 	}
 	return h.service.Authenticate(r.Context(), token)
+}
+
+func (h *Handler) authenticatedUser(w http.ResponseWriter, r *http.Request) (string, User, bool) {
+	token, ok := bearerToken(r)
+	if !ok {
+		writeAuthError(w, ErrUnauthenticated)
+		return "", User{}, false
+	}
+	if h.service == nil {
+		writeAuthJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "authentication service unavailable"})
+		return "", User{}, false
+	}
+	user, err := h.service.Authenticate(r.Context(), token)
+	if err != nil {
+		writeAuthError(w, err)
+		return "", User{}, false
+	}
+	return token, user, true
 }
 func bearerToken(r *http.Request) (string, bool) {
 	parts := strings.Fields(r.Header.Get("Authorization"))

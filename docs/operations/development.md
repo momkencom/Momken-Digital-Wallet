@@ -154,3 +154,9 @@ Apply application migrations in order through `0006_synthetic_funding.sql` befor
 - `POST /v1/auth/phone/otp` and `POST /v1/auth/phone/verify` require the wallet user's bearer session. Codes expire after five minutes, allow five attempts, and are rate-limited per user and phone.
 - The adapter calls `POST https://wa.momken.com/v1/messages` with `channel=device_pairing`. HTTP 202 means accepted by the gateway, not delivered. A disconnected tenant device causes OTP delivery to fail closed.
 - Apply migrations 0008 and 0009 before enabling the flow. Never log or return OTP values.
+
+## Authentication API audit
+
+- OpenAPI defaults to opaque bearer-session authentication. Public exceptions are registration, password login, refresh, password recovery, OTP login challenge completion, the retired passwordless OTP route, public payment-link resolution, health probes, and staff invitation acceptance using its own single-use invitation token.
+- Protected profile and password operations validate the bearer session before parsing request bodies. Pending phone registrations can re-authenticate with their password only to obtain a restricted phone-enrollment session; wallet APIs remain unavailable until phone verification succeeds.
+- Run `python3 scripts/audit_api_auth.py --base-url https://dev.wallet.momken.com` to test every OpenAPI operation with missing and invalid bearer credentials. The audit sends empty request bodies only; it does not register accounts, send OTPs, execute transactions, or mutate resources. A 429 is reported as rate-limited/inconclusive rather than an authentication pass. It requires PyYAML (`python3 -m pip install PyYAML`).
