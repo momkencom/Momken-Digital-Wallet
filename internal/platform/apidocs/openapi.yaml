@@ -1,8 +1,8 @@
 openapi: 3.1.0
-info: {title: Momken Digital Wallet API, version: 1.3.0, description: Interactive customer and administration API. Amounts are decimal strings. Money movement requires approved providers.}
+info: {title: Momken Digital Wallet API, version: 1.4.0, description: Interactive customer and administration API. Amounts are decimal strings. Money movement requires approved providers.}
 servers: [{url: /}]
 security: [{bearerAuth: []}]
-tags: [{name: Authentication}, {name: Profile}, {name: Wallets}, {name: Transfers}, {name: Statements}, {name: Administration}, {name: Reconciliation}, {name: Merchants}, {name: Purchases}, {name: Merchant Fees}, {name: Transaction Limits}, {name: Merchant Settlements}, {name: Paylinks}]
+tags: [{name: Authentication}, {name: Profile}, {name: Wallets}, {name: Transfers}, {name: Statements}, {name: Administration}, {name: Reconciliation}, {name: Merchants}, {name: Purchases}, {name: Merchant Fees}, {name: Transaction Limits}, {name: Merchant Settlements}, {name: Merchant Payouts}, {name: Paylinks}]
 paths:
   /health/live:
     get:
@@ -922,6 +922,49 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/MerchantSettlementReconciliationResult"}
         "404": {description: Reconciliation run not found}
+  /v1/admin/merchant-payouts:
+    get:
+      tags: [Merchant Payouts]
+      summary: List merchant payout requests
+      description: Requires admin.merchant_payouts.read. Payout execution is disabled; no provider transfer is initiated.
+      parameters:
+        - {in: query, name: status, schema: {type: string, enum: [pending_approval, queued, processing, paid, failed, unknown, cancelled]}}
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100, default: 25}}
+        - {in: query, name: offset, schema: {type: integer, minimum: 0, maximum: 10000, default: 0}}
+      responses: {"200": {description: Payout request page and execution_enabled=false}}
+    post:
+      tags: [Merchant Payouts]
+      summary: Create a merchant payout request
+      description: Requires admin.merchant_payouts.manage. Requires an approved settlement, its latest matched reconciliation, and a verified tokenized beneficiary reference owned by the same merchant. Creates pending_approval only; does not execute a transfer.
+      parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [batch_id, beneficiary_reference]
+              properties:
+                batch_id: {type: string, minLength: 1}
+                beneficiary_reference: {type: string, minLength: 8, maxLength: 160, description: Opaque verified beneficiary ID; never raw bank details}
+      responses:
+        "201": {description: Payout request created pending independent approval; execution disabled}
+        "409": {description: Settlement not approved, latest reconciliation not matched, beneficiary not verified, or idempotency conflict}
+  /v1/admin/merchant-payouts/{id}:
+    get:
+      tags: [Merchant Payouts]
+      summary: Read merchant payout request
+      description: Requires admin.merchant_payouts.read.
+      parameters: [{$ref: "#/components/parameters/GenericID"}]
+      responses: {"200": {description: Payout request; execution_enabled=false}, "404": {description: Not found}}
+  /v1/admin/merchant-payouts/{id}/approve:
+    post:
+      tags: [Merchant Payouts]
+      summary: Approve and queue a merchant payout request
+      description: Requires admin.merchant_payouts.approve. An independent active administrator must approve. Queued means approved for future provider execution; no transfer is initiated in this release.
+      parameters: [{$ref: "#/components/parameters/GenericID"}]
+      responses: {"200": {description: Payout request queued; execution_enabled=false}, "403": {description: Maker-checker violation}, "409": {description: Request is not pending approval}}
   /v1/admin/synthetic-fundings:
     post:
       tags: [Administration]
@@ -1218,6 +1261,30 @@ components:
         document_expiry_date: { type: string, format: date }
         consent_version: { type: string, enum: [kyc-cdd-v1] }
         consented: { type: boolean, const: true }
+    MerchantPayout:
+      type: object
+      additionalProperties: false
+      required: [id, batch_id, merchant_user_id, beneficiary_reference, currency, amount, amount_precision, reconciliation_run_id, status, created_by, idempotency_key]
+      properties:
+        id: {type: string, pattern: '^mpo_[0-9a-f]{32}$'}
+        batch_id: {type: string}
+        merchant_user_id: {type: string}
+        beneficiary_reference: {type: string, description: Opaque tokenized beneficiary reference; no bank details}
+        currency: {type: string, enum: [YER, SAR, USD]}
+        amount: {type: string, pattern: '^[0-9]+$'}
+        amount_precision: {type: integer, minimum: 1}
+        reconciliation_run_id: {type: string}
+        status: {type: string, enum: [pending_approval, queued, processing, paid, failed, unknown, cancelled]}
+        created_by: {type: string}
+        approved_by: {type: string}
+        idempotency_key: {type: string}
+    MerchantPayoutResult:
+      type: object
+      additionalProperties: false
+      required: [payout, execution_enabled]
+      properties:
+        payout: {$ref: "#/components/schemas/MerchantPayout"}
+        execution_enabled: {type: boolean, const: false}
     MerchantSettlementReconciliationRun:
       type: object
       additionalProperties: false

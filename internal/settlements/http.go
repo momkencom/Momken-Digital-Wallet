@@ -35,6 +35,10 @@ func NewHandlerWithAuthorization(a *auth.Service, service *Service, checker wall
 	mux.HandleFunc("POST /v1/admin/merchant-settlements/{id}/reconcile", h.reconcile)
 	mux.HandleFunc("GET /v1/admin/merchant-settlements/{id}/reconciliations", h.listReconciliations)
 	mux.HandleFunc("GET /v1/admin/merchant-settlements/{id}/reconciliations/{runID}", h.getReconciliation)
+	mux.HandleFunc("GET /v1/admin/merchant-payouts", h.listPayouts)
+	mux.HandleFunc("POST /v1/admin/merchant-payouts", h.createPayout)
+	mux.HandleFunc("GET /v1/admin/merchant-payouts/{id}", h.getPayout)
+	mux.HandleFunc("POST /v1/admin/merchant-payouts/{id}/approve", h.approvePayout)
 	return mux
 }
 
@@ -201,6 +205,12 @@ func parseBoundedInt(raw string, fallback, min, max int) (int, error) {
 
 func writeSettlementError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, ErrPayoutNotEligible):
+		writeSettlementJSON(w, http.StatusConflict, map[string]string{"error": "payout requires an approved batch, latest matched reconciliation, and verified beneficiary"})
+	case errors.Is(err, ErrPayoutSelfApproval):
+		writeSettlementJSON(w, http.StatusForbidden, map[string]string{"error": "a different administrator must approve this payout"})
+	case errors.Is(err, ErrPayoutExecutionDisabled):
+		writeSettlementJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "payout execution is disabled"})
 	case errors.Is(err, ErrReconciliationUnavailable):
 		writeSettlementJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "merchant settlement reconciliation unavailable"})
 	case errors.Is(err, ErrReconciliationNotFound), errors.Is(err, ErrNotFound):
@@ -225,4 +235,79 @@ func writeSettlementJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
+}
+
+type createPayoutBody struct {
+	BatchID              string `json:"batch_id"`
+	BeneficiaryReference string `json:"beneficiary_reference"`
+}
+
+func (h *Handler) listPayouts(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.authorize(w, r, "admin.merchant_payouts.read"); !ok {
+		return
+	}
+	q := r.URL.Query()
+	limit, err := parseBoundedInt(q.Get("limit"), 25, 1, 100)
+	if err != nil {
+		writeSettlementJSON(w, 400, map[string]string{"error": "invalid pagination"})
+		return
+	}
+	offset, err := parseBoundedInt(q.Get("offset"), 0, 0, 10000)
+	if err != nil {
+		writeSettlementJSON(w, 400, map[string]string{"error": "invalid pagination"})
+		return
+	}
+	items, err := h.service.ListPayouts(r.Context(), limit, offset, q.Get("status"))
+	if err != nil {
+		writeSettlementError(w, err)
+		return
+	}
+	writeSettlementJSON(w, 200, map[string]any{"payouts": items, "execution_enabled": payoutExecutionEnabled})
+}
+func (h *Handler) createPayout(w http.ResponseWriter, r *http.Request) {
+	actor, ok := h.authorize(w, r, "admin.merchant_payouts.manage")
+	if !ok {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	var body createPayoutBody
+	if decoder.Decode(&body) != nil {
+		writeSettlementJSON(w, 400, map[string]string{"error": "invalid request"})
+		return
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		writeSettlementJSON(w, 400, map[string]string{"error": "invalid request"})
+		return
+	}
+	p, err := h.service.CreatePayout(r.Context(), CreatePayoutRequest{ActorID: actor.ID, BatchID: body.BatchID, BeneficiaryReference: body.BeneficiaryReference, IdempotencyKey: r.Header.Get("Idempotency-Key")})
+	if err != nil {
+		writeSettlementError(w, err)
+		return
+	}
+	writeSettlementJSON(w, http.StatusCreated, map[string]any{"payout": p, "execution_enabled": payoutExecutionEnabled})
+}
+func (h *Handler) getPayout(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.authorize(w, r, "admin.merchant_payouts.read"); !ok {
+		return
+	}
+	p, err := h.service.GetPayout(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeSettlementError(w, err)
+		return
+	}
+	writeSettlementJSON(w, 200, map[string]any{"payout": p, "execution_enabled": payoutExecutionEnabled})
+}
+func (h *Handler) approvePayout(w http.ResponseWriter, r *http.Request) {
+	actor, ok := h.authorize(w, r, "admin.merchant_payouts.approve")
+	if !ok {
+		return
+	}
+	p, err := h.service.ApprovePayout(r.Context(), r.PathValue("id"), actor.ID)
+	if err != nil {
+		writeSettlementError(w, err)
+		return
+	}
+	writeSettlementJSON(w, 200, map[string]any{"payout": p, "execution_enabled": payoutExecutionEnabled})
 }

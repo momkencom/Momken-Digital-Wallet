@@ -42,6 +42,15 @@ func TestSettlementMigrationEnforcesImmutableBalancedBatchesAndMakerChecker(t *t
 			t.Fatalf("settlement reconciliation migration missing invariant %q", fragment)
 		}
 	}
+	payoutMigration, err := os.ReadFile("../../migrations/0042_merchant_payout_orchestration.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fragment := range []string{"wallet_merchant_payout_beneficiaries", "wallet_merchant_payouts", "wallet_merchant_payout_events", "wallet_payout_guard", "wallet_payout_events_immutable", "wallet_payout_events_no_truncate", "admin.merchant_payouts.approve"} {
+		if !strings.Contains(string(payoutMigration), fragment) {
+			t.Fatalf("payout migration missing invariant %q", fragment)
+		}
+	}
 	dsn := os.Getenv("MOMKEN_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("set MOMKEN_TEST_DATABASE_URL to run PostgreSQL settlement migration tests")
@@ -100,7 +109,7 @@ func TestSettlementMigrationEnforcesImmutableBalancedBatchesAndMakerChecker(t *t
 	if _, err := pool.Exec(ctx, ddl); err != nil {
 		t.Fatalf("create isolated settlement schema: %v", err)
 	}
-	for _, migrationPath := range []string{"../../migrations/0038_merchant_settlement_batches.sql", "../../migrations/0041_merchant_settlement_reconciliation.sql"} {
+	for _, migrationPath := range []string{"../../migrations/0038_merchant_settlement_batches.sql", "../../migrations/0041_merchant_settlement_reconciliation.sql", "../../migrations/0042_merchant_payout_orchestration.sql"} {
 		migration := sql
 		if migrationPath != "../../migrations/0038_merchant_settlement_batches.sql" {
 			migrationBytes, readErr := os.ReadFile(migrationPath)
@@ -212,5 +221,34 @@ func TestSettlementMigrationEnforcesImmutableBalancedBatchesAndMakerChecker(t *t
 	}
 	if _, err := pool.Exec(ctx, "UPDATE wallet_merchant_settlement_batches SET status='cancelled',cancelled_at=now() WHERE id='batch-1'"); err == nil {
 		t.Fatal("approved settlement batches must not be cancelled")
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO wallet_merchant_payout_beneficiaries(id,merchant_user_id,provider_key,provider_reference,status,created_by,verified_by,verified_at)
+		VALUES('beneficiary-1','merchant-1','sandbox','token_ref_12345678','verified','maker','checker',now())`); err != nil {
+		t.Fatalf("insert verified tokenized beneficiary: %v", err)
+	}
+	payoutStore := NewPostgresStore(pool)
+	payout, err := payoutStore.CreatePayout(ctx, CreatePayoutRequest{ActorID: "maker", BatchID: "batch-1", BeneficiaryReference: "beneficiary-1", IdempotencyKey: "payout-idem-1"})
+	if err != nil || payout.Status != "pending_approval" || payout.Amount != "7786" || payout.ReconciliationRunID != "run-1" {
+		t.Fatalf("create payout request: payout=%+v err=%v", payout, err)
+	}
+	replayed, err := payoutStore.CreatePayout(ctx, CreatePayoutRequest{ActorID: "maker", BatchID: "batch-1", BeneficiaryReference: "beneficiary-1", IdempotencyKey: "payout-idem-1"})
+	if err != nil || replayed.ID != payout.ID {
+		t.Fatalf("payout idempotency replay: %+v err=%v", replayed, err)
+	}
+	if _, err := payoutStore.ApprovePayout(ctx, payout.ID, "maker"); err == nil {
+		t.Fatal("payout maker must not approve their own request")
+	}
+	approvedPayout, err := payoutStore.ApprovePayout(ctx, payout.ID, "checker")
+	if err != nil || approvedPayout.Status != "queued" || approvedPayout.ApprovedBy != "checker" {
+		t.Fatalf("independent payout approval: %+v err=%v", approvedPayout, err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE wallet_merchant_payouts SET status='processing' WHERE id=$1", payout.ID); err == nil {
+		t.Fatal("payout execution must remain disabled")
+	}
+	if _, err := pool.Exec(ctx, "UPDATE wallet_merchant_payout_events SET event_type='tampered' WHERE payout_id=$1", payout.ID); err == nil {
+		t.Fatal("payout event history must be immutable")
+	}
+	if _, err := pool.Exec(ctx, "TRUNCATE wallet_merchant_payout_events"); err == nil {
+		t.Fatal("payout event history must reject truncate")
 	}
 }
