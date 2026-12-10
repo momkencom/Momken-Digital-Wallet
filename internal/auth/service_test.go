@@ -681,8 +681,12 @@ func TestRegisterWithPhoneStoresNormalizedPhoneAndPasswordLoginWorks(t *testing.
 	if created.User.PhoneE164 != "+967777454765" || created.User.PhoneVerifiedAt != nil {
 		t.Fatalf("unexpected phone registration state: %+v", created.User)
 	}
-	if _, err := service.LoginWithPhoneAndPassword(context.Background(), "777454765", "long-password-123"); !errors.Is(err, ErrInvalidCredentials) {
-		t.Fatalf("unverified phone must not be eligible for password login: %v", err)
+	restricted, err := service.LoginWithPhoneAndPassword(context.Background(), "777454765", "long-password-123")
+	if err != nil || !restricted.MFAEnrollmentRequired || restricted.Token == "" || restricted.RefreshToken != "" {
+		t.Fatalf("unverified customer may recover only a restricted enrollment session: result=%+v err=%v", restricted, err)
+	}
+	if _, err := service.Authenticate(context.Background(), restricted.Token); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("unverified customer enrollment token must not authorize wallet APIs: %v", err)
 	}
 	verifiedAt := time.Now().UTC()
 	registered := store.usersByEmail[created.User.Email]
@@ -853,10 +857,10 @@ func TestCustomerLoginFailsClosedWhenMFAProviderUnavailable(t *testing.T) {
 }
 
 type fakePasswordRecoveryIssuer struct {
-	requests   int
-	verifies   int
-	requestErr error
-	verifyErr  error
+	requests       int
+	verifies       int
+	requestErr     error
+	verifyErr      error
 	deliveryStatus string
 }
 
@@ -866,7 +870,9 @@ func (f *fakePasswordRecoveryIssuer) RequestPasswordRecovery(context.Context, st
 		return PhoneLoginChallenge{}, f.requestErr
 	}
 	status := f.deliveryStatus
-	if status == "" { status = "accepted" }
+	if status == "" {
+		status = "accepted"
+	}
 	return PhoneLoginChallenge{ChallengeID: "recovery-challenge", DeliveryStatus: status, ExpiresAt: time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)}, nil
 }
 func (f *fakePasswordRecoveryIssuer) VerifyPasswordRecovery(context.Context, string, string, string, string) error {
@@ -1242,5 +1248,28 @@ func TestPhoneOnlyLoginRejectsEmailIdentifier(t *testing.T) {
 	}
 	if issuer.calls != 0 {
 		t.Fatalf("email login must not issue an OTP challenge, calls=%d", issuer.calls)
+	}
+}
+
+func TestPendingCustomerCanReauthenticateOnlyForPhoneEnrollment(t *testing.T) {
+	store := newMemoryStore()
+	clock := testClock{time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)}
+	service := NewService(store, clock)
+	registered, err := service.RegisterWithPhone(t.Context(), "777454765", "customer-password-123", "Pending Customer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := service.LoginWithPhoneAndPassword(t.Context(), "777454765", "customer-password-123")
+	if err != nil {
+		t.Fatalf("pending customer should recover a restricted phone-enrollment session: %v", err)
+	}
+	if !result.MFAEnrollmentRequired || result.Token == "" || result.RefreshToken != "" || result.User.ID != registered.User.ID {
+		t.Fatalf("pending customer must receive only a restricted enrollment token: %+v", result)
+	}
+	if _, err := service.Authenticate(t.Context(), result.Token); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("restricted enrollment token must not authorize wallet APIs: %v", err)
+	}
+	if user, err := service.AuthenticateForPhoneVerification(t.Context(), result.Token); err != nil || user.ID != registered.User.ID {
+		t.Fatalf("restricted token must authorize phone verification only: user=%+v err=%v", user, err)
 	}
 }

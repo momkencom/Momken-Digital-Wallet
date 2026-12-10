@@ -1,5 +1,5 @@
 openapi: 3.1.0
-info: {title: Momken Digital Wallet API, version: 1.1.0, description: Interactive customer and administration API. Amounts are decimal strings. Money movement requires approved providers.}
+info: {title: Momken Digital Wallet API, version: 1.2.0, description: Interactive customer and administration API. Amounts are decimal strings. Money movement requires approved providers.}
 servers: [{url: /}]
 security: [{bearerAuth: []}]
 tags: [{name: Authentication}, {name: Profile}, {name: Wallets}, {name: Transfers}, {name: Statements}, {name: Administration}, {name: Reconciliation}, {name: Merchants}, {name: Purchases}, {name: Merchant Fees}, {name: Transaction Limits}, {name: Merchant Settlements}, {name: Paylinks}]
@@ -262,7 +262,7 @@ paths:
       security: []
       tags: [Authentication]
       summary: Customer and staff login using mobile number, password, and mandatory phone OTP
-      description: Phone number is the only supported authentication identifier; email login is rejected. Active customer and staff accounts with a verified phone receive a purpose-bound login OTP challenge and no session; POST /v1/auth/phone/login/verify must complete it before access and refresh tokens are issued. Staff invited without a verified phone receive a five-minute enrollment-only token that can access only phone verification; successful enrollment revokes that token.
+      description: Phone number is the only supported authentication identifier; email login is rejected. Active customer and staff accounts with a verified phone receive a purpose-bound login OTP challenge and no session; POST /v1/auth/phone/login/verify must complete it before access and refresh tokens are issued. Pending customers and staff without a verified phone can recover a five-minute enrollment-only token that can access only phone verification; it cannot access wallet APIs. Successful enrollment activates the account.
       requestBody:
         required: true
         content:
@@ -280,6 +280,7 @@ paths:
       security: []
       tags: [Authentication]
       summary: Rotate refresh token
+      description: Exchanges a single-use opaque refresh token for a new 15-minute access token and 30-day refresh token. Reuse of a rotated token revokes its session family.
       requestBody:
         required: true
         content:
@@ -291,10 +292,10 @@ paths:
       responses: {"200": {description: New token pair}, "401": {description: Invalid token}}
   /v1/auth/sessions:
     get:
-      tags: [Authentication]
-      summary: List active account sessions and device metadata
       security:
         - bearerAuth: []
+      tags: [Authentication]
+      summary: List active account sessions and device metadata
       responses:
         '200':
           description: Active sessions with current marker, user agent, IP address, creation and expiry times
@@ -302,10 +303,10 @@ paths:
           description: Authentication required
   /v1/auth/sessions/{sessionID}:
     delete:
-      tags: [Authentication]
-      summary: Revoke one session owned by the authenticated account
       security:
         - bearerAuth: []
+      tags: [Authentication]
+      summary: Revoke one session owned by the authenticated account
       parameters:
         - in: path
           name: sessionID
@@ -321,15 +322,17 @@ paths:
           description: Authentication required or session not owned by account
   /v1/auth/logout:
     post:
+      security:
+        - bearerAuth: []
       tags: [Authentication]
       summary: Revoke current session
       responses: {"204": {description: Session revoked}, "401": {description: Unauthorized}}
   /v1/auth/sessions/revoke-others:
     post:
-      tags: [Authentication]
-      summary: Revoke every other active session while keeping the current session
       security:
         - bearerAuth: []
+      tags: [Authentication]
+      summary: Revoke every other active session while keeping the current session
       responses:
         '200':
           description: Number of sessions revoked
@@ -337,11 +340,15 @@ paths:
           description: Authentication required
   /v1/auth/logout-all:
     post:
+      security:
+        - bearerAuth: []
       tags: [Authentication]
       summary: Revoke all active sessions for the authenticated user
       responses: {"204": {description: All sessions revoked}, "401": {description: Unauthorized}}
   /v1/auth/change-password:
     post:
+      security:
+        - bearerAuth: []
       tags: [Authentication]
       summary: Change password and revoke sessions
       requestBody:
@@ -357,10 +364,14 @@ paths:
       responses: {"204": {description: Password changed}, "400": {description: Invalid password}}
   /v1/auth/me:
     get:
+      security:
+        - bearerAuth: []
       tags: [Profile]
       summary: Get customer profile
       responses: {"200": {description: Customer profile}}
     patch:
+      security:
+        - bearerAuth: []
       tags: [Profile]
       summary: Update display name
       requestBody:
@@ -374,6 +385,8 @@ paths:
       responses: {"200": {description: Updated profile}}
   /v1/auth/me/alternate-number:
     post:
+      security:
+        - bearerAuth: []
       tags: [Profile]
       summary: Set immutable ten-digit alternate number once
       description: Globally unique and cannot be changed after assignment.
@@ -421,6 +434,8 @@ paths:
       responses: {"200": {description: Password reset; all sessions revoked}, "400": {description: Invalid request}, "401": {description: Invalid, expired, consumed, or wrong-purpose OTP}}
   /v1/auth/phone/otp:
     post:
+      security:
+        - bearerAuth: []
       tags: [Authentication]
       summary: Request phone enrollment OTP for customers or pending staff
       requestBody:
@@ -434,6 +449,8 @@ paths:
       responses: {"202": {description: OTP accepted}, "429": {description: Rate limited}}
   /v1/auth/phone/verify:
     post:
+      security:
+        - bearerAuth: []
       tags: [Authentication]
       summary: Verify phone OTP
       requestBody:
@@ -447,6 +464,7 @@ paths:
       responses: {"200": {description: Phone verified}, "400": {description: Invalid code}}
   /v1/auth/phone/login/otp:
     post:
+      security: []
       deprecated: true
       tags: [Authentication]
       summary: Retired passwordless phone login request
@@ -454,6 +472,7 @@ paths:
       responses: {"410": {description: Use password login to start phone verification}}
   /v1/auth/phone/login/verify:
     post:
+      security: []
       tags: [Authentication]
       summary: Verify the OTP challenge created after phone password login
       description: Requires the exact challenge_id returned by POST /v1/auth/login. A phone-verification OTP cannot be used for login. Successful verification issues the standard access and refresh token pair. The response includes new_device_login=true when the user-agent signature has not been seen on a prior session; clients should show a security notice. This is a heuristic, not a hardware-backed device identity.
@@ -649,7 +668,8 @@ paths:
     post:
       security: []
       tags: [Authentication]
-      summary: Accept staff invitation
+      summary: Accept staff invitation using the single-use invitation token
+      description: Public endpoint protected by an opaque, expiring, single-use invitation token in the request body; it does not require an existing bearer session.
       requestBody:
         required: true
         content:
@@ -1113,7 +1133,7 @@ paths:
 
 components:
   securitySchemes:
-    bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
+    bearerAuth: {type: http, scheme: bearer, description: Opaque random bearer session token; access tokens are not JWTs.}
   parameters:
     IdempotencyKey:
       in: header

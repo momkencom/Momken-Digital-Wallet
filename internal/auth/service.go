@@ -348,7 +348,7 @@ func (s *Service) LoginWithPhoneAndPassword(ctx context.Context, rawPhone, passw
 	}
 	user, err := store.UserByPhone(ctx, identifier.Value)
 	if err != nil || (!isStaffRole(user.Role) && user.Role != "customer") ||
-		(user.Status != "active" && !(user.Status == "pending_verification" && isStaffRole(user.Role))) ||
+		(user.Status != "active" && user.Status != "pending_verification") ||
 		(user.Status == "active" && user.PhoneVerifiedAt == nil) {
 		_ = argon2.IDKey([]byte(password), []byte("momken-wallet-dummy-salt"), argonIterations, argonMemory, argonParallelism, argonKeyLength)
 		return Result{}, ErrInvalidCredentials
@@ -357,7 +357,7 @@ func (s *Service) LoginWithPhoneAndPassword(ctx context.Context, rawPhone, passw
 	if err != nil || !valid {
 		return Result{}, ErrInvalidCredentials
 	}
-	if isStaffRole(user.Role) && user.Status == "pending_verification" {
+	if user.Status == "pending_verification" {
 		token, err := randomToken(32)
 		if err != nil {
 			return Result{}, err

@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestHandlerServesSwaggerUIAndOpenAPI(t *testing.T) {
@@ -68,6 +70,64 @@ func TestOpenAPIExposesInteractiveInputsForClientAndAdminOperations(t *testing.T
 	} {
 		if !strings.Contains(body, required) {
 			t.Errorf("OpenAPI is missing interactive input %q", required)
+		}
+	}
+}
+
+func TestOpenAPIAuthenticationSecurityMatchesAuthEndpointPolicy(t *testing.T) {
+	response := httptest.NewRecorder()
+	NewHandler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/openapi.yaml", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("serve OpenAPI: %d", response.Code)
+	}
+	var document struct {
+		Security []map[string][]string `yaml:"security"`
+		Paths    map[string]map[string]struct {
+			Security []map[string][]string `yaml:"security"`
+		} `yaml:"paths"`
+	}
+	if err := yaml.Unmarshal(response.Body.Bytes(), &document); err != nil {
+		t.Fatalf("parse OpenAPI: %v", err)
+	}
+	if len(document.Security) != 1 || document.Security[0]["bearerAuth"] == nil {
+		t.Fatal("OpenAPI must default to bearer authentication")
+	}
+	protected := map[string][]string{
+		"/v1/auth/sessions":               {"get"},
+		"/v1/auth/sessions/{sessionID}":   {"delete"},
+		"/v1/auth/logout":                 {"post"},
+		"/v1/auth/sessions/revoke-others": {"post"},
+		"/v1/auth/logout-all":             {"post"},
+		"/v1/auth/change-password":        {"post"},
+		"/v1/auth/me":                     {"get", "patch"},
+		"/v1/auth/me/alternate-number":    {"post"},
+		"/v1/auth/phone/otp":              {"post"},
+		"/v1/auth/phone/verify":           {"post"},
+	}
+	for path, methods := range protected {
+		for _, method := range methods {
+			op, ok := document.Paths[path][method]
+			if !ok || len(op.Security) != 1 || op.Security[0]["bearerAuth"] == nil {
+				t.Errorf("%s %s must explicitly require bearerAuth", method, path)
+			}
+		}
+	}
+	public := map[string][]string{
+		"/v1/auth/register":                   {"post"},
+		"/v1/auth/login":                      {"post"},
+		"/v1/auth/refresh":                    {"post"},
+		"/v1/auth/password/recovery/request":  {"post"},
+		"/v1/auth/password/recovery/complete": {"post"},
+		"/v1/auth/phone/login/otp":            {"post"},
+		"/v1/auth/phone/login/verify":         {"post"},
+		"/v1/auth/accept-invitation":          {"post"},
+	}
+	for path, methods := range public {
+		for _, method := range methods {
+			op, ok := document.Paths[path][method]
+			if !ok || op.Security == nil || len(op.Security) != 0 {
+				t.Errorf("%s %s must explicitly be public", method, path)
+			}
 		}
 	}
 }

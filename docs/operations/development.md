@@ -62,9 +62,9 @@ Wallet provisioning:
 API:
 - Interactive Swagger UI: https://dev.wallet.momken.com/docs/ (OpenAPI 3.1: https://dev.wallet.momken.com/openapi.yaml).
 - Alternate number: `POST /v1/auth/me/alternate-number` with bearer auth and JSON `{"alternate_number":"1234567890"}`. It is globally unique, exactly 10 digits, and can be selected once only.
-- Register: `POST /v1/auth/register` with JSON `{"email":"user@example.com","password":"at-least-12-chars","display_name":"Customer Name"}`; display_name is optional.
+- Register: `POST /v1/auth/register` with JSON `{"phone":"777454765","password":"at-least-12-chars","display_name":"Customer Name"}`; Yemen mobile number is the only supported identifier and display_name is optional. Registration creates a restricted session until phone verification.
 - Update profile: `PATCH /v1/auth/me` with `Authorization: Bearer <access_token>` and JSON `{"display_name":"Customer Name"}`.
-- Login: `POST /v1/auth/login` with the same credential fields
+- Login: `POST /v1/auth/login` with `{"phone":"777454765","password":"..."}`. Active accounts require phone OTP before a full session is issued; pending accounts can recover a restricted phone-enrollment session.
 - Current user: `GET /v1/auth/me` with `Authorization: Bearer <access_token>`
 - Refresh: `POST /v1/auth/refresh` with JSON `{"refresh_token":"<refresh_token>"}`; refresh tokens rotate once and the previous access token is revoked.
 - Change password: `POST /v1/auth/change-password` with the current bearer token and JSON `{"current_password":"...","new_password":"..."}`; all sessions are revoked and the customer must log in again.
@@ -101,7 +101,7 @@ docker compose down -v
 ## Authentication and wallet ownership
 
 - Passwords use Argon2id; only the encoded password hash is persisted.
-- Access tokens are random opaque bearer credentials. Only SHA-256 token fingerprints are stored; access tokens expire after 12 hours. Refresh tokens are also random, stored only as SHA-256 fingerprints, rotate atomically on use, and expire after 30 days. Reuse detection revokes the affected session family. Migration 0018 adds refresh-token and family storage. Existing sessions created before that migration must log in again to obtain a refresh token. Password changes revoke every active session.
+- Access tokens are random opaque bearer credentials (not JWTs). Only SHA-256 token fingerprints are stored; access tokens expire after 15 minutes. Refresh tokens are also random, stored only as SHA-256 fingerprints, rotate atomically on use, and expire after 30 days. Reuse detection revokes the affected session family. Migration 0018 adds refresh-token and family storage. Existing sessions created before that migration must log in again to obtain a refresh token. Password changes revoke every active session.
 - Public registration creates the `customer` role only. Privileged roles must be provisioned through a controlled operator process.
 - Create the first administrator only through the one-time bootstrap command after migrations, while `wallet_users` is empty:
 

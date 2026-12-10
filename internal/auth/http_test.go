@@ -421,3 +421,35 @@ func TestPublicPhoneRegistrationAndLoginAcceptPhoneOnly(t *testing.T) {
 		t.Fatalf("expected phone-only identity: %+v", result.User)
 	}
 }
+
+func TestEveryProtectedAuthRouteRejectsMissingBearerToken(t *testing.T) {
+	handler := NewHandler(NewService(newMemoryStore(), testClock{time.Now().UTC()}))
+	cases := []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodGet, "/v1/auth/me", ""},
+		{http.MethodPatch, "/v1/auth/me", `{"display_name":"Valid Customer"}`},
+		{http.MethodPost, "/v1/auth/me/alternate-number", `{"alternate_number":"1234567890"}`},
+		{http.MethodGet, "/v1/auth/sessions", ""},
+		{http.MethodDelete, "/v1/auth/sessions/" + strings.Repeat("a", 64), ""},
+		{http.MethodPost, "/v1/auth/sessions/revoke-others", ""},
+		{http.MethodPost, "/v1/auth/logout", ""},
+		{http.MethodPost, "/v1/auth/logout-all", ""},
+		{http.MethodPost, "/v1/auth/change-password", `{"current_password":"old-password-123","new_password":"new-password-456"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, req)
+			if response.Code != http.StatusUnauthorized {
+				t.Fatalf("protected endpoint accepted missing bearer token: got %d, body=%s", response.Code, response.Body.String())
+			}
+			if response.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("authentication response must not be cached: %q", response.Header().Get("Cache-Control"))
+			}
+		})
+	}
+}
