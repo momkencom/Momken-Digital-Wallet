@@ -2,6 +2,7 @@ package statements
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -36,6 +37,36 @@ func (s *PostgresStore) ListWalletsForOwner(ctx context.Context, actor string) (
 		items = append(items, item)
 	}
 	return items, rows.Err()
+}
+
+func (s *PostgresStore) ResolveCounterparties(ctx context.Context, balanceIDs []string) (map[string]Counterparty, error) {
+	if s == nil || s.pool == nil || len(balanceIDs) > 100 {
+		return nil, errors.New("invalid statement counterparty lookup")
+	}
+	result := make(map[string]Counterparty, len(balanceIDs))
+	if len(balanceIDs) == 0 {
+		return result, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT w.blnk_balance_id,
+		COALESCE(NULLIF(m.business_name,''),NULLIF(u.display_name,''),CASE WHEN u.role='merchant' THEN 'Merchant' ELSE 'Momken customer' END),
+		CASE WHEN length(u.account_number)>=4 THEN '••••••••' || right(u.account_number,4) ELSE '' END
+		FROM wallets w
+		JOIN wallet_users u ON u.id=w.owner_user_id
+		LEFT JOIN wallet_merchants m ON m.user_id=u.id
+		WHERE w.blnk_balance_id=ANY($1::text[]) AND w.status='active'`, balanceIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var balanceID string
+		var counterparty Counterparty
+		if err := rows.Scan(&balanceID, &counterparty.Name, &counterparty.MaskedAccountNumber); err != nil {
+			return nil, err
+		}
+		result[balanceID] = counterparty
+	}
+	return result, rows.Err()
 }
 
 func (s *PostgresStore) ListEntries(ctx context.Context, actor, wallet string, limit, offset int, from, to time.Time) ([]Entry, error) {

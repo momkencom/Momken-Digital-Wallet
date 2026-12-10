@@ -144,7 +144,7 @@ func (h *Handler) statement(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if q.Limit < 1 || q.Limit > 100 || q.Offset < 0 || q.Offset > 100000 || (!q.From.IsZero() && !q.To.IsZero() && q.From.After(q.To)) {
+	if q.Limit < 1 || q.Limit > 100 || q.Offset < 0 || q.Offset > 1000 || (!q.From.IsZero() && !q.To.IsZero() && q.From.After(q.To)) {
 		write(w, http.StatusBadRequest, map[string]string{"error": "invalid statement query"})
 		return
 	}

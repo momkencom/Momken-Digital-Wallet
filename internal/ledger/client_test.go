@@ -3,11 +3,13 @@ package ledger
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"time"
 )
 
 func TestCreateTransactionUsesScopedKeyAndExactMinorUnits(t *testing.T) {
@@ -272,5 +274,226 @@ func TestCommitInflightUsesStableReferenceAndSynchronousSettlement(t *testing.T)
 	}
 	if got.Status != "APPLIED" {
 		t.Fatalf("expected APPLIED, got %s", got.Status)
+	}
+}
+
+func TestListTransactionsForBalanceUsesAppliedSourceAndDestinationFilters(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if r.Method != http.MethodPost || r.URL.Path != "/transactions/filter" {
+			t.Fatalf("unexpected Blnk request: %s %s", r.Method, r.URL.Path)
+		}
+		if r.Header.Get("X-Blnk-Key") != "statement-read-test-key" {
+			t.Fatal("statement feed must use its dedicated scoped read key")
+		}
+		var body struct {
+			LogicalOperator string `json:"logical_operator"`
+			Filters         []struct {
+				Field    string `json:"field"`
+				Operator string `json:"operator"`
+				Value    string `json:"value"`
+			} `json:"filters"`
+			Limit        int    `json:"limit"`
+			Offset       int    `json:"offset"`
+			SortBy       string `json:"sort_by"`
+			SortOrder    string `json:"sort_order"`
+			IncludeCount bool   `json:"include_count"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if body.LogicalOperator != "and" || len(body.Filters) != 4 ||
+			body.Filters[0].Value != "bln_wallet_1" || body.Filters[1].Field != "status" || body.Filters[1].Value != "APPLIED" ||
+			body.Filters[2].Field != "created_at" || body.Filters[2].Operator != "gte" || body.Filters[2].Value != "2026-12-01T00:00:00Z" || body.Filters[3].Field != "created_at" || body.Filters[3].Operator != "lte" || body.Filters[3].Value != "2026-12-31T23:59:59Z" {
+			t.Fatalf("each direction must be AND-filtered to applied wallet transactions: %#v", body)
+		}
+		if body.Limit != 25 || body.Offset != 0 || body.SortBy != "created_at" || body.SortOrder != "desc" || !body.IncludeCount {
+			t.Fatalf("unexpected bounded pagination request: %#v", body)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if body.Filters[0].Field == "source" {
+			_, _ = w.Write([]byte("{\"data\":[{\"transaction_id\":\"txn_private_1\",\"reference\":\"wallet_ref_debit\",\"precise_amount\":12345678901234567890,\"precision\":100,\"currency\":\"YER\",\"source\":\"bln_wallet_1\",\"destination\":\"bln_other\",\"status\":\"APPLIED\",\"description\":\"Wallet debit\",\"created_at\":\"2026-12-10T04:00:00Z\"}],\"total_count\":1}"))
+			return
+		}
+		if body.Filters[0].Field == "destination" {
+			_, _ = w.Write([]byte("{\"data\":[{\"transaction_id\":\"txn_private_2\",\"reference\":\"wallet_ref_credit\",\"precise_amount\":900,\"precision\":100,\"currency\":\"YER\",\"source\":\"bln_other\",\"destination\":\"bln_wallet_1\",\"status\":\"APPLIED\",\"description\":\"Wallet credit\",\"created_at\":\"2026-12-10T05:00:00Z\"}],\"total_count\":1}"))
+			return
+		}
+		t.Fatalf("unexpected filter field %q", body.Filters[0].Field)
+	}))
+	defer server.Close()
+	baseURL, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewClient(baseURL, "statement-read-test-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, total, err := client.ListTransactionsForBalance("bln_wallet_1", 25, 0, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if requests != 2 || total != 2 || len(got) != 2 {
+		t.Fatalf("expected two directional filters and two returned records: requests=%d total=%d rows=%#v", requests, total, got)
+	}
+	if got[0].Reference != "wallet_ref_credit" || got[1].Reference != "wallet_ref_debit" {
+		t.Fatalf("merged wallet page must be sorted newest first: %#v", got)
+	}
+	if got[1].PreciseAmount != "12345678901234567890" || got[1].Source != "bln_wallet_1" || got[1].Status != "APPLIED" {
+		t.Fatalf("precise amount or transaction fields were not preserved: %#v", got[1])
+	}
+}
+
+func TestListTransactionsForBalanceRejectsInvalidBoundsBeforeNetwork(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+	baseURL, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewClient(baseURL, "statement-read-test-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, testCase := range []struct {
+		balanceID string
+		limit     int
+		offset    int
+	}{
+		{"", 20, 0},
+		{"bln_wallet", 0, 0},
+		{"bln_wallet", 101, 0},
+		{"bln_wallet", 20, -1},
+		{"bln_wallet", 20, 1001},
+		{" bln_wallet", 20, 0},
+	} {
+		if _, _, err := client.ListTransactionsForBalance(testCase.balanceID, testCase.limit, testCase.offset, time.Time{}, time.Time{}); !errors.Is(err, ErrInvalidRequest) {
+			t.Fatalf("expected invalid request for %#v, got %v", testCase, err)
+		}
+	}
+}
+
+func TestListTransactionsForBalancePaginatesBothDirectionsWithinBound(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		var body struct {
+			Filters []struct {
+				Field string `json:"field"`
+				Value string `json:"value"`
+			} `json:"filters"`
+			Limit  int `json:"limit"`
+			Offset int `json:"offset"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if body.Limit < 1 || body.Limit > 100 || (body.Offset != 0 && body.Offset != 100) {
+			t.Fatalf("unbounded Blnk page request: %#v", body)
+		}
+		if len(body.Filters) < 2 || (body.Filters[0].Field != "source" && body.Filters[0].Field != "destination") {
+			t.Fatalf("unexpected wallet direction filter: %#v", body.Filters)
+		}
+		direction := body.Filters[0].Field
+		rows := make([]map[string]any, body.Limit)
+		for i := range rows {
+			index := body.Offset + i
+			created := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC).Add(-time.Duration(index) * time.Second)
+			source, destination := "bln_peer", "bln_wallet_1"
+			if direction == "source" {
+				source, destination = "bln_wallet_1", "bln_peer"
+			}
+			rows[i] = map[string]any{
+				"transaction_id": fmt.Sprintf("internal-%s-%d", direction, index),
+				"reference":      fmt.Sprintf("%s-%03d", direction, index),
+				"precise_amount": int64(index + 1), "precision": 100, "currency": "YER",
+				"source": source, "destination": destination, "status": "APPLIED",
+				"created_at": created.Format(time.RFC3339Nano),
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(map[string]any{"data": rows, "total_count": 200}); err != nil {
+			t.Fatal(err)
+		}
+	}))
+	defer server.Close()
+	baseURL, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewClient(baseURL, "statement-read-test-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, total, err := client.ListTransactionsForBalance("bln_wallet_1", 10, 150, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if requests != 4 || total != 400 || len(got) != 10 {
+		t.Fatalf("expected four bounded directional page reads and ten merged rows: requests=%d total=%d rows=%d", requests, total, len(got))
+	}
+}
+
+func TestListTransactionsForBalanceDoesNotFollowRedirects(t *testing.T) {
+	targetCalls := 0
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetCalls++
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer target.Close()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/collect", http.StatusFound)
+	}))
+	defer server.Close()
+	baseURL, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewClient(baseURL, "statement-read-test-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := client.ListTransactionsForBalance("bln_wallet_1", 10, 0, time.Time{}, time.Time{}); err == nil {
+		t.Fatal("statement client must reject redirects rather than forwarding its scoped API key")
+	}
+	if targetCalls != 0 {
+		t.Fatalf("statement API key was forwarded to redirect target %d times", targetCalls)
+	}
+}
+
+func TestNewClientRejectsCredentialsAndQueryInBaseURL(t *testing.T) {
+	for _, raw := range []string{
+		"https://user:password@blnk.example.test",
+		"https://blnk.example.test?api_key=secret",
+		"https://blnk.example.test#fragment",
+	} {
+		baseURL, err := url.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := NewClient(baseURL, "scoped-test-key"); !errors.Is(err, ErrInvalidRequest) {
+			t.Fatalf("expected unsafe Blnk base URL to be rejected (%s), got %v", raw, err)
+		}
+	}
+}
+
+func TestListTransactionsForBalanceFailsClosedWithoutPreciseAmount(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte("{\"data\":[{\"reference\":\"wallet_ref\",\"amount\":12.34,\"precision\":100,\"currency\":\"YER\",\"source\":\"bln_wallet_1\",\"destination\":\"bln_peer\",\"status\":\"APPLIED\",\"created_at\":\"2026-12-10T04:00:00Z\"}],\"total_count\":1}"))
+	}))
+	defer server.Close()
+	baseURL, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewClient(baseURL, "statement-read-test-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := client.ListTransactionsForBalance("bln_wallet_1", 10, 0, time.Time{}, time.Time{}); err == nil {
+		t.Fatal("statement must reject floating-point-only transaction amounts")
 	}
 }

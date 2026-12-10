@@ -32,4 +32,4 @@ The admin portal uses dedicated role-protected, read-only indexes for wallets an
 
 ## Customer mobile API
 
-The Flutter customer API contract is documented in [client API](docs/architecture/client-api.md). It covers authentication/session rotation, customer profile, wallets and posted balances, internal transfers, and statements. Balance/statement reads require a dedicated read-only Blnk key; refresh-token support requires migration 0018.
+The Flutter customer API contract is documented in [client API](docs/architecture/client-api.md). It covers authentication/session rotation, customer profile, wallets and posted balances, internal transfers, and statements. Posted balance reads require a dedicated read-only Blnk balance key; direct statement transaction history additionally requires a separate read-only transaction-filter key. Refresh-token support requires migration 0018 and statement-history indexes require migration 0034.

@@ -1,10 +1,15 @@
 package ledger
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
+	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 
@@ -14,7 +19,10 @@ import (
 var ErrInvalidRequest = errors.New("invalid ledger request")
 
 type Client struct {
-	sdk *blnkgo.Client
+	sdk        *blnkgo.Client
+	baseURL    *url.URL
+	apiKey     string
+	httpClient *http.Client
 }
 
 type TransactionRequest struct {
@@ -30,15 +38,16 @@ type TransactionRequest struct {
 }
 
 func NewClient(baseURL *url.URL, apiKey string) (*Client, error) {
-	if baseURL == nil || (baseURL.Scheme != "http" && baseURL.Scheme != "https") || baseURL.Host == "" {
+	if baseURL == nil || (baseURL.Scheme != "http" && baseURL.Scheme != "https") || baseURL.Host == "" || baseURL.User != nil || baseURL.RawQuery != "" || baseURL.Fragment != "" {
 		return nil, fmt.Errorf("%w: Blnk base URL must be an absolute HTTP(S) URL", ErrInvalidRequest)
 	}
 	if strings.TrimSpace(apiKey) == "" {
 		return nil, fmt.Errorf("%w: scoped Blnk API key is required", ErrInvalidRequest)
 	}
 	key := strings.TrimSpace(apiKey)
-	sdk := blnkgo.NewClient(baseURL, &key, blnkgo.WithTimeout(8*time.Second), blnkgo.WithRetry(1))
-	return &Client{sdk: sdk}, nil
+	base := *baseURL
+	sdk := blnkgo.NewClient(&base, &key, blnkgo.WithTimeout(8*time.Second), blnkgo.WithRetry(1))
+	return &Client{sdk: sdk, baseURL: &base, apiKey: key, httpClient: &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
 
 func (c *Client) CreateIdentity(userID, email string) (string, error) {
@@ -174,6 +183,179 @@ func (c *Client) GetBalance(balanceID string, withQueued bool) (*blnkgo.LedgerBa
 		return nil, fmt.Errorf("get Blnk balance: %w", err)
 	}
 	return balance, nil
+}
+
+type TransactionSnapshot struct {
+	Reference     string
+	PreciseAmount string
+	Precision     int
+	Currency      string
+	Source        string
+	Destination   string
+	Description   string
+	Status        string
+	CreatedAt     time.Time
+}
+
+// ListTransactionsForBalance uses Blnk's database filter endpoint so statement
+// pagination is scoped to a wallet rather than scanning unrelated ledger rows.
+// The response is decoded from raw JSON to preserve arbitrary-precision amounts.
+func (c *Client) ListTransactionsForBalance(balanceID string, limit, offset int, from, to time.Time) ([]TransactionSnapshot, int64, error) {
+	if c == nil || c.sdk == nil || c.baseURL == nil || c.httpClient == nil ||
+		strings.TrimSpace(balanceID) == "" || balanceID != strings.TrimSpace(balanceID) ||
+		limit < 1 || limit > 100 || offset < 0 || offset > 1000 {
+		return nil, 0, fmt.Errorf("%w: invalid wallet transaction page request", ErrInvalidRequest)
+	}
+	target := offset + limit
+	debits, debitCount, err := c.listAppliedBalanceSide(balanceID, "source", target, from, to)
+	if err != nil {
+		return nil, 0, err
+	}
+	credits, creditCount, err := c.listAppliedBalanceSide(balanceID, "destination", target, from, to)
+	if err != nil {
+		return nil, 0, err
+	}
+	items := append(debits, credits...)
+	seenReferences := make(map[string]struct{}, len(items))
+	for _, item := range items {
+		if _, exists := seenReferences[item.Reference]; exists {
+			return nil, 0, errors.New("Blnk returned a duplicate transaction in both wallet directions")
+		}
+		seenReferences[item.Reference] = struct{}{}
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if !items[i].CreatedAt.Equal(items[j].CreatedAt) {
+			return items[i].CreatedAt.After(items[j].CreatedAt)
+		}
+		return items[i].Reference > items[j].Reference
+	})
+	total := debitCount + creditCount
+	if int64(len(items)) < minInt64(int64(target), total) {
+		return nil, 0, errors.New("Blnk wallet transaction extract is shorter than its reported count")
+	}
+	if offset >= len(items) {
+		return []TransactionSnapshot{}, total, nil
+	}
+	end := minInt(offset+limit, len(items))
+	page := append([]TransactionSnapshot(nil), items[offset:end]...)
+	return page, total, nil
+}
+
+func (c *Client) listAppliedBalanceSide(balanceID, field string, target int, from, to time.Time) ([]TransactionSnapshot, int64, error) {
+	const pageSize = 100
+	items := make([]TransactionSnapshot, 0, minInt(target, pageSize))
+	var totalCount int64
+	for offset := 0; offset < target; {
+		limit := minInt(pageSize, target-offset)
+		type filter struct {
+			Field    string `json:"field"`
+			Operator string `json:"operator"`
+			Value    string `json:"value"`
+		}
+		filters := []filter{
+			{Field: field, Operator: "eq", Value: balanceID},
+			{Field: "status", Operator: "eq", Value: "APPLIED"},
+		}
+		if !from.IsZero() {
+			filters = append(filters, filter{Field: "created_at", Operator: "gte", Value: from.UTC().Format(time.RFC3339Nano)})
+		}
+		if !to.IsZero() {
+			filters = append(filters, filter{Field: "created_at", Operator: "lte", Value: to.UTC().Format(time.RFC3339Nano)})
+		}
+		payload := struct {
+			LogicalOperator string   `json:"logical_operator"`
+			Filters         []filter `json:"filters"`
+			Limit           int      `json:"limit"`
+			Offset          int      `json:"offset"`
+			SortBy          string   `json:"sort_by"`
+			SortOrder       string   `json:"sort_order"`
+			IncludeCount    bool     `json:"include_count"`
+		}{
+			LogicalOperator: "and", Filters: filters,
+			Limit: limit, Offset: offset, SortBy: "created_at", SortOrder: "desc", IncludeCount: true,
+		}
+		body, err := json.Marshal(payload)
+		if err != nil {
+			return nil, 0, fmt.Errorf("encode Blnk transaction filter: %w", err)
+		}
+		endpoint := *c.baseURL
+		endpoint.Path = strings.TrimRight(endpoint.Path, "/") + "/transactions/filter"
+		endpoint.RawPath = ""
+		req, err := http.NewRequest(http.MethodPost, endpoint.String(), bytes.NewReader(body))
+		if err != nil {
+			return nil, 0, fmt.Errorf("build Blnk transaction filter request: %w", err)
+		}
+		req.Header.Set("X-Blnk-Key", c.apiKey)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json")
+		resp, err := c.httpClient.Do(req)
+		if err != nil {
+			return nil, 0, fmt.Errorf("request Blnk wallet transactions: %w", err)
+		}
+		var response struct {
+			Data       []json.RawMessage `json:"data"`
+			TotalCount *int64            `json:"total_count"`
+		}
+		decodeErr := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&response)
+		statusCode := resp.StatusCode
+		_ = resp.Body.Close()
+		if statusCode < http.StatusOK || statusCode >= http.StatusMultipleChoices {
+			return nil, 0, fmt.Errorf("Blnk wallet transaction filter returned HTTP %d", statusCode)
+		}
+		if decodeErr != nil {
+			return nil, 0, fmt.Errorf("decode Blnk wallet transaction page: %w", decodeErr)
+		}
+		if response.TotalCount == nil || *response.TotalCount < 0 || len(response.Data) > limit || int64(offset+len(response.Data)) > *response.TotalCount {
+			return nil, 0, errors.New("Blnk wallet transaction page has invalid count or row bounds")
+		}
+		if offset == 0 {
+			totalCount = *response.TotalCount
+		} else if totalCount != *response.TotalCount {
+			return nil, 0, errors.New("Blnk wallet transaction count changed during pagination")
+		}
+		for i, raw := range response.Data {
+			var txn blnkgo.Transaction
+			if err := json.Unmarshal(raw, &txn); err != nil {
+				return nil, 0, fmt.Errorf("decode Blnk wallet transaction %d: %w", i, err)
+			}
+			balanceMatches := (field == "source" && txn.Source == balanceID) || (field == "destination" && txn.Destination == balanceID)
+			if !balanceMatches || txn.Status != blnkgo.PryTransactionStatusApplied ||
+				strings.TrimSpace(txn.Reference) == "" || txn.PreciseAmount == nil || txn.PreciseAmount.Sign() <= 0 ||
+				txn.Precision <= 0 || strings.TrimSpace(txn.Currency) == "" || txn.CreatedAt.IsZero() {
+				return nil, 0, fmt.Errorf("Blnk wallet transaction %d is missing required applied ledger fields", i)
+			}
+			items = append(items, TransactionSnapshot{
+				Reference: txn.Reference, PreciseAmount: txn.PreciseAmount.String(), Precision: int(txn.Precision),
+				Currency: txn.Currency, Source: txn.Source, Destination: txn.Destination,
+				Description: txn.Description, Status: string(txn.Status), CreatedAt: txn.CreatedAt,
+			})
+		}
+		if len(response.Data) == 0 && int64(offset) < totalCount {
+			return nil, 0, errors.New("Blnk wallet transaction page ended before its reported count")
+		}
+		offset += len(response.Data)
+		if int64(offset) >= totalCount {
+			break
+		}
+		if len(response.Data) < limit {
+			return nil, 0, errors.New("Blnk wallet transaction page is incomplete")
+		}
+	}
+	return items, totalCount, nil
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func minInt64(a, b int64) int64 {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 // GetBalanceSnapshot reads the authoritative Blnk balance in exact integer units.

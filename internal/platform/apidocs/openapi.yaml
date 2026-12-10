@@ -473,7 +473,7 @@ paths:
         - {$ref: "#/components/parameters/StatementFrom"}
         - {$ref: "#/components/parameters/StatementTo"}
         - {$ref: "#/components/parameters/StatementFormat"}
-      responses: {"200": {description: Statement and balance}, "403": {description: Wallet not owned}}
+      responses: {"200": {description: Blnk posted balance plus APPLIED wallet-filtered Blnk movements when configured; otherwise explicitly sourced application posting history. Internal Blnk IDs are omitted.}, "403": {description: Wallet not owned}}
   /v1/recipients/lookup:
     post:
       tags: [Transfers]
@@ -537,7 +537,7 @@ paths:
         - {$ref: "#/components/parameters/StatementFrom"}
         - {$ref: "#/components/parameters/StatementTo"}
         - {$ref: "#/components/parameters/StatementFormat"}
-      responses: {"200": {description: Wallet statement}}
+      responses: {"200": {description: Authoritative Blnk posted balance plus Blnk-filtered APPLIED movements or explicitly sourced application history. Internal Blnk IDs are omitted.}}
   /v1/admin/customers:
     get:
       tags: [Administration]
@@ -880,7 +880,7 @@ components:
     TransferID: {in: path, name: id, required: true, schema: {type: string}}
     GenericID: {in: path, name: id, required: true, schema: {type: string}}
     StatementLimit: {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100}}
-    StatementOffset: {in: query, name: offset, schema: {type: integer, minimum: 0}}
-    StatementFrom: {in: query, name: from, schema: {type: string, format: date}}
-    StatementTo: {in: query, name: to, schema: {type: string, format: date}}
+    StatementOffset: {in: query, name: offset, schema: {type: integer, minimum: 0, maximum: 1000}}
+    StatementFrom: {in: query, name: from, schema: {type: string, format: date-time}}
+    StatementTo: {in: query, name: to, schema: {type: string, format: date-time}}
     StatementFormat: {in: query, name: format, schema: {type: string, enum: [json, csv], default: json}}

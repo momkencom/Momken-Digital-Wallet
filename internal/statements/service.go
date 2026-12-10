@@ -22,6 +22,7 @@ type Entry struct {
 	Description                     string    `json:"description"`
 	CounterpartyName                string    `json:"counterparty_display_name,omitempty"`
 	CounterpartyAccountNumberMasked string    `json:"counterparty_account_number_masked,omitempty"`
+	CounterpartyBalanceID           string    `json:"-"`
 	Status                          string    `json:"status"`
 	CreatedAt                       time.Time `json:"created_at"`
 }
@@ -35,13 +36,14 @@ type Query struct {
 	From, To      time.Time
 }
 type Statement struct {
-	WalletID string  `json:"wallet_id"`
-	Currency string  `json:"currency"`
-	Balance  Balance `json:"balance"`
-	Entries  []Entry `json:"entries"`
-	Limit    int     `json:"limit"`
-	Offset   int     `json:"offset"`
-	Source   string  `json:"entries_source"`
+	WalletID     string  `json:"wallet_id"`
+	Currency     string  `json:"currency"`
+	Balance      Balance `json:"balance"`
+	Entries      []Entry `json:"entries"`
+	Limit        int     `json:"limit"`
+	Offset       int     `json:"offset"`
+	Source       string  `json:"entries_source"`
+	TotalEntries *int64  `json:"total_entries,omitempty"`
 }
 type Store interface {
 	ResolveWallet(context.Context, string, string) (string, string, error)
@@ -74,9 +76,58 @@ type Service struct {
 
 func NewService(store Store, ledger Ledger) *Service { return &Service{store: store, ledger: ledger} }
 func validQuery(walletID string, q Query) bool {
-	return strings.TrimSpace(walletID) != "" && q.Limit >= 1 && q.Limit <= 100 && q.Offset >= 0 && (q.From.IsZero() || q.To.IsZero() || !q.From.After(q.To))
+	return strings.TrimSpace(walletID) != "" && q.Limit >= 1 && q.Limit <= 100 && q.Offset >= 0 && q.Offset <= 1000 && (q.From.IsZero() || q.To.IsZero() || !q.From.After(q.To))
 }
-func statementResult(ctx context.Context, ledger Ledger, walletID, balanceID, currency string, q Query, list func(context.Context) ([]Entry, error)) (Statement, error) {
+
+type Counterparty struct {
+	Name                string
+	MaskedAccountNumber string
+}
+
+type CounterpartyResolver interface {
+	ResolveCounterparties(context.Context, []string) (map[string]Counterparty, error)
+}
+
+func enrichCounterparties(ctx context.Context, store any, entries []Entry) ([]Entry, error) {
+	resolver, ok := store.(CounterpartyResolver)
+	ids := make([]string, 0, len(entries))
+	seen := make(map[string]struct{}, len(entries))
+	for _, entry := range entries {
+		if entry.CounterpartyBalanceID == "" {
+			continue
+		}
+		if _, exists := seen[entry.CounterpartyBalanceID]; exists {
+			continue
+		}
+		seen[entry.CounterpartyBalanceID] = struct{}{}
+		ids = append(ids, entry.CounterpartyBalanceID)
+	}
+	counterparties := map[string]Counterparty{}
+	if ok && len(ids) > 0 {
+		var err error
+		counterparties, err = resolver.ResolveCounterparties(ctx, ids)
+		if err != nil {
+			return nil, fmt.Errorf("resolve statement counterparties: %w", err)
+		}
+	}
+	for i := range entries {
+		if counterparties[entries[i].CounterpartyBalanceID].Name != "" {
+			counterparty := counterparties[entries[i].CounterpartyBalanceID]
+			entries[i].CounterpartyName = counterparty.Name
+			entries[i].CounterpartyAccountNumberMasked = counterparty.MaskedAccountNumber
+		} else if strings.HasPrefix(entries[i].ID, "synthetic_") {
+			entries[i].CounterpartyName = "Momken funding"
+		}
+		entries[i].CounterpartyBalanceID = ""
+	}
+	return entries, nil
+}
+
+type TransactionLister interface {
+	ListBalanceTransactions(string, int, int, time.Time, time.Time) ([]ledger.TransactionSnapshot, int64, error)
+}
+
+func statementResult(ctx context.Context, ledger Ledger, walletID, balanceID, currency string, q Query, list func(context.Context) ([]Entry, string, int64, error)) (Statement, error) {
 	if strings.TrimSpace(balanceID) == "" || currency == "" {
 		return Statement{}, ErrWalletNotFound
 	}
@@ -91,11 +142,51 @@ func statementResult(ctx context.Context, ledger Ledger, walletID, balanceID, cu
 	if !ok {
 		return Statement{}, errors.New("ledger returned an invalid precise balance")
 	}
-	entries, err := list(ctx)
+	entries, source, totalEntries, err := list(ctx)
 	if err != nil {
 		return Statement{}, err
 	}
-	return Statement{WalletID: walletID, Currency: currency, Balance: Balance{Amount: amount.String(), Precision: ledgerBalance.Precision, Currency: currency}, Entries: entries, Limit: q.Limit, Offset: q.Offset, Source: "blnk_balance_and_application_posting_records"}, nil
+	var total *int64
+	if source == "blnk_wallet_transactions" {
+		total = &totalEntries
+	}
+	return Statement{WalletID: walletID, Currency: currency, Balance: Balance{Amount: amount.String(), Precision: ledgerBalance.Precision, Currency: currency}, Entries: entries, Limit: q.Limit, Offset: q.Offset, Source: source, TotalEntries: total}, nil
+}
+
+func otherBalanceID(balanceID string, transaction ledger.TransactionSnapshot) string {
+	if transaction.Source == balanceID {
+		return transaction.Destination
+	}
+	return transaction.Source
+}
+
+func entriesFromLedgerTransactions(balanceID, currency string, transactions []ledger.TransactionSnapshot) ([]Entry, error) {
+	entries := make([]Entry, 0, len(transactions))
+	for _, transaction := range transactions {
+		if transaction.Currency != currency || transaction.Precision <= 0 || transaction.Status != "APPLIED" {
+			return nil, errors.New("Blnk returned a transaction outside the wallet statement currency or applied status")
+		}
+		amount, ok := new(big.Int).SetString(transaction.PreciseAmount, 10)
+		if !ok || amount.Sign() <= 0 {
+			return nil, errors.New("Blnk returned an invalid precise transaction amount")
+		}
+		direction := ""
+		switch {
+		case transaction.Source == balanceID && transaction.Destination != balanceID:
+			direction = "debit"
+		case transaction.Destination == balanceID && transaction.Source != balanceID:
+			direction = "credit"
+		default:
+			return nil, errors.New("Blnk returned a transaction with an invalid wallet direction")
+		}
+		entries = append(entries, Entry{
+			ID: transaction.Reference, Direction: direction, Amount: amount.String(),
+			Precision: transaction.Precision, Currency: transaction.Currency,
+			Description: transaction.Description, Status: strings.ToLower(transaction.Status),
+			CreatedAt: transaction.CreatedAt, CounterpartyBalanceID: otherBalanceID(balanceID, transaction),
+		})
+	}
+	return entries, nil
 }
 func (s *Service) Balances(ctx context.Context, actorID string) ([]WalletBalance, error) {
 	if s == nil || s.store == nil || s.ledger == nil || strings.TrimSpace(actorID) == "" {
@@ -146,8 +237,21 @@ func (s *Service) Statement(ctx context.Context, actorID, walletID string, q Que
 	if err != nil {
 		return Statement{}, ErrWalletNotFound
 	}
-	return statementResult(ctx, s.ledger, walletID, balanceID, currency, q, func(ctx context.Context) ([]Entry, error) {
-		return s.store.ListEntries(ctx, actorID, walletID, q.Limit, q.Offset, q.From, q.To)
+	return statementResult(ctx, s.ledger, walletID, balanceID, currency, q, func(ctx context.Context) ([]Entry, string, int64, error) {
+		if lister, ok := s.ledger.(TransactionLister); ok {
+			transactions, total, err := lister.ListBalanceTransactions(balanceID, q.Limit, q.Offset, q.From, q.To)
+			if err != nil {
+				return nil, "", 0, fmt.Errorf("list authoritative Blnk wallet transactions: %w", err)
+			}
+			entries, err := entriesFromLedgerTransactions(balanceID, currency, transactions)
+			if err != nil {
+				return nil, "", 0, err
+			}
+			entries, err = enrichCounterparties(ctx, s.store, entries)
+			return entries, "blnk_wallet_transactions", total, err
+		}
+		entries, err := s.store.ListEntries(ctx, actorID, walletID, q.Limit, q.Offset, q.From, q.To)
+		return entries, "blnk_balance_and_application_posting_records", 0, err
 	})
 }
 func (s *Service) AdminStatement(ctx context.Context, walletID string, q Query) (Statement, error) {
@@ -162,17 +266,44 @@ func (s *Service) AdminStatement(ctx context.Context, walletID string, q Query) 
 	if err != nil {
 		return Statement{}, ErrWalletNotFound
 	}
-	return statementResult(ctx, s.ledger, walletID, balanceID, currency, q, func(ctx context.Context) ([]Entry, error) {
-		return store.ListAdminEntries(ctx, walletID, q.Limit, q.Offset, q.From, q.To)
+	return statementResult(ctx, s.ledger, walletID, balanceID, currency, q, func(ctx context.Context) ([]Entry, string, int64, error) {
+		if lister, ok := s.ledger.(TransactionLister); ok {
+			transactions, total, err := lister.ListBalanceTransactions(balanceID, q.Limit, q.Offset, q.From, q.To)
+			if err != nil {
+				return nil, "", 0, fmt.Errorf("list authoritative Blnk wallet transactions: %w", err)
+			}
+			entries, err := entriesFromLedgerTransactions(balanceID, currency, transactions)
+			if err != nil {
+				return nil, "", 0, err
+			}
+			entries, err = enrichCounterparties(ctx, s.store, entries)
+			return entries, "blnk_wallet_transactions", total, err
+		}
+		entries, err := store.ListAdminEntries(ctx, walletID, q.Limit, q.Offset, q.From, q.To)
+		return entries, "blnk_balance_and_application_posting_records", 0, err
 	})
 }
 
 type LedgerClient interface {
 	GetBalanceSnapshot(string) (*ledger.BalanceSnapshot, error)
 }
+type StatementTransactionClient interface {
+	ListTransactionsForBalance(string, int, int, time.Time, time.Time) ([]ledger.TransactionSnapshot, int64, error)
+}
 type BlnkLedger struct{ client LedgerClient }
+type BlnkStatementLedger struct {
+	BlnkLedger
+	transactions StatementTransactionClient
+}
 
-func NewBlnkLedger(client LedgerClient) BlnkLedger { return BlnkLedger{client: client} }
+func NewBlnkLedger(client LedgerClient) BlnkLedger {
+	return BlnkLedger{client: client}
+}
+
+func NewBlnkStatementLedger(balanceClient LedgerClient, transactionClient StatementTransactionClient) BlnkStatementLedger {
+	return BlnkStatementLedger{BlnkLedger: BlnkLedger{client: balanceClient}, transactions: transactionClient}
+}
+
 func (b BlnkLedger) GetBalance(id string) (*Balance, error) {
 	if b.client == nil {
 		return nil, errors.New("ledger client unavailable")
@@ -185,4 +316,11 @@ func (b BlnkLedger) GetBalance(id string) (*Balance, error) {
 		return nil, errors.New("ledger returned empty balance")
 	}
 	return &Balance{Amount: v.Amount, Precision: v.Precision, Currency: v.Currency}, nil
+}
+
+func (b BlnkStatementLedger) ListBalanceTransactions(balanceID string, limit, offset int, from, to time.Time) ([]ledger.TransactionSnapshot, int64, error) {
+	if b.transactions == nil {
+		return nil, 0, errors.New("Blnk statement transaction reader unavailable")
+	}
+	return b.transactions.ListTransactionsForBalance(balanceID, limit, offset, from, to)
 }

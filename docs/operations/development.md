@@ -117,8 +117,8 @@ unset AUTH_BOOTSTRAP_PASSWORD
 
 The bootstrap command refuses to run once any user exists. Do not expose its password through source files or committed environment files.
 - Registration, login, and logout audit events are committed in the same PostgreSQL transaction as their associated user/session change.
-- Wallet transfer authorization resolves Blnk balance IDs server-side. The sender must own the source wallet; the recipient may be another active customer with a ready wallet in the same currency. The transfer route is disabled unless a dedicated `BLNK_TRANSFER_API_KEY` is configured. Customer wallet balances and statements require a separate read-only `BLNK_BALANCE_READ_API_KEY` scoped to balance reads only.
-- Apply all migrations in lexical order (0001–0025) before starting the API. The API does not automatically migrate the database. Registration returns the server-assigned 12-digit Momken account number; it is also returned by login and `/v1/auth/me`.
+- Wallet transfer authorization resolves Blnk balance IDs server-side. The sender must own the source wallet; the recipient may be another active customer with a ready wallet in the same currency. The transfer route is disabled unless a dedicated `BLNK_TRANSFER_API_KEY` is configured. Customer wallet balances require a read-only `BLNK_BALANCE_READ_API_KEY` scoped to balance reads only. Direct Blnk statement transaction history additionally requires a distinct read-only `BLNK_STATEMENT_READ_API_KEY` scoped to transaction filtering; without it, statement movements use explicitly labelled application posting records.
+- Apply all required migrations in lexical order (0001–0034) before enabling the corresponding features; migration 0034 adds bounded statement-history indexes. The API does not automatically migrate the database. The API does not automatically migrate the database. Registration returns the server-assigned 12-digit Momken account number; it is also returned by login and `/v1/auth/me`.
 
 ## Internal transfers and recipient lookup
 

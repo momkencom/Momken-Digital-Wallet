@@ -19,6 +19,7 @@ type Config struct {
 	BlnkProvisioningAPIKey            string
 	BlnkTransferAPIKey                string
 	BlnkBalanceReadAPIKey             string
+	BlnkStatementReadAPIKey           string
 	WAMomkenBaseURL                   string
 	WAMomkenAPIKey                    string
 	PhoneOTPHashSecret                string
@@ -82,9 +83,10 @@ func Load() (Config, error) {
 		RedisDB:                        redisDB,
 		BlnkBaseURL:                    os.Getenv("BLNK_BASE_URL"),
 		BlnkCustomerLedgerID:           os.Getenv("BLNK_CUSTOMER_LEDGER_ID"),
-		BlnkProvisioningAPIKey:         os.Getenv("BLNK_PROVISIONING_API_KEY"),
-		BlnkTransferAPIKey:             os.Getenv("BLNK_TRANSFER_API_KEY"),
-		BlnkBalanceReadAPIKey:          os.Getenv("BLNK_BALANCE_READ_API_KEY"),
+		BlnkProvisioningAPIKey:         strings.TrimSpace(os.Getenv("BLNK_PROVISIONING_API_KEY")),
+		BlnkTransferAPIKey:             strings.TrimSpace(os.Getenv("BLNK_TRANSFER_API_KEY")),
+		BlnkBalanceReadAPIKey:          strings.TrimSpace(os.Getenv("BLNK_BALANCE_READ_API_KEY")),
+		BlnkStatementReadAPIKey:        strings.TrimSpace(os.Getenv("BLNK_STATEMENT_READ_API_KEY")),
 		WAMomkenBaseURL:                env("WA_MOMKEN_BASE_URL", "https://wa.momken.com"),
 		WAMomkenAPIKey:                 strings.TrimSpace(os.Getenv("WA_MOMKEN_API_KEY")),
 		PhoneOTPHashSecret:             os.Getenv("PHONE_OTP_HASH_SECRET"),
@@ -93,7 +95,7 @@ func Load() (Config, error) {
 		ReconciliationSchedulerEnabled: schedulerEnabled,
 		ReconciliationSchedulerTime:    schedulerTime,
 		ReconciliationSchedulerActorID: strings.TrimSpace(os.Getenv("RECONCILIATION_SCHEDULER_ACTOR_ID")),
-		BlnkSyntheticFundingAPIKey:     os.Getenv("BLNK_SYNTHETIC_FUNDING_API_KEY"),
+		BlnkSyntheticFundingAPIKey:     strings.TrimSpace(os.Getenv("BLNK_SYNTHETIC_FUNDING_API_KEY")),
 		BlnkSyntheticLedgerID:          os.Getenv("BLNK_SYNTHETIC_LEDGER_ID"),
 		BlnkSyntheticSourceBalances:    map[string]string{"YER": os.Getenv("BLNK_SYNTHETIC_SOURCE_YER"), "SAR": os.Getenv("BLNK_SYNTHETIC_SOURCE_SAR"), "USD": os.Getenv("BLNK_SYNTHETIC_SOURCE_USD")},
 		ReconciliationDeliveryEnabled:  deliveryEnabled, ReconciliationDeliveryWorkers: deliveryWorkers, ReconciliationDeliveryMaxAttempts: deliveryAttempts,
@@ -126,7 +128,7 @@ func Load() (Config, error) {
 	if (cfg.BlnkBaseURL == "") != (cfg.BlnkCustomerLedgerID == "") {
 		return Config{}, fmt.Errorf("BLNK_BASE_URL and BLNK_CUSTOMER_LEDGER_ID must be configured together")
 	}
-	if (cfg.BlnkProvisioningAPIKey != "" || cfg.BlnkTransferAPIKey != "" || cfg.BlnkBalanceReadAPIKey != "") && cfg.BlnkBaseURL == "" {
+	if (cfg.BlnkProvisioningAPIKey != "" || cfg.BlnkTransferAPIKey != "" || cfg.BlnkBalanceReadAPIKey != "" || cfg.BlnkStatementReadAPIKey != "") && cfg.BlnkBaseURL == "" {
 		return Config{}, fmt.Errorf("Blnk API keys require BLNK_BASE_URL and BLNK_CUSTOMER_LEDGER_ID")
 	}
 	if cfg.BlnkTransferAPIKey != "" && (cfg.BlnkTransferAPIKey == cfg.BlnkProvisioningAPIKey || cfg.BlnkTransferAPIKey == cfg.BlnkSyntheticFundingAPIKey || cfg.BlnkTransferAPIKey == cfg.BlnkBalanceReadAPIKey) {
@@ -134,6 +136,9 @@ func Load() (Config, error) {
 	}
 	if cfg.BlnkBalanceReadAPIKey != "" && (cfg.BlnkBalanceReadAPIKey == cfg.BlnkProvisioningAPIKey || cfg.BlnkBalanceReadAPIKey == cfg.BlnkSyntheticFundingAPIKey || cfg.BlnkBalanceReadAPIKey == cfg.BlnkTransferAPIKey) {
 		return Config{}, fmt.Errorf("wallet balance reads require a dedicated read-only Blnk API key")
+	}
+	if cfg.BlnkStatementReadAPIKey != "" && (cfg.BlnkStatementReadAPIKey == cfg.BlnkProvisioningAPIKey || cfg.BlnkStatementReadAPIKey == cfg.BlnkSyntheticFundingAPIKey || cfg.BlnkStatementReadAPIKey == cfg.BlnkTransferAPIKey || cfg.BlnkStatementReadAPIKey == cfg.BlnkBalanceReadAPIKey) {
+		return Config{}, fmt.Errorf("wallet statement transaction reads require a dedicated read-only Blnk API key")
 	}
 	if (cfg.WAMomkenAPIKey == "") != (cfg.PhoneOTPHashSecret == "") {
 		return Config{}, fmt.Errorf("WA_MOMKEN_API_KEY and PHONE_OTP_HASH_SECRET must be configured together")

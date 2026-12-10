@@ -113,7 +113,15 @@ func main() {
 		if clientErr != nil {
 			log.Fatalf("configure Blnk balance-read client: %v", clientErr)
 		}
-		statementService = statements.NewService(statements.NewPostgresStore(db), statements.NewBlnkLedger(balanceClient))
+		var statementLedger statements.Ledger = statements.NewBlnkLedger(balanceClient)
+		if cfg.BlnkStatementReadAPIKey != "" {
+			statementClient, clientErr := ledger.NewClient(balanceURL, cfg.BlnkStatementReadAPIKey)
+			if clientErr != nil {
+				log.Fatalf("configure Blnk statement-read client: %v", clientErr)
+			}
+			statementLedger = statements.NewBlnkStatementLedger(balanceClient, statementClient)
+		}
+		statementService = statements.NewService(statements.NewPostgresStore(db), statementLedger)
 	}
 	walletAuthorizer := wallets.NewWalletAuthorizer(db)
 	transferStore := transfers.NewPostgresStore(db)

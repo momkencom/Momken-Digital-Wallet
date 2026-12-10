@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/ledger"
 )
 
 type fakeStore struct {
@@ -12,6 +14,7 @@ type fakeStore struct {
 	entries             []Entry
 	actor, wallet       string
 	wallets             []WalletReference
+	counterparties      map[string]Counterparty
 }
 
 func (s *fakeStore) ResolveWallet(_ context.Context, actor, wallet string) (string, string, error) {
@@ -35,6 +38,16 @@ func (s *fakeStore) ListEntries(_ context.Context, actor, wallet string, limit, 
 		end = len(s.entries)
 	}
 	return s.entries[start:end], nil
+}
+
+func (s *fakeStore) ResolveCounterparties(_ context.Context, balanceIDs []string) (map[string]Counterparty, error) {
+	result := make(map[string]Counterparty, len(balanceIDs))
+	for _, id := range balanceIDs {
+		if value, ok := s.counterparties[id]; ok {
+			result[id] = value
+		}
+	}
+	return result, nil
 }
 
 type fakeLedger struct {
@@ -160,5 +173,58 @@ func TestStatementIdentifiesBalanceAndPostingHistorySources(t *testing.T) {
 	}
 	if got.Source != "blnk_balance_and_application_posting_records" {
 		t.Fatalf("statement source must distinguish authoritative Blnk balance from application history, got %q", got.Source)
+	}
+}
+
+type fakeStatementLedger struct {
+	*fakeLedger
+	transactions []ledger.TransactionSnapshot
+	total        int64
+	listErr      error
+	balanceID    string
+	limit        int
+	offset       int
+}
+
+func (l *fakeStatementLedger) ListBalanceTransactions(balanceID string, limit, offset int, from, to time.Time) ([]ledger.TransactionSnapshot, int64, error) {
+	l.balanceID, l.limit, l.offset = balanceID, limit, offset
+	return l.transactions, l.total, l.listErr
+}
+
+func TestStatementUsesBlnkTransactionFeedWhenDedicatedReaderIsConfigured(t *testing.T) {
+	store := &fakeStore{balanceID: "bln_wallet", currency: "YER", counterparties: map[string]Counterparty{"bln_peer": {Name: "Peer One", MaskedAccountNumber: "••••••••6789"}}}
+	now := time.Date(2026, 12, 10, 4, 0, 0, 0, time.UTC)
+	ledgerReader := &fakeStatementLedger{
+		fakeLedger: &fakeLedger{balance: &Balance{Amount: "9000", Precision: 2, Currency: "YER"}},
+		transactions: []ledger.TransactionSnapshot{
+			{Reference: "wallet_credit_1", PreciseAmount: "5000", Precision: 2, Currency: "YER", Source: "bln_peer", Destination: "bln_wallet", Status: "APPLIED", CreatedAt: now},
+			{Reference: "wallet_debit_1", PreciseAmount: "1000", Precision: 2, Currency: "YER", Source: "bln_wallet", Destination: "bln_peer", Status: "APPLIED", CreatedAt: now.Add(-time.Minute)},
+		},
+		total: 12,
+	}
+	got, err := NewService(store, ledgerReader).Statement(context.Background(), "user1", "wallet1", Query{Limit: 2, Offset: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Source != "blnk_wallet_transactions" || got.TotalEntries == nil || *got.TotalEntries != 12 || len(got.Entries) != 2 {
+		t.Fatalf("statement must identify the Blnk transaction feed and total: %+v", got)
+	}
+	if got.Entries[0].Direction != "credit" || got.Entries[1].Direction != "debit" || got.Entries[0].ID != "wallet_credit_1" {
+		t.Fatalf("Blnk movements were not normalized into wallet directions: %#v", got.Entries)
+	}
+	if got.Entries[0].CounterpartyName != "Peer One" || got.Entries[0].CounterpartyAccountNumberMasked != "••••••••6789" {
+		t.Fatalf("Blnk wallet movement was not enriched with safe counterparty details: %#v", got.Entries[0])
+	}
+	if ledgerReader.balanceID != "bln_wallet" || ledgerReader.limit != 2 || ledgerReader.offset != 4 {
+		t.Fatalf("wrong wallet-scoped ledger query: %+v", ledgerReader)
+	}
+}
+
+func TestValidQueryCapsStatementOffsetToBoundedLedgerScan(t *testing.T) {
+	if validQuery("wallet-1", Query{Limit: 100, Offset: 1001}) {
+		t.Fatal("statement offset must not exceed the bounded Blnk pagination window")
+	}
+	if !validQuery("wallet-1", Query{Limit: 100, Offset: 1000}) {
+		t.Fatal("maximum supported statement offset should remain valid")
 	}
 }

@@ -12,7 +12,8 @@ The development API service was inspected without printing secret values:
 | `BLNK_CUSTOMER_LEDGER_ID` | Missing | Customer ledger provisioning |
 | `BLNK_PROVISIONING_API_KEY` | Missing | Customer identity and wallet creation |
 | `BLNK_TRANSFER_API_KEY` | Missing | Internal transfer hold/commit and reconciliation |
-| `BLNK_BALANCE_READ_API_KEY` | Missing | Posted balance and statement reads |
+| `BLNK_BALANCE_READ_API_KEY` | Missing | Posted balance reads |
+| `BLNK_STATEMENT_READ_API_KEY` | Missing | Wallet-filtered APPLIED transaction history |
 | `WA_MOMKEN_BASE_URL` | Configured | WhatsApp OTP host |
 | `WA_MOMKEN_API_KEY` | Missing | Phone verification delivery |
 | `PHONE_OTP_HASH_SECRET` | Missing | OTP HMAC protection |

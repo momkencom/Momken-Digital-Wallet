@@ -198,3 +198,53 @@ func TestLoadRejectsBalanceReadKeyReuse(t *testing.T) {
 		t.Fatal("balance read key must be distinct from provisioning key")
 	}
 }
+
+func TestLoadAcceptsDedicatedStatementReadKey(t *testing.T) {
+	t.Setenv("APP_DATABASE_URL", "postgres://wallet:secret@localhost/wallet?sslmode=disable")
+	t.Setenv("BLNK_BASE_URL", "https://blnk.example.test")
+	t.Setenv("BLNK_CUSTOMER_LEDGER_ID", "ldg_customer_wallets")
+	t.Setenv("BLNK_PROVISIONING_API_KEY", "provision-key")
+	t.Setenv("BLNK_TRANSFER_API_KEY", "transfer-key")
+	t.Setenv("BLNK_BALANCE_READ_API_KEY", "balance-read-key")
+	t.Setenv("BLNK_STATEMENT_READ_API_KEY", "statement-read-key")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.BlnkStatementReadAPIKey != "statement-read-key" {
+		t.Fatal("dedicated statement read key was not loaded")
+	}
+}
+
+func TestLoadRejectsStatementReadKeyReuse(t *testing.T) {
+	t.Setenv("APP_DATABASE_URL", "postgres://wallet:secret@localhost/wallet?sslmode=disable")
+	t.Setenv("BLNK_BASE_URL", "https://blnk.example.test")
+	t.Setenv("BLNK_CUSTOMER_LEDGER_ID", "ldg_customer_wallets")
+	t.Setenv("BLNK_PROVISIONING_API_KEY", "provision-key")
+	t.Setenv("BLNK_STATEMENT_READ_API_KEY", "provision-key")
+	if _, err := Load(); err == nil {
+		t.Fatal("statement transaction reads must use a dedicated read-only key")
+	}
+}
+
+func TestLoadRejectsStatementReadKeyReuseWithBalanceReadKey(t *testing.T) {
+	t.Setenv("APP_DATABASE_URL", "postgres://wallet:secret@localhost/wallet?sslmode=disable")
+	t.Setenv("BLNK_BASE_URL", "https://blnk.example.test")
+	t.Setenv("BLNK_CUSTOMER_LEDGER_ID", "ldg_customer_wallets")
+	t.Setenv("BLNK_BALANCE_READ_API_KEY", "shared-read-key")
+	t.Setenv("BLNK_STATEMENT_READ_API_KEY", "shared-read-key")
+	if _, err := Load(); err == nil {
+		t.Fatal("balance and statement transaction reads must use separately scoped keys")
+	}
+}
+
+func TestLoadNormalizesBlnkKeysBeforeCheckingSeparation(t *testing.T) {
+	t.Setenv("APP_DATABASE_URL", "postgres://wallet:secret@localhost/wallet?sslmode=disable")
+	t.Setenv("BLNK_BASE_URL", "https://blnk.example.test")
+	t.Setenv("BLNK_CUSTOMER_LEDGER_ID", "ldg_customer_wallets")
+	t.Setenv("BLNK_PROVISIONING_API_KEY", "shared-key ")
+	t.Setenv("BLNK_STATEMENT_READ_API_KEY", "shared-key")
+	if _, err := Load(); err == nil {
+		t.Fatal("whitespace must not bypass Blnk API key separation")
+	}
+}

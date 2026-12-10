@@ -47,8 +47,8 @@ func TestPostgresStatementHistoryIncludesTransfersPurchasesAndSyntheticFunding(t
 	}
 	defer pool.Close()
 
-	ddl := `CREATE TABLE wallet_users(id TEXT PRIMARY KEY, display_name TEXT, account_number TEXT);
-	CREATE TABLE wallets(id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL, blnk_balance_id TEXT NOT NULL, currency TEXT NOT NULL);
+	ddl := `CREATE TABLE wallet_users(id TEXT PRIMARY KEY, display_name TEXT, account_number TEXT, role TEXT);
+	CREATE TABLE wallets(id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL, blnk_balance_id TEXT NOT NULL, currency TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active');
 	CREATE TABLE wallet_transfers(id TEXT, actor_id TEXT, source_wallet_id TEXT, destination_wallet_id TEXT, precise_amount NUMERIC, amount_precision BIGINT, currency TEXT, description TEXT, status TEXT, created_at TIMESTAMPTZ);
 	CREATE TABLE wallet_merchants(user_id TEXT, business_name TEXT);
 	CREATE TABLE wallet_purchases(id TEXT, actor_user_id TEXT, merchant_user_id TEXT, source_wallet_id TEXT, destination_balance_id TEXT, precise_amount NUMERIC, amount_precision BIGINT, currency TEXT, description TEXT, status TEXT, created_at TIMESTAMPTZ);
@@ -58,10 +58,10 @@ func TestPostgresStatementHistoryIncludesTransfersPurchasesAndSyntheticFunding(t
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	_, err = pool.Exec(ctx, `
-		INSERT INTO wallet_users(id,display_name,account_number) VALUES
-			('customer-1','Buyer One','123456789'),
-			('customer-2','Peer Two','987654321'),
-			('merchant-1','Merchant Account','333444555');
+		INSERT INTO wallet_users(id,display_name,account_number,role) VALUES
+			('customer-1','Buyer One','123456789','customer'),
+			('customer-2','Peer Two','987654321','customer'),
+			('merchant-1','Merchant Account','333444555','merchant');
 		INSERT INTO wallets(id,owner_user_id,blnk_balance_id,currency) VALUES
 			('wallet-1','customer-1','bln-customer-1','YER'),
 			('wallet-2','customer-2','bln-customer-2','YER'),
@@ -79,6 +79,19 @@ func TestPostgresStatementHistoryIncludesTransfersPurchasesAndSyntheticFunding(t
 	}
 
 	store := NewPostgresStore(pool)
+	counterparties, err := store.ResolveCounterparties(ctx, []string{"bln-customer-2", "bln-merchant-1", "missing-balance"})
+	if err != nil {
+		t.Fatalf("resolve safe statement counterparty labels: %v", err)
+	}
+	if counterparties["bln-customer-2"].Name != "Peer Two" || counterparties["bln-customer-2"].MaskedAccountNumber != "••••••••4321" {
+		t.Fatalf("customer counterparty should be named and masked: %#v", counterparties["bln-customer-2"])
+	}
+	if counterparties["bln-merchant-1"].Name != "Coffee House" {
+		t.Fatalf("merchant counterparty should use business name: %#v", counterparties["bln-merchant-1"])
+	}
+	if _, exists := counterparties["missing-balance"]; exists {
+		t.Fatal("unknown balance must not produce counterparty data")
+	}
 	customerEntries, err := store.ListEntries(ctx, "customer-1", "wallet-1", 20, 0, time.Time{}, time.Time{})
 	if err != nil {
 		t.Fatalf("list customer statement: %v", err)
