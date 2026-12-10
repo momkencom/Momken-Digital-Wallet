@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/recipients"
 )
 
 type contextKey string
@@ -426,6 +428,11 @@ func decodeCredentials(w http.ResponseWriter, r *http.Request, dst *credentials)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(dst); err != nil || dst.Phone == "" || len(dst.Phone) > 32 || dst.Password == "" || len(dst.Password) > 128 {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return false
+	}
+	identifier, err := recipients.NormalizeIdentifier(dst.Phone)
+	if err != nil || identifier.Type != recipients.IdentifierMobile {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return false
 	}

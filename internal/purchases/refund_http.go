@@ -10,6 +10,7 @@ import (
 
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/auth"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/transfers"
+	limitspkg "github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/limits"
 )
 
 type RefundHandler struct {
@@ -91,7 +92,7 @@ func (h *RefundHandler) refund(w http.ResponseWriter, r *http.Request) {
 	result, err := h.executor.Transfer(r.Context(), transfers.Request{
 		ActorID: user.ID, IdempotencyKey: key, SourceWalletID: body.SourceWalletID,
 		DestinationWalletID: purchaseID, Amount: amount, Currency: body.Currency,
-		Description: "Merchant purchase refund", ReferencePrefix: "purchase_refund_", ParentOperationID: purchaseID,
+		Description: "Merchant purchase refund", ReferencePrefix: "purchase_refund_", ParentOperationID: purchaseID, LimitOperation: "merchant_refund",
 	})
 	if err != nil {
 		switch {
@@ -105,6 +106,14 @@ func (h *RefundHandler) refund(w http.ResponseWriter, r *http.Request) {
 			write(w, http.StatusUnprocessableEntity, map[string]string{"error": "refund amount exceeds the remaining refundable purchase amount"})
 		case errors.Is(err, transfers.ErrIdempotencyConflict):
 			write(w, http.StatusConflict, map[string]string{"error": "idempotency key conflict"})
+		case errors.Is(err, limitspkg.ErrLimitExceeded):
+			write(w, http.StatusTooManyRequests, map[string]string{"error": "approved refund velocity limit exceeded"})
+		case errors.Is(err, limitspkg.ErrPolicyUnavailable):
+			write(w, http.StatusServiceUnavailable, map[string]string{"error": "no approved refund limit policy is available"})
+		case errors.Is(err, limitspkg.ErrPolicyDisabled):
+			write(w, http.StatusUnprocessableEntity, map[string]string{"error": "merchant refunds are disabled by policy"})
+		case errors.Is(err, limitspkg.ErrReservationConflict), errors.Is(err, limitspkg.ErrReservationReleased):
+			write(w, http.StatusConflict, map[string]string{"error": "transaction limit reservation conflict"})
 		case errors.Is(err, transfers.ErrOutcomeUnknown):
 			write(w, http.StatusAccepted, refundResponse(result, purchaseID))
 		default:

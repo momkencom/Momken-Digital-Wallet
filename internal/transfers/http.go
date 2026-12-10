@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/auth"
+	limitspkg "github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/limits"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/recipients"
 )
 
@@ -194,6 +195,14 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 			writeTransferJSON(w, http.StatusForbidden, map[string]string{"error": "source wallet access denied"})
 		case errors.Is(err, ErrIdempotencyConflict):
 			writeTransferJSON(w, http.StatusConflict, map[string]string{"error": "idempotency key conflict"})
+		case errors.Is(err, limitspkg.ErrLimitExceeded):
+			writeTransferJSON(w, http.StatusTooManyRequests, map[string]string{"error": "approved transaction velocity limit exceeded"})
+		case errors.Is(err, limitspkg.ErrPolicyUnavailable):
+			writeTransferJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "no approved transaction limit policy is available"})
+		case errors.Is(err, limitspkg.ErrPolicyDisabled):
+			writeTransferJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "wallet transfers are disabled by policy"})
+		case errors.Is(err, limitspkg.ErrReservationConflict), errors.Is(err, limitspkg.ErrReservationReleased):
+			writeTransferJSON(w, http.StatusConflict, map[string]string{"error": "transaction limit reservation conflict"})
 		case errors.Is(err, ErrOutcomeUnknown):
 			writeTransferJSON(w, http.StatusAccepted, transferResponse{ID: result.ID, Amount: result.Amount, Currency: result.Currency, Status: StatusUnknown})
 		default:

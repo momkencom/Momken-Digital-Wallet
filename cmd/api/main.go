@@ -19,6 +19,7 @@ import (
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/currencypolicies"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/fees"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/ledger"
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/limits"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/paylinks"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/phoneverification"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/platform/apidocs"
@@ -27,6 +28,7 @@ import (
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/platform/ratelimit"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/purchases"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/reconciliation"
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/settlements"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/statements"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/syntheticfunding"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/transfers"
@@ -101,6 +103,20 @@ func main() {
 	if !merchantFeePolicySchemaReady {
 		log.Fatalf("merchant fee policy module requires migration 0036")
 	}
+	var transactionLimitSchemaReady bool
+	if err := db.QueryRow(ctx, "SELECT to_regclass('wallet_transaction_limit_policies') IS NOT NULL AND to_regclass('wallet_transaction_limit_reservations') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_transaction_limit_policies') AND tgname='wallet_transaction_limit_policy_immutable_trigger' AND NOT tgisinternal) AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_transaction_limit_reservations') AND tgname='wallet_transaction_limit_reservation_immutable_trigger' AND NOT tgisinternal)").Scan(&transactionLimitSchemaReady); err != nil {
+		log.Fatalf("validate transaction limit schema (apply migration 0039): %v", err)
+	}
+	if !transactionLimitSchemaReady {
+		log.Fatalf("transaction velocity controls require migration 0039")
+	}
+	var merchantSettlementSchemaReady bool
+	if err := db.QueryRow(ctx, "SELECT to_regclass('wallet_merchant_settlement_batches') IS NOT NULL AND to_regclass('wallet_merchant_settlement_items') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_merchant_settlement_batches') AND tgname='wallet_merchant_settlement_batch_guard_trigger' AND NOT tgisinternal) AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_merchant_settlement_items') AND tgname='wallet_merchant_settlement_item_guard_trigger' AND NOT tgisinternal) AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_merchant_settlement_batches') AND tgname='wallet_merchant_settlement_batch_totals_batch_trigger' AND NOT tgisinternal) AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_merchant_settlement_items') AND tgname='wallet_merchant_settlement_batch_totals_item_trigger' AND NOT tgisinternal)").Scan(&merchantSettlementSchemaReady); err != nil {
+		log.Fatalf("validate merchant settlement schema (apply migration 0038): %v", err)
+	}
+	if !merchantSettlementSchemaReady {
+		log.Fatalf("merchant settlement batches require migration 0038")
+	}
 	cache := redis.NewClient(&redis.Options{Addr: cfg.RedisAddress, Password: cfg.RedisPassword, DB: cfg.RedisDB})
 	defer cache.Close()
 
@@ -141,6 +157,7 @@ func main() {
 		statementService = statements.NewService(statements.NewPostgresStore(db), statementLedger)
 	}
 	feePolicyService := fees.NewService(fees.NewPostgresStore(db), feeBalanceVerifier, nil)
+	limitPolicyService := limits.NewService(limits.NewPostgresStore(db), nil)
 	walletAuthorizer := wallets.NewWalletAuthorizer(db)
 	transferStore := transfers.NewPostgresStore(db)
 	var transferService *transfers.Service
@@ -174,6 +191,13 @@ func main() {
 	mux.Handle("/v1/admin/audit-events", wallets.NewAdminAuditHandler(authService, walletStore))
 	mux.Handle("/v1/admin/transfers", transfers.NewAdminTransferHandlerWithAuthorization(authService, transfers.NewPostgresStore(db), walletStore))
 	feePolicyHandler := fees.NewHandlerWithAuthorization(authService, feePolicyService, walletStore)
+	limitPolicyHandler := limits.NewHandlerWithAuthorization(authService, limitPolicyService, walletStore)
+	settlementService := settlements.NewService(settlements.NewPostgresStore(db), nil)
+	settlementHandler := settlements.NewHandlerWithAuthorization(authService, settlementService, walletStore)
+	mux.Handle("/v1/admin/merchant-settlements", settlementHandler)
+	mux.Handle("/v1/admin/merchant-settlements/", settlementHandler)
+	mux.Handle("/v1/admin/transaction-limit-policies", limitPolicyHandler)
+	mux.Handle("/v1/admin/transaction-limit-policies/", limitPolicyHandler)
 	mux.Handle("/v1/admin/merchant-fee-policies", feePolicyHandler)
 	mux.Handle("/v1/admin/merchant-fee-policies/", feePolicyHandler)
 	registerAdminReconciliationReadRoutes(mux, authService, db)
@@ -186,11 +210,11 @@ func main() {
 		if clientErr != nil {
 			log.Fatalf("configure transfer ledger client: %v", clientErr)
 		}
-		transferService = transfers.NewService(transferStore, transferLedger, walletAuthorizer, transfers.NewPostgresPolicyProvider(db))
+		transferService = transfers.NewServiceWithControls(transferStore, transferLedger, walletAuthorizer, transfers.NewPostgresPolicyProvider(db), nil, limitPolicyService)
 		purchaseStore = purchases.NewPostgresStore(db)
-		purchaseService = transfers.NewServiceWithMerchantFees(purchaseStore, transferLedger, purchases.NewPostgresAuthorizer(db), transfers.NewPostgresPolicyProvider(db), feePolicyService)
+		purchaseService = transfers.NewServiceWithControls(purchaseStore, transferLedger, purchases.NewPostgresAuthorizer(db), transfers.NewPostgresPolicyProvider(db), feePolicyService, limitPolicyService)
 		purchaseRefundStore = purchases.NewRefundStore(db)
-		purchaseRefundExecutor = transfers.NewService(purchaseRefundStore, transferLedger, purchases.NewRefundAuthorizer(db), purchases.NewRefundPolicyProvider(transfers.NewPostgresPolicyProvider(db)))
+		purchaseRefundExecutor = transfers.NewServiceWithControls(purchaseRefundStore, transferLedger, purchases.NewRefundAuthorizer(db), purchases.NewRefundPolicyProvider(transfers.NewPostgresPolicyProvider(db)), nil, limitPolicyService)
 		reconciliationService := reconciliation.NewPreviewService(reconciliation.NewPostgresSource(db), reconciliation.NewBlnkSource(transferLedger))
 		reconciliationRunStore := reconciliation.NewPostgresRunStore(db)
 		reconciliationRuns := reconciliation.NewRunService(reconciliationService, reconciliationRunStore)

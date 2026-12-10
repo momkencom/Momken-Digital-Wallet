@@ -381,6 +381,28 @@ func TestPublicAuthEndpointsRejectEmailIdentifiers(t *testing.T) {
 	}
 }
 
+func TestLoginRejectsMalformedPhoneAsBadRequestWithoutChangingUnknownPhoneResponse(t *testing.T) {
+	handler := NewHandler(NewService(newMemoryStore(), nil))
+	for _, tc := range []struct {
+		name  string
+		phone string
+		want  int
+	}{
+		{name: "malformed phone", phone: "123", want: http.StatusBadRequest},
+		{name: "unknown valid Yemen mobile", phone: "777000001", want: http.StatusUnauthorized},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"phone":"` + tc.phone + `","password":"a-long-password-123"}`
+			req := httptest.NewRequest(http.MethodPost, "/v1/auth/login", strings.NewReader(body))
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, req)
+			if response.Code != tc.want {
+				t.Fatalf("expected %d, got %d: %s", tc.want, response.Code, response.Body.String())
+			}
+		})
+	}
+}
+
 func TestPublicPhoneRegistrationAndLoginAcceptPhoneOnly(t *testing.T) {
 	store := newMemoryStore()
 	service := NewService(store, testClock{time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)})

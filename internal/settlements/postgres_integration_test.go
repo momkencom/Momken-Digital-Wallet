@@ -1,0 +1,142 @@
+package settlements
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func TestSettlementMigrationEnforcesImmutableBalancedBatchesAndMakerChecker(t *testing.T) {
+	migration, err := os.ReadFile("../../migrations/0038_merchant_settlement_batches.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql := string(migration)
+	for _, fragment := range []string{
+		"wallet_merchant_settlement_batches", "wallet_merchant_settlement_items",
+		"wallet_merchant_settlement_active_source_uidx", "DEFERRABLE INITIALLY DEFERRED",
+		"merchant_net_amount", "admin.merchant_settlements.read", "admin.merchant_settlements.manage",
+		"admin.merchant_settlements.approve", "approved_by", "allocation_status",
+	} {
+		if !strings.Contains(sql, fragment) {
+			t.Fatalf("settlement migration missing invariant %q", fragment)
+		}
+	}
+	dsn := os.Getenv("MOMKEN_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set MOMKEN_TEST_DATABASE_URL to run PostgreSQL settlement migration tests")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	admin, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect to isolated database: %v", err)
+	}
+	schema := fmt.Sprintf("wallet_settlement_%d", time.Now().UnixNano())
+	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); err != nil {
+		_ = admin.Close(context.Background())
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		_, _ = admin.Exec(cleanup, "DROP SCHEMA "+pgx.Identifier{schema}.Sanitize()+" CASCADE")
+		_ = admin.Close(cleanup)
+	})
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.MaxConns = 4
+	cfg.ConnConfig.RuntimeParams["search_path"] = schema
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	ddl := `CREATE TABLE wallet_users(id TEXT PRIMARY KEY,role TEXT,status TEXT);
+	CREATE TABLE wallet_merchants(user_id TEXT PRIMARY KEY REFERENCES wallet_users(id),status TEXT);
+	CREATE TABLE wallet_purchases(
+		id TEXT PRIMARY KEY,merchant_user_id TEXT NOT NULL,reference TEXT NOT NULL,currency VARCHAR(3) NOT NULL,
+		amount_precision BIGINT NOT NULL,precise_amount NUMERIC(78,0) NOT NULL,fee_amount NUMERIC(78,0) NOT NULL,
+		merchant_net_amount NUMERIC(78,0) NOT NULL,status TEXT NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+	);
+	CREATE TABLE wallet_purchase_refunds(
+		id TEXT PRIMARY KEY,actor_user_id TEXT NOT NULL,reference TEXT NOT NULL,currency VARCHAR(3) NOT NULL,
+		amount_precision BIGINT NOT NULL,precise_amount NUMERIC(78,0) NOT NULL,fee_amount NUMERIC(78,0) NOT NULL,
+		merchant_net_amount NUMERIC(78,0) NOT NULL,status TEXT NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+	);
+	CREATE TABLE wallet_permissions(permission_key TEXT PRIMARY KEY,resource TEXT,action TEXT,description TEXT);
+	CREATE TABLE wallet_role_permissions(role_key TEXT,permission_key TEXT REFERENCES wallet_permissions(permission_key),PRIMARY KEY(role_key,permission_key));
+	CREATE TABLE wallet_security_audit(actor_user_id TEXT,action TEXT,target_type TEXT,target_id TEXT,correlation_id TEXT);
+	INSERT INTO wallet_users(id,role,status) VALUES ('maker','admin','active'),('checker','admin','active'),('merchant-1','merchant','active');
+	INSERT INTO wallet_merchants(user_id,status) VALUES ('merchant-1','active');
+	INSERT INTO wallet_purchases(id,merchant_user_id,reference,currency,amount_precision,precise_amount,fee_amount,merchant_net_amount,status,created_at)
+	VALUES ('purchase-1','merchant-1','purchase-ref-1','YER',2,10000,267,9733,'applied',now()-interval '2 minutes');
+	INSERT INTO wallet_purchase_refunds(id,actor_user_id,reference,currency,amount_precision,precise_amount,fee_amount,merchant_net_amount,status,created_at)
+	VALUES ('refund-1','merchant-1','refund-ref-1','YER',2,2000,53,1947,'applied',now()-interval '2 minutes');`
+	if _, err := pool.Exec(ctx, ddl); err != nil {
+		t.Fatalf("create isolated settlement schema: %v", err)
+	}
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, migrationErr := conn.Exec(ctx, sql, pgx.QueryExecModeSimpleProtocol)
+	conn.Release()
+	if migrationErr != nil {
+		t.Fatalf("apply settlement migration: %v", migrationErr)
+	}
+	var permissions, adminGrants int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM wallet_permissions WHERE permission_key LIKE 'admin.merchant_settlements.%'").Scan(&permissions); err != nil || permissions != 3 {
+		t.Fatalf("settlement permissions missing: count=%d err=%v", permissions, err)
+	}
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM wallet_role_permissions WHERE role_key='admin' AND permission_key LIKE 'admin.merchant_settlements.%'").Scan(&adminGrants); err != nil || adminGrants != 3 {
+		t.Fatalf("admin settlement grants missing: count=%d err=%v", adminGrants, err)
+	}
+	cutoff := time.Now().UTC().Add(-time.Minute)
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO wallet_merchant_settlement_batches(
+		id,merchant_user_id,currency,cutoff_at,amount_precision,gross_purchase_amount,purchase_fee_amount,merchant_net_purchase_amount,
+		gross_refund_amount,refund_fee_amount,merchant_net_refund_amount,net_amount,idempotency_key,request_fingerprint,created_by)
+		VALUES ('batch-1','merchant-1','YER',$1,2,10000,267,9733,2000,53,1947,7786,'settle-1',$2,'maker')`, cutoff, strings.Repeat("a", 64))
+	if err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("insert settlement batch: %v", err)
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO wallet_merchant_settlement_items(
+		id,batch_id,source_type,source_id,source_reference,gross_amount,fee_amount,merchant_net_amount,signed_net_amount,amount_precision,currency,source_created_at)
+		VALUES ('item-1','batch-1','purchase','purchase-1','purchase-ref-1',10000,267,9733,9733,2,'YER',(SELECT created_at FROM wallet_purchases WHERE id='purchase-1')),
+		('item-2','batch-1','refund','refund-1','refund-ref-1',2000,53,1947,-1947,2,'YER',(SELECT created_at FROM wallet_purchase_refunds WHERE id='refund-1'))`)
+	if err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("insert settlement items: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit balanced settlement batch: %v", err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE wallet_merchant_settlement_batches SET net_amount=1 WHERE id='batch-1'"); err == nil {
+		t.Fatal("settlement batch financial totals must be immutable")
+	}
+	if _, err := pool.Exec(ctx, "UPDATE wallet_merchant_settlement_items SET merchant_net_amount=1 WHERE id='item-1'"); err == nil {
+		t.Fatal("settlement item financial amounts must be immutable")
+	}
+	if _, err := pool.Exec(ctx, "UPDATE wallet_merchant_settlement_batches SET status='approved',approved_by='maker',approved_at=now() WHERE id='batch-1'"); err == nil {
+		t.Fatal("settlement maker must not approve their own batch")
+	}
+	if _, err := pool.Exec(ctx, "UPDATE wallet_merchant_settlement_batches SET status='approved',approved_by='checker',approved_at=now() WHERE id='batch-1'"); err != nil {
+		t.Fatalf("checker approval should succeed: %v", err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE wallet_merchant_settlement_batches SET status='cancelled',cancelled_at=now() WHERE id='batch-1'"); err == nil {
+		t.Fatal("approved settlement batches must not be cancelled")
+	}
+}

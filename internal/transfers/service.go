@@ -42,6 +42,7 @@ type Request struct {
 	ReferencePrefix     string
 	ParentOperationID   string
 	ApplyMerchantFee    bool
+	LimitOperation      string
 }
 
 type Transfer struct {
@@ -93,6 +94,12 @@ type Policy struct {
 	RoundingMode string
 }
 
+type LimitEnforcer interface {
+	Reserve(context.Context, string, string, string, string, string) error
+	MarkApplied(context.Context, string) error
+	Release(context.Context, string) error
+}
+
 type PolicyProvider interface {
 	ActivePolicy(context.Context, string) (Policy, error)
 }
@@ -112,6 +119,7 @@ type Service struct {
 	authorizer   Authorizer
 	policies     PolicyProvider
 	merchantFees MerchantFeePolicyProvider
+	limits       LimitEnforcer
 }
 
 func NewService(store Store, ledgerClient Ledger, authorizer Authorizer, policies PolicyProvider) *Service {
@@ -119,7 +127,11 @@ func NewService(store Store, ledgerClient Ledger, authorizer Authorizer, policie
 }
 
 func NewServiceWithMerchantFees(store Store, ledgerClient Ledger, authorizer Authorizer, policies PolicyProvider, merchantFees MerchantFeePolicyProvider) *Service {
-	return &Service{store: store, ledger: ledgerClient, authorizer: authorizer, policies: policies, merchantFees: merchantFees}
+	return NewServiceWithControls(store, ledgerClient, authorizer, policies, merchantFees, nil)
+}
+
+func NewServiceWithControls(store Store, ledgerClient Ledger, authorizer Authorizer, policies PolicyProvider, merchantFees MerchantFeePolicyProvider, limits LimitEnforcer) *Service {
+	return &Service{store: store, ledger: ledgerClient, authorizer: authorizer, policies: policies, merchantFees: merchantFees, limits: limits}
 }
 
 func (s *Service) Transfer(ctx context.Context, req Request) (Transfer, error) {
@@ -217,16 +229,37 @@ func (s *Service) Transfer(ctx context.Context, req Request) (Transfer, error) {
 	if reserved.RequestFingerprint != fingerprint {
 		return Transfer{}, ErrIdempotencyConflict
 	}
+	limitOperation := requestLimitOperation(req)
+	if created {
+		if err := s.reserveLimit(ctx, reserved, limitOperation); err != nil {
+			if updateErr := s.store.Update(ctx, reserved.ID, StatusRejected, ""); updateErr != nil {
+				return unknownTransfer(reserved), fmt.Errorf("reject transfer after limit denial: %w", updateErr)
+			}
+			reserved.Status = StatusRejected
+			return reserved, err
+		}
+	}
 	if !created {
 		switch reserved.Status {
-		case StatusPending, StatusApplied, StatusRejected:
+		case StatusPending:
+			if err := s.reserveLimit(ctx, reserved, limitOperation); err != nil {
+				return unknownTransfer(reserved), fmt.Errorf("%w: %v", ErrOutcomeUnknown, err)
+			}
+			return reserved, nil
+		case StatusApplied, StatusRejected:
 			return reserved, nil
 		case StatusInitiating:
 			txn, lookupErr := s.ledger.GetTransactionByReference(reserved.Reference)
 			if lookupErr != nil {
+				if limitErr := s.reserveLimit(ctx, reserved, limitOperation); limitErr != nil {
+					return unknownTransfer(reserved), fmt.Errorf("%w: %v", ErrOutcomeUnknown, limitErr)
+				}
 				return unknownTransfer(reserved), fmt.Errorf("%w: %v", ErrOutcomeUnknown, lookupErr)
 			}
 			if txn == nil {
+				if limitErr := s.reserveLimit(ctx, reserved, limitOperation); limitErr != nil {
+					return unknownTransfer(reserved), fmt.Errorf("%w: %v", ErrOutcomeUnknown, limitErr)
+				}
 				// The reservation exists but no ledger transaction does. Since this
 				// caller owns the transfer lock, it can safely become the creator;
 				// the original reserver will observe the durable result afterwards.
@@ -234,9 +267,15 @@ func (s *Service) Transfer(ctx context.Context, req Request) (Transfer, error) {
 				break
 			}
 			if strings.EqualFold(string(txn.Status), "INFLIGHT") {
+				if limitErr := s.reserveLimit(ctx, reserved, limitOperation); limitErr != nil {
+					return unknownTransfer(reserved), fmt.Errorf("%w: %v", ErrOutcomeUnknown, limitErr)
+				}
 				return s.commitHeldTransfer(ctx, reserved, txn)
 			}
 			if strings.EqualFold(string(txn.Status), "QUEUED") {
+				if limitErr := s.reserveLimit(ctx, reserved, limitOperation); limitErr != nil {
+					return unknownTransfer(reserved), fmt.Errorf("%w: %v", ErrOutcomeUnknown, limitErr)
+				}
 				_ = s.store.Update(ctx, reserved.ID, StatusUnknown, txn.TransactionID)
 				return unknownTransfer(reserved), ErrOutcomeUnknown
 			}
@@ -248,12 +287,21 @@ func (s *Service) Transfer(ctx context.Context, req Request) (Transfer, error) {
 			}
 			txn, lookupErr := s.ledger.GetTransactionByReference(reserved.Reference)
 			if lookupErr != nil || txn == nil {
+				if limitErr := s.reserveLimit(ctx, reserved, limitOperation); limitErr != nil {
+					return unknownTransfer(reserved), fmt.Errorf("%w: %v", ErrOutcomeUnknown, limitErr)
+				}
 				return unknownTransfer(reserved), fmt.Errorf("%w: %v", ErrOutcomeUnknown, lookupErr)
 			}
 			if strings.EqualFold(string(txn.Status), "INFLIGHT") {
+				if limitErr := s.reserveLimit(ctx, reserved, limitOperation); limitErr != nil {
+					return unknownTransfer(reserved), fmt.Errorf("%w: %v", ErrOutcomeUnknown, limitErr)
+				}
 				return s.commitHeldTransfer(ctx, reserved, txn)
 			}
 			if strings.EqualFold(string(txn.Status), "QUEUED") {
+				if limitErr := s.reserveLimit(ctx, reserved, limitOperation); limitErr != nil {
+					return unknownTransfer(reserved), fmt.Errorf("%w: %v", ErrOutcomeUnknown, limitErr)
+				}
 				_ = s.store.Update(ctx, reserved.ID, StatusUnknown, txn.TransactionID)
 				return unknownTransfer(reserved), ErrOutcomeUnknown
 			}
@@ -364,7 +412,39 @@ func (s *Service) persistLedgerResult(ctx context.Context, transfer Transfer, tx
 		return transfer, fmt.Errorf("persist ledger result: %w", err)
 	}
 	transfer.Status, transfer.BlnkTransactionID = status, txn.TransactionID
+	if s.limits != nil {
+		switch status {
+		case StatusApplied:
+			if err := s.limits.MarkApplied(ctx, transfer.ID); err != nil {
+				return transfer, fmt.Errorf("mark transaction limit reservation applied: %w", err)
+			}
+		case StatusRejected:
+			if err := s.limits.Release(ctx, transfer.ID); err != nil {
+				return transfer, fmt.Errorf("release rejected transaction limit reservation: %w", err)
+			}
+		}
+	}
 	return transfer, nil
+}
+
+func (s *Service) reserveLimit(ctx context.Context, transfer Transfer, operation string) error {
+	if s.limits == nil {
+		return nil
+	}
+	return s.limits.Reserve(ctx, transfer.ActorID, transfer.ID, operation, transfer.Amount, transfer.Currency)
+}
+
+func requestLimitOperation(req Request) string {
+	if req.LimitOperation != "" {
+		return req.LimitOperation
+	}
+	if req.ReferencePrefix == "purchase_refund_" {
+		return "merchant_refund"
+	}
+	if req.ApplyMerchantFee {
+		return "merchant_purchase"
+	}
+	return "wallet_transfer"
 }
 
 func unknownTransfer(transfer Transfer) Transfer {
@@ -396,7 +476,7 @@ func transactionMetadata(referencePrefix, operationID, parentOperationID string,
 }
 
 func fingerprint(req Request) string {
-	raw := strings.Join([]string{req.ActorID, req.SourceWalletID, req.DestinationWalletID, req.Amount.String(), req.Currency, req.Description, fmt.Sprintf("merchant_fee=%t", req.ApplyMerchantFee)}, "\x00")
+	raw := strings.Join([]string{req.ActorID, req.SourceWalletID, req.DestinationWalletID, req.Amount.String(), req.Currency, req.Description, fmt.Sprintf("merchant_fee=%t", req.ApplyMerchantFee), requestLimitOperation(req)}, "\x00")
 	if req.ReferencePrefix != "" && req.ReferencePrefix != "wallet_" {
 		raw += "\x00" + req.ReferencePrefix + "\x00" + req.ParentOperationID
 	}

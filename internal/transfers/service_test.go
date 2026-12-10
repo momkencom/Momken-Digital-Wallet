@@ -11,6 +11,7 @@ import (
 	blnkgo "github.com/blnkfinance/blnk-go"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/fees"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/ledger"
+	limitspkg "github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/limits"
 )
 
 type fakeStore struct {
@@ -511,5 +512,68 @@ func TestRefundServicePostsAtomicMultiSourceFeeReversal(t *testing.T) {
 	}
 	if post.PreciseAmount.String() != "6000" || post.MetaData["refund_fee_amount"] != "160" {
 		t.Fatalf("refund ledger request lost gross amount or fee allocation metadata: %+v", post)
+	}
+}
+
+type fakeLimitEnforcer struct {
+	reserveErr                                          error
+	reserveCalls                                        int
+	actor, operationID, operationType, amount, currency string
+	appliedCalls                                        int
+	releaseCalls                                        int
+}
+
+func (f *fakeLimitEnforcer) Reserve(_ context.Context, actor, operationID, operationType, amount, currency string) error {
+	f.reserveCalls++
+	f.actor, f.operationID, f.operationType, f.amount, f.currency = actor, operationID, operationType, amount, currency
+	return f.reserveErr
+}
+func (f *fakeLimitEnforcer) MarkApplied(context.Context, string) error { f.appliedCalls++; return nil }
+func (f *fakeLimitEnforcer) Release(context.Context, string) error     { f.releaseCalls++; return nil }
+
+func TestTransferEnforcesVelocityLimitsBeforeLedgerAndMarksApplied(t *testing.T) {
+	store := &fakeStore{}
+	ledgerClient := &fakeLedger{}
+	limits := &fakeLimitEnforcer{}
+	service := NewServiceWithControls(store, ledgerClient, fakeAuthorizer{source: "bln-a", destination: "bln-b"}, testPolicy(), nil, limits)
+	request := validRequest()
+	request.LimitOperation = "wallet_transfer"
+	got, err := service.Transfer(context.Background(), request)
+	if err != nil || got.Status != StatusApplied {
+		t.Fatalf("limited transfer failed: %+v err=%v", got, err)
+	}
+	if limits.reserveCalls != 1 || limits.actor != "actor-1" || limits.operationID != got.ID || limits.operationType != "wallet_transfer" || limits.amount != "2500" || limits.currency != "YER" {
+		t.Fatalf("wrong velocity reservation: %+v", limits)
+	}
+	if limits.appliedCalls != 1 || limits.releaseCalls != 0 {
+		t.Fatalf("applied posting must retain an applied limit reservation: %+v", limits)
+	}
+}
+
+func TestTransferRejectsExceededLimitBeforeAnyLedgerSideEffect(t *testing.T) {
+	store := &fakeStore{}
+	ledgerClient := &fakeLedger{}
+	limits := &fakeLimitEnforcer{reserveErr: limitspkg.ErrLimitExceeded}
+	service := NewServiceWithControls(store, ledgerClient, fakeAuthorizer{source: "bln-a", destination: "bln-b"}, testPolicy(), nil, limits)
+	got, err := service.Transfer(context.Background(), validRequest())
+	if !errors.Is(err, limitspkg.ErrLimitExceeded) || got.Status != StatusRejected {
+		t.Fatalf("limit violation must be rejected: %+v err=%v", got, err)
+	}
+	if ledgerClient.created != 0 || store.transfer.Status != StatusRejected {
+		t.Fatalf("limit rejection must persist without creating Blnk transaction: ledger=%d transfer=%+v", ledgerClient.created, store.transfer)
+	}
+}
+
+func TestTransferKeepsLimitReservationWhenLedgerOutcomeIsUnknown(t *testing.T) {
+	store := &fakeStore{}
+	ledgerClient := &fakeLedger{createErr: errors.New("timeout"), lookupErr: errors.New("lookup unavailable")}
+	limits := &fakeLimitEnforcer{}
+	service := NewServiceWithControls(store, ledgerClient, fakeAuthorizer{source: "bln-a", destination: "bln-b"}, testPolicy(), nil, limits)
+	got, err := service.Transfer(context.Background(), validRequest())
+	if !errors.Is(err, ErrOutcomeUnknown) || got.Status != StatusUnknown {
+		t.Fatalf("unknown ledger outcome should remain reserved: %+v err=%v", got, err)
+	}
+	if limits.reserveCalls != 1 || limits.appliedCalls != 0 || limits.releaseCalls != 0 {
+		t.Fatalf("unknown outcome must retain reservation: %+v", limits)
 	}
 }

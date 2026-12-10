@@ -11,6 +11,7 @@ import (
 
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/auth"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/transfers"
+	limitspkg "github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/limits"
 )
 
 type Executor interface {
@@ -87,7 +88,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		write(w, 400, map[string]string{"error": "valid Idempotency-Key header required"})
 		return
 	}
-	result, err := h.executor.Transfer(r.Context(), transfers.Request{ActorID: user.ID, IdempotencyKey: key, SourceWalletID: body.SourceWalletID, DestinationWalletID: body.PointNumber, Amount: amount, Currency: body.Currency, Description: body.Description, ApplyMerchantFee: true})
+	result, err := h.executor.Transfer(r.Context(), transfers.Request{ActorID: user.ID, IdempotencyKey: key, SourceWalletID: body.SourceWalletID, DestinationWalletID: body.PointNumber, Amount: amount, Currency: body.Currency, Description: body.Description, ApplyMerchantFee: true, LimitOperation: "merchant_purchase"})
 	if err != nil {
 		switch {
 		case errors.Is(err, transfers.ErrInvalidTransfer):
@@ -96,6 +97,14 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 			write(w, 403, map[string]string{"error": "wallet or merchant point access denied"})
 		case errors.Is(err, transfers.ErrIdempotencyConflict):
 			write(w, 409, map[string]string{"error": "idempotency key conflict"})
+		case errors.Is(err, limitspkg.ErrLimitExceeded):
+			write(w, 429, map[string]string{"error": "approved purchase velocity limit exceeded"})
+		case errors.Is(err, limitspkg.ErrPolicyUnavailable):
+			write(w, 503, map[string]string{"error": "no approved purchase limit policy is available"})
+		case errors.Is(err, limitspkg.ErrPolicyDisabled):
+			write(w, 422, map[string]string{"error": "merchant purchases are disabled by policy"})
+		case errors.Is(err, limitspkg.ErrReservationConflict), errors.Is(err, limitspkg.ErrReservationReleased):
+			write(w, 409, map[string]string{"error": "transaction limit reservation conflict"})
 		case errors.Is(err, transfers.ErrOutcomeUnknown):
 			write(w, 202, response(result, body.PointNumber))
 		default:

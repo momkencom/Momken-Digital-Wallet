@@ -1,0 +1,164 @@
+package settlements
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/auth"
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/wallets"
+)
+
+type Handler struct {
+	auth    *auth.Service
+	service *Service
+	checker wallets.AdminPermissionChecker
+}
+
+type createBatchBody struct {
+	MerchantUserID string    `json:"merchant_user_id"`
+	Currency       string    `json:"currency"`
+	CutoffAt       time.Time `json:"cutoff_at"`
+}
+
+func NewHandlerWithAuthorization(a *auth.Service, service *Service, checker wallets.AdminPermissionChecker) http.Handler {
+	h := &Handler{auth: a, service: service, checker: checker}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/admin/merchant-settlements", h.list)
+	mux.HandleFunc("POST /v1/admin/merchant-settlements", h.create)
+	mux.HandleFunc("GET /v1/admin/merchant-settlements/{id}", h.get)
+	mux.HandleFunc("POST /v1/admin/merchant-settlements/{id}/approve", h.approve)
+	mux.HandleFunc("POST /v1/admin/merchant-settlements/{id}/cancel", h.cancel)
+	return mux
+}
+
+func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, permission string) (auth.User, bool) {
+	return wallets.AuthorizeAdminPermission(w, r, h.auth, h.checker, permission, "merchant settlement authorization unavailable")
+}
+
+func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.authorize(w, r, "admin.merchant_settlements.read"); !ok {
+		return
+	}
+	q := r.URL.Query()
+	limit, err := parseBoundedInt(q.Get("limit"), 25, 1, 100)
+	if err != nil {
+		writeSettlementJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid pagination"})
+		return
+	}
+	offset, err := parseBoundedInt(q.Get("offset"), 0, 0, 10000)
+	if err != nil {
+		writeSettlementJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid pagination"})
+		return
+	}
+	items, err := h.service.List(r.Context(), ListFilter{MerchantUserID: q.Get("merchant_user_id"), Currency: q.Get("currency"), Status: q.Get("status"), Limit: limit, Offset: offset})
+	if err != nil {
+		writeSettlementError(w, err)
+		return
+	}
+	writeSettlementJSON(w, http.StatusOK, map[string]any{"settlements": items})
+}
+
+func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
+	actor, ok := h.authorize(w, r, "admin.merchant_settlements.manage")
+	if !ok {
+		return
+	}
+	key := r.Header.Get("Idempotency-Key")
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	var body createBatchBody
+	if decoder.Decode(&body) != nil {
+		writeSettlementJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
+		return
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		writeSettlementJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
+		return
+	}
+	batch, err := h.service.CreateBatch(r.Context(), CreateRequest{ActorID: actor.ID, MerchantUserID: body.MerchantUserID, Currency: body.Currency, CutoffAt: body.CutoffAt, IdempotencyKey: key})
+	if err != nil {
+		writeSettlementError(w, err)
+		return
+	}
+	writeSettlementJSON(w, http.StatusCreated, map[string]any{"settlement": batch})
+}
+
+func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.authorize(w, r, "admin.merchant_settlements.read"); !ok {
+		return
+	}
+	batch, items, err := h.service.GetBatch(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeSettlementError(w, err)
+		return
+	}
+	writeSettlementJSON(w, http.StatusOK, map[string]any{"settlement": batch, "items": items})
+}
+
+func (h *Handler) approve(w http.ResponseWriter, r *http.Request) {
+	actor, ok := h.authorize(w, r, "admin.merchant_settlements.approve")
+	if !ok {
+		return
+	}
+	batch, err := h.service.Approve(r.Context(), r.PathValue("id"), actor.ID)
+	if err != nil {
+		writeSettlementError(w, err)
+		return
+	}
+	writeSettlementJSON(w, http.StatusOK, map[string]any{"settlement": batch})
+}
+
+func (h *Handler) cancel(w http.ResponseWriter, r *http.Request) {
+	actor, ok := h.authorize(w, r, "admin.merchant_settlements.manage")
+	if !ok {
+		return
+	}
+	batch, err := h.service.Cancel(r.Context(), r.PathValue("id"), actor.ID)
+	if err != nil {
+		writeSettlementError(w, err)
+		return
+	}
+	writeSettlementJSON(w, http.StatusOK, map[string]any{"settlement": batch})
+}
+
+func parseBoundedInt(raw string, fallback, min, max int) (int, error) {
+	if raw == "" {
+		return fallback, nil
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil || value < min || value > max {
+		return 0, ErrInvalidRequest
+	}
+	return value, nil
+}
+
+func writeSettlementError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, ErrInvalidRequest):
+		writeSettlementJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "invalid merchant settlement request"})
+	case errors.Is(err, ErrNotFound):
+		writeSettlementJSON(w, http.StatusNotFound, map[string]string{"error": "merchant settlement not found"})
+	case errors.Is(err, ErrSelfApproval):
+		writeSettlementJSON(w, http.StatusForbidden, map[string]string{"error": "a different administrator must approve this settlement"})
+	case errors.Is(err, ErrInvalidState):
+		writeSettlementJSON(w, http.StatusConflict, map[string]string{"error": "merchant settlement is not in a mutable state"})
+	case errors.Is(err, ErrTooManySettlementItems):
+		writeSettlementJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "settlement source window exceeds the maximum item count"})
+	case errors.Is(err, ErrIdempotencyConflict), errors.Is(err, ErrNoSettlementItems), errors.Is(err, ErrNonPositiveSettlement), errors.Is(err, ErrPrecisionMismatch):
+		writeSettlementJSON(w, http.StatusConflict, map[string]string{"error": "merchant settlement could not be created from the selected postings"})
+	default:
+		writeSettlementJSON(w, http.StatusInternalServerError, map[string]string{"error": "merchant settlement operation failed"})
+	}
+}
+
+func writeSettlementJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
