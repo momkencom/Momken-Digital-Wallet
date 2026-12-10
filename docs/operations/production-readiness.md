@@ -27,13 +27,14 @@ Do not reuse the provisioning, transfer, balance-read, or synthetic-funding cred
 - [ ] Provision a separate read-only Blnk key for posted balances and statements.
 - [ ] Configure WhatsApp OTP credentials and a random secret of at least 32 bytes.
 - [ ] Approve currency policies and limits for YER, SAR, and USD.
-- [ ] Complete KYC, AML, sanctions screening, fraud monitoring, complaints, and operational escalation procedures.
+- [ ] Configure dedicated KYC encryption and identity-HMAC secrets (32+ random bytes each), provision and validate a private evidence vault, complete retention/key-rotation controls, and test KYC end-to-end. Migration 0040 is applied in development only.
+- [ ] Complete AML, sanctions screening, fraud monitoring, complaints, and operational escalation procedures.
 - [ ] Complete real-ledger reconciliation and incident/rollback rehearsals before enabling real transfers.
 - [ ] Ensure the Flutter client persists refresh tokens in platform secure storage, rotates them on 401/expiry, handles refresh-token reuse revocation, and clears both tokens on logout. The current Flutter client stores only the access token and does not yet implement refresh-token rotation.
 - [ ] Ensure the client completes phone verification where required and presents the recipient confirmation details before transfer submission.
 - [ ] Complete device/platform security review, privacy review, load testing, and production monitoring/alerting.
-- [ ] Review and apply all required migrations through 0039 to the production database in the approved maintenance/release window; migration 0034 adds bounded statement-history indexes, 0035 adds merchant purchase refunds, 0036 adds governed merchant fee policies and purchase fee allocations, 0037 adds fee-aware refund allocations, 0038 adds maker-checker merchant settlement batches, and 0039 adds versioned transaction-limit policies and velocity reservations. Verify backups, migration order, and rollback/recovery procedures.
-- [ ] Confirm purchase-refund, fee-allocation, settlement-batch, and transaction-limit immutability triggers exist; API startup fails closed if migrations 0035–0039 are incomplete. Confirm platform fee balances and approved fee policies before enabling non-zero fees. Independently approve transaction-limit policies for every enabled currency/role/operation combination before opening traffic; no approved policy intentionally blocks that operation.
+- [ ] Review and apply all required migrations through 0040 to the production database in the approved maintenance/release window; migration 0034 adds bounded statement-history indexes, 0035 adds merchant purchase refunds, 0036 adds governed merchant fee policies and purchase fee allocations, 0037 adds fee-aware refund allocations, 0038 adds maker-checker merchant settlement batches, and 0039 adds versioned transaction-limit policies and velocity reservations, and 0040 adds encrypted KYC cases, maker-checker reviews, and KYC permissions. Verify backups, migration order, and rollback/recovery procedures.
+- [ ] Confirm purchase-refund, fee-allocation, settlement-batch, transaction-limit, and KYC immutability triggers exist; API startup fails closed if migrations 0035–0040 are incomplete. Confirm platform fee balances and approved fee policies before enabling non-zero fees. Independently approve transaction-limit policies for every enabled currency/role/operation combination before opening traffic; no approved policy intentionally blocks that operation.
 
 ## Verified in development
 

@@ -20,6 +20,7 @@ var (
 	ErrMerchantApplicationNotFound = errors.New("merchant application not found")
 	ErrMerchantApplicationExists   = errors.New("merchant application already exists")
 	ErrMerchantNotActive           = errors.New("merchant account is not active")
+	ErrMerchantKYCRequired         = errors.New("verified KYC is required for merchant activation")
 	ErrMerchantPointNotFound       = errors.New("merchant point not found")
 )
 
@@ -294,6 +295,10 @@ func (h *MerchantHandler) reviewApplication(w http.ResponseWriter, r *http.Reque
 		writeWalletJSON(w, 404, map[string]string{"error": "pending merchant application not found"})
 		return
 	}
+	if errors.Is(e, ErrMerchantKYCRequired) {
+		writeWalletJSON(w, 409, map[string]string{"error": "verified identity is required before merchant activation"})
+		return
+	}
 	if e != nil {
 		writeWalletJSON(w, 500, map[string]string{"error": "merchant application could not be reviewed"})
 		return
@@ -373,6 +378,14 @@ func (s *PostgresMerchantStore) ReviewMerchantApplication(ctx context.Context, a
 		return false, e
 	}
 	if decision == "approved" {
+		var verifiedKYC bool
+		e = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM wallet_kyc_cases WHERE user_id=$1 AND status='verified' AND (document_expiry_date IS NULL OR document_expiry_date>=CURRENT_DATE))`, userID).Scan(&verifiedKYC)
+		if e != nil {
+			return false, e
+		}
+		if !verifiedKYC {
+			return false, ErrMerchantKYCRequired
+		}
 		tag, e := tx.Exec(ctx, `UPDATE wallet_users SET role='merchant',updated_at=now() WHERE id=$1 AND role='customer' AND status='active'`, userID)
 		if e != nil {
 			return false, e
@@ -387,7 +400,7 @@ func (s *PostgresMerchantStore) ReviewMerchantApplication(ctx context.Context, a
 	if _, e = tx.Exec(ctx, `UPDATE wallet_merchant_applications SET status=$2,review_reason=$3,reviewed_by=$4,reviewed_at=now() WHERE id=$1`, id, decision, reason, actor); e != nil {
 		return false, e
 	}
-	if _, e = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id,details) VALUES($1,$2,'merchant_application',$3,jsonb_build_object('decision',$4,'reason',$5))`, actor, "admin.merchant_application."+decision, id, decision, reason); e != nil {
+	if _, e = tx.Exec(ctx, `INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id,details) VALUES($1,$2,'merchant_application',$3,jsonb_build_object('decision',$4::text,'reason',$5::text))`, actor, "admin.merchant_application."+decision, id, decision, reason); e != nil {
 		return false, e
 	}
 	return true, tx.Commit(ctx)

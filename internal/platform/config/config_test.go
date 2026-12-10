@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestLoadAllowsBlnkProvisioningToRemainDisabled(t *testing.T) {
 	t.Setenv("APP_DATABASE_URL", "postgres://wallet:secret@localhost/wallet?sslmode=disable")
@@ -246,5 +249,27 @@ func TestLoadNormalizesBlnkKeysBeforeCheckingSeparation(t *testing.T) {
 	t.Setenv("BLNK_STATEMENT_READ_API_KEY", "shared-key")
 	if _, err := Load(); err == nil {
 		t.Fatal("whitespace must not bypass Blnk API key separation")
+	}
+}
+
+func TestLoadRequiresKYCSecretsTogetherAndWithMinimumLength(t *testing.T) {
+	t.Setenv("APP_DATABASE_URL", "postgres://wallet:secret@localhost/wallet?sslmode=disable")
+	t.Setenv("KYC_DATA_ENCRYPTION_KEY", strings.Repeat("e", 32))
+	t.Setenv("KYC_IDENTITY_HMAC_SECRET", "")
+	if _, err := Load(); err == nil {
+		t.Fatal("KYC encryption and HMAC secrets must be configured together")
+	}
+	t.Setenv("KYC_IDENTITY_HMAC_SECRET", "short")
+	if _, err := Load(); err == nil {
+		t.Fatal("short KYC secrets must be rejected")
+	}
+	t.Setenv("KYC_DATA_ENCRYPTION_KEY", strings.Repeat("e", 32))
+	t.Setenv("KYC_IDENTITY_HMAC_SECRET", strings.Repeat("h", 32))
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.KYCDataEncryptionKey != strings.Repeat("e", 32) || cfg.KYCIdentityHMACSecret != strings.Repeat("h", 32) {
+		t.Fatal("dedicated KYC secrets were not loaded")
 	}
 }

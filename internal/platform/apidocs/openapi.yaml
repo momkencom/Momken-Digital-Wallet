@@ -1036,6 +1036,81 @@ paths:
       summary: Retry failed delivery
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses: {"202": {description: Retry accepted}}
+  /v1/kyc/cases:
+    post:
+      tags: [KYC]
+      summary: Submit identity verification case
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KYCSubmitRequest'
+      responses:
+        '201': { description: KYC case submitted }
+        '401': { description: Authentication or phone verification required }
+        '409': { description: Active case or document conflict }
+        '422': { description: Invalid submission or missing consent }
+        '503': { description: KYC unavailable until dedicated secrets are configured }
+  /v1/kyc/cases/current:
+    get:
+      tags: [KYC]
+      summary: Get current user's KYC case
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Current KYC case }
+        '404': { description: No KYC case found }
+  /v1/admin/kyc/cases:
+    get:
+      tags: [KYC Admin]
+      summary: List KYC cases
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: query, name: status, schema: { type: string, enum: [submitted, approved_pending_checker, verified, rejected, needs_update] } }
+        - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { in: query, name: offset, schema: { type: integer, minimum: 0, maximum: 10000, default: 0 } }
+      responses:
+        '200': { description: KYC case queue }
+        '403': { description: Permission denied }
+  /v1/admin/kyc/cases/{id}:
+    get:
+      tags: [KYC Admin]
+      summary: Read KYC case for authorized reviewer
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      responses:
+        '200': { description: KYC case including decrypted profile fields }
+        '404': { description: KYC case not found }
+  /v1/admin/kyc/cases/{id}/review:
+    post:
+      tags: [KYC Admin]
+      summary: Review a KYC case or propose verification
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/KYCReviewRequest' }
+      responses:
+        '200': { description: Review recorded }
+        '403': { description: Permission denied }
+        '409': { description: Case state conflict }
+  /v1/admin/kyc/cases/{id}/approve:
+    post:
+      tags: [KYC Admin]
+      summary: Independently approve a proposed KYC verification
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      responses:
+        '200': { description: KYC case verified }
+        '403': { description: Checker must differ from reviewer }
+        '409': { description: Case state conflict }
+
 components:
   securitySchemes:
     bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
@@ -1064,3 +1139,28 @@ components:
     StatementFrom: {in: query, name: from, schema: {type: string, format: date-time}}
     StatementTo: {in: query, name: to, schema: {type: string, format: date-time}}
     StatementFormat: {in: query, name: format, schema: {type: string, enum: [json, csv], default: json}}
+
+  schemas:
+    KYCSubmitRequest:
+      type: object
+      additionalProperties: false
+      required: [legal_name, date_of_birth, document_type, issuing_country, document_number, consent_version, consented]
+      properties:
+        legal_name: { type: string, minLength: 2, maxLength: 120 }
+        date_of_birth: { type: string, format: date }
+        document_type: { type: string, enum: [national_id, passport, residence_permit] }
+        issuing_country: { type: string, pattern: '^[A-Z]{2}$' }
+        document_number: { type: string, minLength: 4, maxLength: 64, writeOnly: true }
+        document_expiry_date: { type: string, format: date }
+        consent_version: { type: string, enum: [kyc-cdd-v1] }
+        consented: { type: boolean, const: true }
+    KYCReviewRequest:
+      type: object
+      additionalProperties: false
+      required: [decision, reason_code]
+      properties:
+        decision: { type: string, enum: [verify, reject, needs_update] }
+        reason_code: { type: string }
+        risk_tier: { type: string, enum: [low, medium, high] }
+        evidence_reference: { type: string, pattern: '^vault-[A-Za-z0-9_-]{12,120}$' }
+        evidence_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }

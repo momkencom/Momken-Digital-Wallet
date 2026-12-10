@@ -40,6 +40,8 @@ type Config struct {
 	SMTPPassword                      string
 	SMTPFrom                          string
 	WebhookHMACSecret                 string
+	KYCDataEncryptionKey              string
+	KYCIdentityHMACSecret             string
 }
 
 func Load() (Config, error) {
@@ -100,6 +102,8 @@ func Load() (Config, error) {
 		BlnkSyntheticSourceBalances:    map[string]string{"YER": os.Getenv("BLNK_SYNTHETIC_SOURCE_YER"), "SAR": os.Getenv("BLNK_SYNTHETIC_SOURCE_SAR"), "USD": os.Getenv("BLNK_SYNTHETIC_SOURCE_USD")},
 		ReconciliationDeliveryEnabled:  deliveryEnabled, ReconciliationDeliveryWorkers: deliveryWorkers, ReconciliationDeliveryMaxAttempts: deliveryAttempts,
 		SMTPHost: strings.TrimSpace(os.Getenv("SMTP_HOST")), SMTPPort: smtpPort, SMTPUsername: os.Getenv("SMTP_USERNAME"), SMTPPassword: os.Getenv("SMTP_PASSWORD"), SMTPFrom: strings.TrimSpace(os.Getenv("SMTP_FROM")), WebhookHMACSecret: os.Getenv("WEBHOOK_HMAC_SECRET"),
+		KYCDataEncryptionKey: strings.TrimSpace(os.Getenv("KYC_DATA_ENCRYPTION_KEY")),
+		KYCIdentityHMACSecret: strings.TrimSpace(os.Getenv("KYC_IDENTITY_HMAC_SECRET")),
 	}
 	if cfg.ReconciliationSchedulerEnabled {
 		if cfg.ReconciliationSchedulerActorID == "" {
@@ -112,6 +116,12 @@ func Load() (Config, error) {
 	smtpAny := cfg.SMTPHost != "" || cfg.SMTPUsername != "" || cfg.SMTPPassword != "" || cfg.SMTPFrom != ""
 	if smtpAny && (cfg.SMTPHost == "" || cfg.SMTPUsername == "" || cfg.SMTPPassword == "" || cfg.SMTPFrom == "") {
 		return Config{}, fmt.Errorf("SMTP_HOST, SMTP_USERNAME, SMTP_PASSWORD, and SMTP_FROM must be configured together")
+	}
+	if (cfg.KYCDataEncryptionKey == "") != (cfg.KYCIdentityHMACSecret == "") {
+		return Config{}, fmt.Errorf("KYC_DATA_ENCRYPTION_KEY and KYC_IDENTITY_HMAC_SECRET must be configured together")
+	}
+	if cfg.KYCDataEncryptionKey != "" && (len(cfg.KYCDataEncryptionKey) < 32 || len(cfg.KYCIdentityHMACSecret) < 32) {
+		return Config{}, fmt.Errorf("KYC secrets must contain at least 32 characters")
 	}
 	if cfg.WebhookHMACSecret != "" && len(cfg.WebhookHMACSecret) < 32 {
 		return Config{}, fmt.Errorf("WEBHOOK_HMAC_SECRET must contain at least 32 characters")

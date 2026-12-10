@@ -18,6 +18,7 @@ import (
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/auth"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/currencypolicies"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/fees"
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/kyc"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/ledger"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/limits"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/paylinks"
@@ -117,6 +118,13 @@ func main() {
 	if !merchantSettlementSchemaReady {
 		log.Fatalf("merchant settlement batches require migration 0038")
 	}
+	var kycSchemaReady bool
+	if err := db.QueryRow(ctx, "SELECT to_regclass('wallet_kyc_cases') IS NOT NULL AND to_regclass('wallet_kyc_reviews') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_kyc_cases') AND tgname='wallet_kyc_case_guard_trigger' AND NOT tgisinternal) AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_kyc_reviews') AND tgname='wallet_kyc_review_immutable_trigger' AND NOT tgisinternal)").Scan(&kycSchemaReady); err != nil {
+		log.Fatalf("validate KYC schema (apply migration 0040): %v", err)
+	}
+	if !kycSchemaReady {
+		log.Fatalf("KYC module requires migration 0040")
+	}
 	cache := redis.NewClient(&redis.Options{Addr: cfg.RedisAddress, Password: cfg.RedisPassword, DB: cfg.RedisDB})
 	defer cache.Close()
 
@@ -172,6 +180,9 @@ func main() {
 	mux.Handle("/openapi.yaml", docsHandler)
 	mux.Handle("/health/", httpserver.NewHealthHandler(db, cache))
 	merchantHandler := wallets.NewMerchantHandler(authService, wallets.NewPostgresMerchantStore(db))
+	kycService := kyc.NewService(kyc.NewPostgresStore(db), cfg.KYCDataEncryptionKey, cfg.KYCIdentityHMACSecret)
+	mux.Handle("/v1/kyc/", kyc.NewHandler(authService, kycService, walletStore))
+	mux.Handle("/v1/admin/kyc/", kyc.NewHandler(authService, kycService, walletStore))
 	mux.Handle("/v1/merchant/", merchantHandler)
 	mux.Handle("/v1/admin/merchant-applications", merchantHandler)
 	mux.Handle("/v1/admin/merchant-applications/", merchantHandler)
