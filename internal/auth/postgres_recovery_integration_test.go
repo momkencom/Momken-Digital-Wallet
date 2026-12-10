@@ -191,3 +191,98 @@ func TestPostgresSessionSecurityDeviceDetectionAndRevokeOthers(t *testing.T) {
 		t.Fatalf("expected one session-revocation audit event, got %d", auditCount)
 	}
 }
+
+func TestPostgresRefreshRotationAndReplayRevokeEntireFamily(t *testing.T) {
+	dsn := os.Getenv("MOMKEN_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set MOMKEN_TEST_DATABASE_URL to run PostgreSQL auth integration tests")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	admin, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect to isolated database: %v", err)
+	}
+	schema := fmt.Sprintf("wallet_auth_refresh_%d", time.Now().UnixNano())
+	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); err != nil {
+		_ = admin.Close(context.Background())
+		t.Fatal(err)
+	}
+	defer func() {
+		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		_, _ = admin.Exec(cleanup, "DROP SCHEMA "+pgx.Identifier{schema}.Sanitize()+" CASCADE")
+		_ = admin.Close(cleanup)
+	}()
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.MaxConns = 4
+	cfg.ConnConfig.RuntimeParams["search_path"] = schema
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	ddl := `CREATE TABLE wallet_users (
+		id TEXT PRIMARY KEY,email TEXT,password_hash TEXT NOT NULL,role TEXT NOT NULL,status TEXT NOT NULL,
+		created_at TIMESTAMPTZ NOT NULL,account_number TEXT,phone_e164 TEXT,phone_verified_at TIMESTAMPTZ,
+		display_name TEXT,alternate_number TEXT
+	);
+	CREATE TABLE wallet_auth_sessions (
+		token_hash CHAR(64) PRIMARY KEY,user_id TEXT NOT NULL,expires_at TIMESTAMPTZ NOT NULL,
+		refresh_token_hash CHAR(64),refresh_expires_at TIMESTAMPTZ,family_id CHAR(64),revoked_at TIMESTAMPTZ,
+		replaced_by_token_hash CHAR(64),user_agent TEXT,ip_address INET
+	);
+	CREATE TABLE wallet_security_audit (
+		actor_user_id TEXT,action TEXT NOT NULL,target_type TEXT NOT NULL,target_id TEXT NOT NULL
+	);`
+	if _, err := pool.Exec(ctx, ddl); err != nil {
+		t.Fatalf("create isolated refresh tables: %v", err)
+	}
+	now := time.Now().UTC()
+	if _, err := pool.Exec(ctx, `INSERT INTO wallet_users(id,password_hash,role,status,created_at,account_number,display_name) VALUES('refresh-user','test-hash','customer','active',$1,'100000000001','Integration User')`, now); err != nil {
+		t.Fatal(err)
+	}
+	const oldRefresh = "original-refresh-token-for-postgres-integration"
+	oldRefreshHash := hashToken(oldRefresh)
+	family := strings.Repeat("a", 64)
+	if _, err := pool.Exec(ctx, `INSERT INTO wallet_auth_sessions(token_hash,user_id,expires_at,refresh_token_hash,refresh_expires_at,family_id)
+		VALUES($1,'refresh-user',$2,$3,$4,$5)`, strings.Repeat("b", 64), now.Add(time.Hour), oldRefreshHash, now.Add(24*time.Hour), family); err != nil {
+		t.Fatal(err)
+	}
+	service := NewService(NewPostgresStore(pool), testClock{now: now})
+	rotated, err := service.Refresh(ctx, oldRefresh)
+	if err != nil {
+		t.Fatalf("first refresh must rotate credentials: %v", err)
+	}
+	if rotated.Token == "" || rotated.RefreshToken == "" || rotated.RefreshToken == oldRefresh {
+		t.Fatal("rotation must return fresh access and refresh tokens")
+	}
+	var oldRevoked *time.Time
+	var replacedBy string
+	if err := pool.QueryRow(ctx, `SELECT revoked_at,replaced_by_token_hash FROM wallet_auth_sessions WHERE refresh_token_hash=$1`, oldRefreshHash).Scan(&oldRevoked, &replacedBy); err != nil {
+		t.Fatal(err)
+	}
+	if oldRevoked == nil || replacedBy != hashToken(rotated.Token) {
+		t.Fatalf("old session must be revoked and linked to replacement: revoked=%v replaced=%q", oldRevoked, replacedBy)
+	}
+	if _, err := service.Refresh(ctx, oldRefresh); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("replayed refresh token must be rejected, got %v", err)
+	}
+	var newRevoked *time.Time
+	if err := pool.QueryRow(ctx, `SELECT revoked_at FROM wallet_auth_sessions WHERE refresh_token_hash=$1`, hashToken(rotated.RefreshToken)).Scan(&newRevoked); err != nil {
+		t.Fatal(err)
+	}
+	if newRevoked == nil {
+		t.Fatal("replay detection must revoke the newly rotated session in the same family")
+	}
+	var replayAudit int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM wallet_security_audit WHERE action='auth.refresh_reuse_detected' AND actor_user_id='refresh-user'`).Scan(&replayAudit); err != nil {
+		t.Fatal(err)
+	}
+	if replayAudit != 1 {
+		t.Fatalf("expected one refresh replay audit event, got %d", replayAudit)
+	}
+}
