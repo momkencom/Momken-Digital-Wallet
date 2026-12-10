@@ -113,6 +113,10 @@ func TestOpenAPIAuthenticationSecurityMatchesAuthEndpointPolicy(t *testing.T) {
 		}
 	}
 	public := map[string][]string{
+		"/health/live":                        {"get"},
+		"/health/ready":                       {"get"},
+		"/pay/{id}":                           {"get"},
+		"/v1/paylinks/{id}":                   {"get"},
 		"/v1/auth/register":                   {"post"},
 		"/v1/auth/login":                      {"post"},
 		"/v1/auth/refresh":                    {"post"},
@@ -127,6 +131,23 @@ func TestOpenAPIAuthenticationSecurityMatchesAuthEndpointPolicy(t *testing.T) {
 			op, ok := document.Paths[path][method]
 			if !ok || op.Security == nil || len(op.Security) != 0 {
 				t.Errorf("%s %s must explicitly be public", method, path)
+			}
+		}
+	}
+	for path, operations := range document.Paths {
+		for method, op := range operations {
+			if op.Security == nil || len(op.Security) != 0 {
+				continue
+			}
+			allowed := false
+			for _, expectedMethod := range public[path] {
+				if method == expectedMethod {
+					allowed = true
+					break
+				}
+			}
+			if !allowed {
+				t.Errorf("unexpected public operation %s %s; protected API operations must inherit bearerAuth", method, path)
 			}
 		}
 	}

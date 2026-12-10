@@ -31,7 +31,7 @@ PATH_VALUES = {
 METHODS = {"get", "post", "put", "patch", "delete", "head"}
 
 
-def request_status(url: str, method: str, token: str | None, timeout: float) -> int:
+def request_status(url: str, method: str, token: str | None, timeout: float, client_ip: str | None) -> int:
     headers = {
         "Accept": "application/json",
         "Content-Type": "application/json",
@@ -39,6 +39,8 @@ def request_status(url: str, method: str, token: str | None, timeout: float) -> 
     }
     if token is not None:
         headers["Authorization"] = f"Bearer {token}"
+    if client_ip:
+        headers["X-Real-IP"] = client_ip
     request = urllib.request.Request(url, data=None, method=method.upper(), headers=headers)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -52,6 +54,7 @@ def main() -> int:
     parser.add_argument("--base-url", required=True, help="API origin, e.g. https://dev.wallet.momken.com")
     parser.add_argument("--openapi", default="internal/platform/apidocs/openapi.yaml", help="OpenAPI YAML path")
     parser.add_argument("--timeout", type=float, default=8.0)
+    parser.add_argument("--client-ip", help="Optional X-Real-IP for loopback-only direct API tests")
     args = parser.parse_args()
     base_url = args.base_url.rstrip("/")
 
@@ -74,14 +77,14 @@ def main() -> int:
     public_count = 0
     for method, path, protected in operations:
         url = base_url + path
-        missing_status = request_status(url, method, None, args.timeout)
+        missing_status = request_status(url, method, None, args.timeout, args.client_ip)
         if protected:
             protected_count += 1
             if missing_status == 429:
                 throttled.append(f"missing bearer: {method} {path}")
             elif missing_status not in (401, 403):
                 missing_failures.append(f"missing bearer: {method} {path} -> {missing_status}")
-            invalid_status = request_status(url, method, "invalid-auth-audit-token", args.timeout)
+            invalid_status = request_status(url, method, "invalid-auth-audit-token", args.timeout, args.client_ip)
             if invalid_status == 429:
                 throttled.append(f"invalid bearer: {method} {path}")
             elif invalid_status not in (401, 403):
