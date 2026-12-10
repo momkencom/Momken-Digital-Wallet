@@ -25,7 +25,7 @@ Both endpoints are GET-only and read directly from the application PostgreSQL da
 - `GET /v1/admin/wallets/{wallet_id}/statement`
 - Requires an active administrator session.
 - Reads the selected wallet without impersonating its owner; the customer statement route remains owner-scoped.
-- Returns the authoritative current balance from Blnk plus applied wallet-filtered transactions when the dedicated statement-read key is configured; otherwise it uses application posting records for transfers, merchant purchases, and synthetic funding. The direct Blnk feed resolves counterparty labels from wallet metadata and omits internal Blnk IDs.
+- Returns the authoritative current balance from Blnk plus applied wallet-filtered transactions when the dedicated statement-read key is configured; otherwise it uses application posting records for transfers, merchant purchases, synthetic funding, and merchant purchase refunds. The direct Blnk feed resolves counterparty labels from wallet metadata and omits internal Blnk IDs.
 - Returns HTTP 503 when the ledger integration is not configured; it does not fall back to an application-only balance.
 - The internal Blnk balance identifier is never included in the response.
 

@@ -131,9 +131,40 @@ paths:
         "202": {description: Outcome pending reconciliation}
         "400": {description: Invalid request or no approved currency policy}
         "403": {description: Wallet or merchant point unavailable}
-        "409": {description: Idempotency key reused with different request}
+        "409": {description: Idempotency key conflict or original purchase precision mismatch}
         "422": {description: Purchase rejected by ledger}
         "503": {description: Payment ledger is not configured}
+  /v1/merchant/purchases/{id}/refund:
+    post:
+      tags: [Purchases]
+      summary: Refund an applied merchant purchase
+      description: Merchant-only, phone-verified, idempotent partial or full refund. The original purchase and merchant wallet are verified server-side. Cumulative reservations include initiating, pending, applied, and unknown refunds; ambiguous outcomes require reconciliation before more funds can be refunded.
+      parameters:
+        - {$ref: "#/components/parameters/GenericID"}
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 128}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [source_wallet_id, amount, currency]
+              properties:
+                source_wallet_id: {type: string, maxLength: 128, description: Merchant wallet that funded the original purchase}
+                amount: {type: string, pattern: "^[1-9][0-9]{0,77}$", description: Positive integer in currency minor units}
+                currency: {type: string, enum: [YER, SAR, USD]}
+      responses:
+        "201": {description: Refund applied}
+        "202": {description: Outcome ambiguous; reconciliation required}
+        "400": {description: Invalid request or currency policy}
+        "401": {description: Authentication or phone verification required}
+        "403": {description: Merchant does not own the purchase or source wallet}
+        "409": {description: Idempotency key reused with different request}
+        "422": {description: Refund exceeds remaining purchase amount or ledger rejected it}
+        "503": {description: Refund ledger is not configured}
   /v1/merchant/application:
     post:
       tags: [Merchants]
@@ -738,6 +769,18 @@ paths:
       summary: Reconcile a merchant purchase against the ledger
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses: {"200": {description: Purchase reconciliation result}}
+  /v1/admin/purchase-refunds/reconciliation:
+    get:
+      tags: [Reconciliation]
+      summary: List pending merchant purchase refund reconciliation records
+      parameters: [{$ref: "#/components/parameters/PageLimit"}]
+      responses: {"200": {description: Purchase refund reconciliation page}}
+  /v1/admin/purchase-refunds/reconciliation/{id}:
+    post:
+      tags: [Reconciliation]
+      summary: Reconcile a merchant purchase refund against the ledger
+      parameters: [{$ref: "#/components/parameters/GenericID"}]
+      responses: {"200": {description: Purchase refund reconciliation result}}
   /v1/admin/reconciliation/preview:
     get:
       tags: [Reconciliation]

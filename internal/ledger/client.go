@@ -324,8 +324,12 @@ func (c *Client) listAppliedBalanceSide(balanceID, field string, target int, fro
 				txn.Precision <= 0 || strings.TrimSpace(txn.Currency) == "" || txn.CreatedAt.IsZero() {
 				return nil, 0, fmt.Errorf("Blnk wallet transaction %d is missing required applied ledger fields", i)
 			}
+			reference := strings.TrimSuffix(txn.Reference, "_commit")
+			if reference == "" {
+				return nil, 0, fmt.Errorf("Blnk wallet transaction %d has an invalid reference", i)
+			}
 			items = append(items, TransactionSnapshot{
-				Reference: txn.Reference, PreciseAmount: txn.PreciseAmount.String(), Precision: int(txn.Precision),
+				Reference: reference, PreciseAmount: txn.PreciseAmount.String(), Precision: int(txn.Precision),
 				Currency: txn.Currency, Source: txn.Source, Destination: txn.Destination,
 				Description: txn.Description, Status: string(txn.Status), CreatedAt: txn.CreatedAt,
 			})

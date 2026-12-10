@@ -114,6 +114,26 @@ func (s *PostgresStore) ListEntries(ctx context.Context, actor, wallet string, l
 		FROM wallet_synthetic_fundings f
 		JOIN wallets w ON w.id=f.wallet_id AND w.owner_user_id=$1
 		WHERE f.actor_user_id=$1 AND f.wallet_id=$2 AND f.status='applied'
+		UNION ALL
+		SELECT r.id,'credit'::text,r.precise_amount::text,r.amount_precision::int,r.currency,r.description,
+			COALESCE(NULLIF(m.business_name,''),NULLIF(u.display_name,''),'Merchant'),
+			CASE WHEN length(u.account_number)>=4 THEN '••••••••' || right(u.account_number,4) ELSE '' END,
+			r.status,r.created_at
+		FROM wallet_purchase_refunds r
+		JOIN wallets cw ON cw.id=r.destination_wallet_id AND cw.owner_user_id=$1
+		JOIN wallet_users u ON u.id=r.actor_user_id
+		LEFT JOIN wallet_merchants m ON m.user_id=r.actor_user_id
+		WHERE r.destination_wallet_id=$2 AND r.status='applied'
+		UNION ALL
+		SELECT r.id,'debit'::text,r.precise_amount::text,r.amount_precision::int,r.currency,r.description,
+			COALESCE(NULLIF(u.display_name,''),'Momken customer'),
+			CASE WHEN length(u.account_number)>=4 THEN '••••••••' || right(u.account_number,4) ELSE '' END,
+			r.status,r.created_at
+		FROM wallet_purchase_refunds r
+		JOIN wallets mw ON mw.id=r.source_wallet_id AND mw.owner_user_id=$1
+		JOIN wallets cw ON cw.id=r.destination_wallet_id
+		JOIN wallet_users u ON u.id=cw.owner_user_id
+		WHERE r.actor_user_id=$1 AND r.source_wallet_id=$2 AND r.status='applied'
 	) movements
 	WHERE ($3::timestamptz IS NULL OR created_at >= $3)
 	  AND ($4::timestamptz IS NULL OR created_at <= $4)
@@ -174,6 +194,12 @@ func (s *PostgresStore) ListAdminEntries(ctx context.Context, wallet string, lim
 		SELECT f.id,'credit'::text,f.precise_amount::text,f.amount_precision::int,f.currency,
 			'Synthetic funding'::text,f.status,f.created_at
 		FROM wallet_synthetic_fundings f WHERE f.wallet_id=$1 AND f.status='applied'
+		UNION ALL
+		SELECT r.id,'debit'::text,r.precise_amount::text,r.amount_precision::int,r.currency,r.description,r.status,r.created_at
+		FROM wallet_purchase_refunds r WHERE r.source_wallet_id=$1 AND r.status='applied'
+		UNION ALL
+		SELECT r.id,'credit'::text,r.precise_amount::text,r.amount_precision::int,r.currency,r.description,r.status,r.created_at
+		FROM wallet_purchase_refunds r WHERE r.destination_wallet_id=$1 AND r.status='applied'
 	) movements
 	WHERE ($2::timestamptz IS NULL OR created_at >= $2)
 	  AND ($3::timestamptz IS NULL OR created_at <= $3)

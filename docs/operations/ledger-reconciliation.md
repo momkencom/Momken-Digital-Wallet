@@ -7,7 +7,7 @@ mismatches (integer amount, precision, currency, source, destination, and status
 
 ## Current extract coverage update (2026-12-10)
 
-The current implementation reads every transaction returned by the bounded Blnk pagination scan; it no longer filters the ledger side to `wallet_` and `synthetic_` reference prefixes. The application-side extract now includes `wallet_transfers`, `wallet_synthetic_fundings`, and `wallet_purchases`. Blnk transactions from other posting classes are retained and can surface as `missing_application_record` findings rather than being silently discarded. This is a diagnostic signal only: those application posting sources are not yet normalized into the application extract, so the preview and persisted runs remain explicitly incomplete and must not be used for financial close. The application extract remains bounded to the newest 5,000 rows, and the Blnk extract remains bounded to 100 rows per page and 50 pages.
+The current implementation reads every transaction returned by the bounded Blnk pagination scan; it no longer filters the ledger side to `wallet_` and `synthetic_` reference prefixes. The application-side extract now includes `wallet_transfers`, `wallet_synthetic_fundings`, `wallet_purchases`, and `wallet_purchase_refunds`. Blnk `_commit` child records are normalized to their original operation reference and supersede matching inflight parent records in the ledger extract. Blnk transactions from other posting classes are retained and can surface as `missing_application_record` findings rather than being silently discarded. This is a diagnostic signal only: those application posting sources are not yet normalized into the application extract, so the preview and persisted runs remain explicitly incomplete and must not be used for financial close. The application extract remains bounded to the newest 5,000 rows, and the Blnk extract remains bounded to 100 rows per page and 50 pages.
 
 ## Safety and completeness requirements
 
@@ -186,3 +186,16 @@ Admin-only operational endpoints now include:
 Manual retry intentionally does not reset the attempt counter or rewrite attempt history. Only `failed` items can be expedited; `dead_letter` items are not manually reactivated in this phase because doing so safely requires an explicit retry-generation model while preserving the unique immutable `(delivery_id, attempt_number)` history. The worker still enforces the configured maximum attempts. Provider message IDs and stable error codes are exposed in attempt records; credentials, recipient addresses, and message bodies are not included in the attempts response. All endpoints require an authenticated admin and return no-store responses.
 
 No database migration is required. No services were restarted and no notification delivery was triggered by this change.
+
+## Phase 13J — merchant purchase refunds and reconciliation
+
+Merchant refunds are represented as separate, purchase-linked financial operations; the original purchase is never edited or deleted.
+
+- `POST /v1/merchant/purchases/{id}/refund` is restricted to an active, phone-verified merchant. The merchant supplies its own source wallet, an exact positive minor-unit amount, currency, and `Idempotency-Key`; the purchase ID comes from the route.
+- The authorizer verifies that the merchant owns the original applied purchase, the source wallet is the original merchant destination balance, and the customer destination wallet is the original purchase source. Both wallets must be active, ready, and in the original currency.
+- Refund amounts use the original purchase precision and currency-policy version. A precision change between purchase and refund fails closed. Partial refunds are allowed, but the sum of initiating, pending, applied, and unknown refunds is reserved against the original purchase amount under a row lock. Rejected refunds release their reservation.
+- Refunds reuse the tested transfer hold/commit lifecycle with the `purchase_refund_` reference namespace and Blnk metadata linking both refund and original purchase. Timeout/ambiguous outcomes remain `unknown`; the service does not create a new financial operation on retry.
+- `GET /v1/admin/purchase-refunds/reconciliation` lists pending refund records; `POST /v1/admin/purchase-refunds/reconciliation/{id}` reconciles one refund against Blnk. The application reconciliation extract now includes `wallet_purchase_refunds`; customer and merchant statement history includes applied refunds.
+- Migration `0035_merchant_purchase_refunds.sql` creates the refund ledger-of-record table and indexes. API startup fails closed until migration 0035 is present. It has not been applied by this implementation phase.
+
+This feature does not reverse fees, perform FX refunds, or support refunds to a different customer wallet. It does not establish settlement finality or replace a financial close. No production migration, service restart, deployment, or live-money operation was performed.

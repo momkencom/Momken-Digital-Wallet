@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func TestPostgresStatementHistoryIncludesTransfersPurchasesAndSyntheticFunding(t *testing.T) {
+func TestPostgresStatementHistoryIncludesTransfersPurchasesFundingAndRefunds(t *testing.T) {
 	dsn := os.Getenv("MOMKEN_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("set MOMKEN_TEST_DATABASE_URL to run PostgreSQL statement integration tests")
@@ -52,12 +52,17 @@ func TestPostgresStatementHistoryIncludesTransfersPurchasesAndSyntheticFunding(t
 	CREATE TABLE wallet_transfers(id TEXT, actor_id TEXT, source_wallet_id TEXT, destination_wallet_id TEXT, precise_amount NUMERIC, amount_precision BIGINT, currency TEXT, description TEXT, status TEXT, created_at TIMESTAMPTZ);
 	CREATE TABLE wallet_merchants(user_id TEXT, business_name TEXT);
 	CREATE TABLE wallet_purchases(id TEXT, actor_user_id TEXT, merchant_user_id TEXT, source_wallet_id TEXT, destination_balance_id TEXT, precise_amount NUMERIC, amount_precision BIGINT, currency TEXT, description TEXT, status TEXT, created_at TIMESTAMPTZ);
-	CREATE TABLE wallet_synthetic_fundings(id TEXT, actor_user_id TEXT, wallet_id TEXT, precise_amount NUMERIC, amount_precision BIGINT, currency TEXT, status TEXT, created_at TIMESTAMPTZ);`
+	CREATE TABLE wallet_synthetic_fundings(id TEXT, actor_user_id TEXT, wallet_id TEXT, precise_amount NUMERIC, amount_precision BIGINT, currency TEXT, status TEXT, created_at TIMESTAMPTZ);
+	CREATE TABLE wallet_purchase_refunds(id TEXT, actor_user_id TEXT, purchase_id TEXT, source_wallet_id TEXT, destination_wallet_id TEXT, source_balance_id TEXT, destination_balance_id TEXT, precise_amount NUMERIC, amount_precision BIGINT, currency TEXT, description TEXT, status TEXT, created_at TIMESTAMPTZ);`
 	if _, err := pool.Exec(ctx, ddl); err != nil {
 		t.Fatalf("create isolated statement schema: %v", err)
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	_, err = pool.Exec(ctx, `
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatalf("acquire isolated statement connection: %v", err)
+	}
+	_, err = conn.Exec(ctx, `
 		INSERT INTO wallet_users(id,display_name,account_number,role) VALUES
 			('customer-1','Buyer One','123456789','customer'),
 			('customer-2','Peer Two','987654321','customer'),
@@ -73,7 +78,10 @@ func TestPostgresStatementHistoryIncludesTransfersPurchasesAndSyntheticFunding(t
 			VALUES ('purchase-1','customer-1','merchant-1','wallet-1','bln-merchant-1',2500,2,'YER','Coffee purchase','applied',$1);
 		INSERT INTO wallet_synthetic_fundings(id,actor_user_id,wallet_id,precise_amount,amount_precision,currency,status,created_at)
 			VALUES ('funding-1','customer-1','wallet-1',5000,2,'YER','applied',$1);
-	`, now)
+		INSERT INTO wallet_purchase_refunds(id,actor_user_id,purchase_id,source_wallet_id,destination_wallet_id,source_balance_id,destination_balance_id,precise_amount,amount_precision,currency,description,status,created_at)
+			VALUES ('refund-1','merchant-1','purchase-1','wallet-merchant','wallet-1','bln-merchant-1','bln-customer-1',500,2,'YER','Coffee refund','applied',$1);
+	`, pgx.QueryExecModeSimpleProtocol, now)
+	conn.Release()
 	if err != nil {
 		t.Fatalf("seed statement records: %v", err)
 	}
@@ -96,7 +104,7 @@ func TestPostgresStatementHistoryIncludesTransfersPurchasesAndSyntheticFunding(t
 	if err != nil {
 		t.Fatalf("list customer statement: %v", err)
 	}
-	if len(customerEntries) != 3 {
+	if len(customerEntries) != 4 {
 		t.Fatalf("expected transfer, purchase, and funding, got %#v", customerEntries)
 	}
 	seen := map[string]Entry{}
@@ -112,20 +120,31 @@ func TestPostgresStatementHistoryIncludesTransfersPurchasesAndSyntheticFunding(t
 	if seen["funding-1"].Direction != "credit" || seen["funding-1"].CounterpartyName != "Momken funding" {
 		t.Fatalf("synthetic funding history is incorrect: %#v", seen["funding-1"])
 	}
+	if seen["refund-1"].Direction != "credit" || seen["refund-1"].CounterpartyName != "Coffee House" {
+		t.Fatalf("purchase refund history is incorrect: %#v", seen["refund-1"])
+	}
 
 	merchantEntries, err := store.ListEntries(ctx, "merchant-1", "wallet-merchant", 20, 0, time.Time{}, time.Time{})
 	if err != nil {
 		t.Fatalf("list merchant statement: %v", err)
 	}
-	if len(merchantEntries) != 1 || merchantEntries[0].ID != "purchase-1" || merchantEntries[0].Direction != "credit" || merchantEntries[0].CounterpartyName != "Buyer One" {
-		t.Fatalf("merchant statement must include purchase credit and payer identity: %#v", merchantEntries)
+	if len(merchantEntries) != 2 {
+		t.Fatalf("merchant statement must include purchase credit and refund debit: %#v", merchantEntries)
+	}
+	merchantSeen := map[string]Entry{}
+	for _, entry := range merchantEntries {
+		merchantSeen[entry.ID] = entry
+	}
+	if merchantSeen["purchase-1"].Direction != "credit" || merchantSeen["purchase-1"].CounterpartyName != "Buyer One" ||
+		merchantSeen["refund-1"].Direction != "debit" || merchantSeen["refund-1"].CounterpartyName != "Buyer One" {
+		t.Fatalf("merchant statement must include purchase credit and payer/refund details: %#v", merchantSeen)
 	}
 
 	adminEntries, err := store.ListAdminEntries(ctx, "wallet-1", 20, 0, time.Time{}, time.Time{})
 	if err != nil {
 		t.Fatalf("list admin statement: %v", err)
 	}
-	if len(adminEntries) != 3 {
+	if len(adminEntries) != 4 {
 		t.Fatalf("admin statement must include all supported posting types, got %#v", adminEntries)
 	}
 }

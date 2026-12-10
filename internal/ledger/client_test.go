@@ -317,7 +317,7 @@ func TestListTransactionsForBalanceUsesAppliedSourceAndDestinationFilters(t *tes
 			return
 		}
 		if body.Filters[0].Field == "destination" {
-			_, _ = w.Write([]byte("{\"data\":[{\"transaction_id\":\"txn_private_2\",\"reference\":\"wallet_ref_credit\",\"precise_amount\":900,\"precision\":100,\"currency\":\"YER\",\"source\":\"bln_other\",\"destination\":\"bln_wallet_1\",\"status\":\"APPLIED\",\"description\":\"Wallet credit\",\"created_at\":\"2026-12-10T05:00:00Z\"}],\"total_count\":1}"))
+			_, _ = w.Write([]byte("{\"data\":[{\"transaction_id\":\"txn_private_2\",\"reference\":\"wallet_ref_credit_commit\",\"precise_amount\":900,\"precision\":100,\"currency\":\"YER\",\"source\":\"bln_other\",\"destination\":\"bln_wallet_1\",\"status\":\"APPLIED\",\"description\":\"Wallet credit\",\"created_at\":\"2026-12-10T05:00:00Z\"}],\"total_count\":1}"))
 			return
 		}
 		t.Fatalf("unexpected filter field %q", body.Filters[0].Field)

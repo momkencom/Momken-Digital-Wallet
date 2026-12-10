@@ -173,3 +173,160 @@ func TestPurchaseReturnsUnavailableWhenLedgerExecutorIsNotConfigured(t *testing.
 		t.Fatalf("missing ledger executor must fail closed with 503, got %d", res.Code)
 	}
 }
+
+func TestMerchantRefundRequiresMerchantAndPassesPurchaseScopedCommand(t *testing.T) {
+	store := &testAuthStore{}
+	a := auth.NewService(store, nil)
+	login, err := a.Register(context.Background(), "merchant-refund@example.com", "long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifiedAt := time.Now().UTC()
+	store.user.Role = "merchant"
+	store.user.PhoneVerifiedAt = &verifiedAt
+	exec := &fakeExecutor{result: transfers.Transfer{ID: "refund-1", Amount: "2500", Currency: "YER", Status: transfers.StatusApplied, CreatedAt: verifiedAt}}
+	h := NewRefundHandler(a, exec)
+	req := httptest.NewRequest(http.MethodPost, "/v1/merchant/purchases/purchase-1/refund", strings.NewReader(`{"source_wallet_id":"merchant-wallet","amount":"2500","currency":"YER"}`))
+	req.Header.Set("Authorization", "Bearer "+login.Token)
+	req.Header.Set("Idempotency-Key", "refund-request-1")
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("expected applied refund, got %d %s", res.Code, res.Body.String())
+	}
+	if exec.calls != 1 || exec.request.ActorID != login.User.ID || exec.request.SourceWalletID != "merchant-wallet" ||
+		exec.request.DestinationWalletID != "purchase-1" || exec.request.ReferencePrefix != "purchase_refund_" || exec.request.ParentOperationID != "purchase-1" ||
+		exec.request.IdempotencyKey != "refund-request-1" {
+		t.Fatalf("refund command is not scoped to the authenticated merchant and purchase: %+v", exec.request)
+	}
+	if got := res.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("refund response must not be cached, got %q", got)
+	}
+	for _, secret := range []string{"source_balance_id", "destination_balance_id", "reference", "blnk_transaction_id", "merchant-wallet"} {
+		if strings.Contains(res.Body.String(), secret) {
+			t.Fatalf("refund response leaked %q: %s", secret, res.Body.String())
+		}
+	}
+}
+
+func TestMerchantRefundRejectsCustomerAndUnverifiedMerchant(t *testing.T) {
+	store := &testAuthStore{}
+	a := auth.NewService(store, nil)
+	login, err := a.Register(context.Background(), "customer-refund@example.com", "long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec := &fakeExecutor{}
+	h := NewRefundHandler(a, exec)
+	req := httptest.NewRequest(http.MethodPost, "/v1/merchant/purchases/purchase-1/refund", strings.NewReader(`{"source_wallet_id":"merchant-wallet","amount":"2500","currency":"YER"}`))
+	req.Header.Set("Authorization", "Bearer "+login.Token)
+	req.Header.Set("Idempotency-Key", "refund-request-2")
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusForbidden || exec.calls != 0 {
+		t.Fatalf("customer must not initiate merchant refund: status=%d calls=%d", res.Code, exec.calls)
+	}
+
+	store.user.Role = "merchant"
+	store.user.PhoneVerifiedAt = nil
+	req = httptest.NewRequest(http.MethodPost, "/v1/merchant/purchases/purchase-1/refund", strings.NewReader(`{"source_wallet_id":"merchant-wallet","amount":"2500","currency":"YER"}`))
+	req.Header.Set("Authorization", "Bearer "+login.Token)
+	req.Header.Set("Idempotency-Key", "refund-request-3")
+	res = httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusUnauthorized || exec.calls != 0 {
+		t.Fatalf("unverified merchant must not initiate refund: status=%d calls=%d", res.Code, exec.calls)
+	}
+}
+
+func TestMerchantRefundRequiresIdempotencyAndPositiveMinorUnitAmount(t *testing.T) {
+	store := &testAuthStore{}
+	a := auth.NewService(store, nil)
+	login, err := a.Register(context.Background(), "merchant-refund-validation@example.com", "long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifiedAt := time.Now().UTC()
+	store.user.Role = "merchant"
+	store.user.PhoneVerifiedAt = &verifiedAt
+	exec := &fakeExecutor{}
+	h := NewRefundHandler(a, exec)
+	for _, tc := range []struct {
+		body string
+		key  string
+	}{
+		{`{"source_wallet_id":"merchant-wallet","amount":"0","currency":"YER"}`, "refund-0"},
+		{`{"source_wallet_id":"merchant-wallet","amount":"1.0","currency":"YER"}`, "refund-decimal"},
+		{`{"source_wallet_id":"merchant-wallet","amount":"100","currency":"EUR"}`, "refund-currency"},
+		{`{"source_wallet_id":"merchant-wallet","amount":"100","currency":"YER"}`, ""},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/v1/merchant/purchases/purchase-1/refund", strings.NewReader(tc.body))
+		req.Header.Set("Authorization", "Bearer "+login.Token)
+		if tc.key != "" {
+			req.Header.Set("Idempotency-Key", tc.key)
+		}
+		res := httptest.NewRecorder()
+		h.ServeHTTP(res, req)
+		if res.Code != http.StatusBadRequest {
+			t.Fatalf("invalid refund body/key should return 400, got %d %s", res.Code, res.Body.String())
+		}
+	}
+	if exec.calls != 0 {
+		t.Fatal("invalid refund requests must not reach the ledger executor")
+	}
+}
+
+func TestMerchantRefundReturnsAcceptedForAmbiguousLedgerOutcome(t *testing.T) {
+	store := &testAuthStore{}
+	a := auth.NewService(store, nil)
+	login, err := a.Register(context.Background(), "merchant-refund-unknown@example.com", "long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifiedAt := time.Now().UTC()
+	store.user.Role = "merchant"
+	store.user.PhoneVerifiedAt = &verifiedAt
+	exec := &fakeExecutor{result: transfers.Transfer{ID: "refund-unknown", Amount: "2500", Currency: "YER", Status: transfers.StatusUnknown}, err: transfers.ErrOutcomeUnknown}
+	h := NewRefundHandler(a, exec)
+	req := httptest.NewRequest(http.MethodPost, "/v1/merchant/purchases/purchase-1/refund", strings.NewReader(`{"source_wallet_id":"merchant-wallet","amount":"2500","currency":"YER"}`))
+	req.Header.Set("Authorization", "Bearer "+login.Token)
+	req.Header.Set("Idempotency-Key", "refund-unknown-key")
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusAccepted || !strings.Contains(res.Body.String(), "unknown") {
+		t.Fatalf("ambiguous refund must remain pending reconciliation, got %d %s", res.Code, res.Body.String())
+	}
+}
+
+func TestMerchantRefundMapsFinancialGuardsToClientErrors(t *testing.T) {
+	store := &testAuthStore{}
+	a := auth.NewService(store, nil)
+	login, err := a.Register(context.Background(), "merchant-refund-errors@example.com", "long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifiedAt := time.Now().UTC()
+	store.user.Role = "merchant"
+	store.user.PhoneVerifiedAt = &verifiedAt
+	for _, tc := range []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"over refund", ErrRefundLimitExceeded, http.StatusUnprocessableEntity},
+		{"precision changed", ErrRefundPolicyMismatch, http.StatusConflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			exec := &fakeExecutor{err: tc.err}
+			h := NewRefundHandler(a, exec)
+			req := httptest.NewRequest(http.MethodPost, "/v1/merchant/purchases/purchase-1/refund", strings.NewReader(`{"source_wallet_id":"merchant-wallet","amount":"100","currency":"YER"}`))
+			req.Header.Set("Authorization", "Bearer "+login.Token)
+			req.Header.Set("Idempotency-Key", "refund-error-"+tc.name)
+			res := httptest.NewRecorder()
+			h.ServeHTTP(res, req)
+			if res.Code != tc.want {
+				t.Fatalf("expected %d, got %d %s", tc.want, res.Code, res.Body.String())
+			}
+		})
+	}
+}

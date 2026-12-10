@@ -20,6 +20,8 @@ func (s *PostgresSource) ListApplicationRecords(ctx context.Context, limit int) 
 		SELECT reference,precise_amount::text AS precise_amount,amount_precision,currency,source_balance_id,destination_balance_id,status,created_at,id FROM wallet_synthetic_fundings
 		UNION ALL
 		SELECT reference,precise_amount::text AS precise_amount,amount_precision,currency,source_balance_id,destination_balance_id,status,created_at,id FROM wallet_purchases
+		UNION ALL
+		SELECT reference,precise_amount::text AS precise_amount,amount_precision,currency,source_balance_id,destination_balance_id,status,created_at,id FROM wallet_purchase_refunds
 	) AS posting_records ORDER BY created_at DESC,id DESC LIMIT $1`, limit+1)
 	if err != nil {
 		return nil, err

@@ -86,6 +86,13 @@ func main() {
 		log.Fatalf("connect application database: %v", err)
 	}
 	defer db.Close()
+	var purchaseRefundSchemaReady bool
+	if err := db.QueryRow(ctx, "SELECT to_regclass('wallet_purchase_refunds') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_purchase_refunds') AND tgname='wallet_purchase_refunds_immutable_trigger' AND NOT tgisinternal)").Scan(&purchaseRefundSchemaReady); err != nil {
+		log.Fatalf("validate purchase refund schema (apply migration 0035): %v", err)
+	}
+	if !purchaseRefundSchemaReady {
+		log.Fatalf("purchase refund and statement history require migration 0035")
+	}
 	cache := redis.NewClient(&redis.Options{Addr: cfg.RedisAddress, Password: cfg.RedisPassword, DB: cfg.RedisDB})
 	defer cache.Close()
 
@@ -128,6 +135,8 @@ func main() {
 	var transferService *transfers.Service
 	var purchaseService *transfers.Service
 	var purchaseStore *purchases.PostgresStore
+	var purchaseRefundExecutor purchases.Executor
+	var purchaseRefundStore *purchases.RefundStore
 
 	mux := http.NewServeMux()
 	docsHandler := apidocs.NewHandler()
@@ -166,6 +175,8 @@ func main() {
 		transferService = transfers.NewService(transferStore, transferLedger, walletAuthorizer, transfers.NewPostgresPolicyProvider(db))
 		purchaseStore = purchases.NewPostgresStore(db)
 		purchaseService = transfers.NewService(purchaseStore, transferLedger, purchases.NewPostgresAuthorizer(db), transfers.NewPostgresPolicyProvider(db))
+		purchaseRefundStore = purchases.NewRefundStore(db)
+		purchaseRefundExecutor = transfers.NewService(purchaseRefundStore, transferLedger, purchases.NewRefundAuthorizer(db), purchases.NewRefundPolicyProvider(transfers.NewPostgresPolicyProvider(db)))
 		reconciliationService := reconciliation.NewPreviewService(reconciliation.NewPostgresSource(db), reconciliation.NewBlnkSource(transferLedger))
 		reconciliationRunStore := reconciliation.NewPostgresRunStore(db)
 		reconciliationRuns := reconciliation.NewRunService(reconciliationService, reconciliationRunStore)
@@ -230,6 +241,8 @@ func main() {
 		mux.Handle("/v1/admin/transfers/reconciliation/", transfers.NewReconciliationHandlerWithAuthorization(authService, transfers.NewReconciliationService(transferStore, transferLedger), walletStore))
 		mux.Handle("/v1/admin/purchases/reconciliation", transfers.NewReconciliationHandlerAtPath(authService, transfers.NewReconciliationService(purchaseStore, transferLedger), walletStore, "/v1/admin/purchases/reconciliation"))
 		mux.Handle("/v1/admin/purchases/reconciliation/", transfers.NewReconciliationHandlerAtPath(authService, transfers.NewReconciliationService(purchaseStore, transferLedger), walletStore, "/v1/admin/purchases/reconciliation"))
+		mux.Handle("/v1/admin/purchase-refunds/reconciliation", transfers.NewReconciliationHandlerAtPath(authService, transfers.NewReconciliationService(purchaseRefundStore, transferLedger), walletStore, "/v1/admin/purchase-refunds/reconciliation"))
+		mux.Handle("/v1/admin/purchase-refunds/reconciliation/", transfers.NewReconciliationHandlerAtPath(authService, transfers.NewReconciliationService(purchaseRefundStore, transferLedger), walletStore, "/v1/admin/purchase-refunds/reconciliation"))
 	}
 	// Customer history is a database read and stays available when Blnk money
 	// movement is disabled. POST returns service unavailable until configured.
@@ -238,6 +251,7 @@ func main() {
 		purchaseExecutor = purchaseService
 	}
 	mux.Handle("/v1/purchases", purchases.NewHandler(authService, purchaseExecutor))
+	mux.Handle("/v1/merchant/purchases/", purchases.NewRefundHandler(authService, purchaseRefundExecutor))
 	paylinkHandler := paylinks.NewHandler(authService, paylinks.NewService(paylinks.NewPostgresStore(db)))
 	mux.Handle("/v1/paylinks", paylinkHandler)
 	mux.Handle("/v1/paylinks/", paylinkHandler)

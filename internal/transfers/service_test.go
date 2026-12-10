@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math/big"
+	"strings"
 	"sync"
 	"testing"
 
@@ -60,6 +61,7 @@ type fakeLedger struct {
 	lookup          *blnkgo.Transaction
 	lookupErr       error
 	createReference string
+	createRequest   ledger.TransactionRequest
 	commitCalls     int
 	commitErr       error
 	createStatus    string
@@ -69,6 +71,7 @@ type fakeLedger struct {
 func (l *fakeLedger) CreateTransaction(req ledger.TransactionRequest) (*blnkgo.Transaction, error) {
 	l.created++
 	l.createReference = req.Reference
+	l.createRequest = req
 	if l.createErr != nil {
 		return nil, l.createErr
 	}
@@ -377,5 +380,34 @@ func TestConcurrentSameIdempotencyKeyCreatesAndCommitsOnlyOnce(t *testing.T) {
 	}
 	if ledgerClient.created != 1 || ledgerClient.commitCalls != 1 {
 		t.Fatalf("same idempotency key must produce one ledger create and commit; creates=%d commits=%d", ledgerClient.created, ledgerClient.commitCalls)
+	}
+}
+
+func TestTransferSupportsDedicatedPurchaseRefundReferenceNamespace(t *testing.T) {
+	store := &fakeStore{}
+	client := &fakeLedger{}
+	req := validRequest()
+	req.ReferencePrefix = "purchase_refund_"
+	req.ParentOperationID = "purchase-1"
+	service := newTestService(store, client, fakeAuthorizer{source: "bln-merchant", destination: "bln-customer"})
+	got, err := service.Transfer(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(got.Reference, "purchase_refund_") || client.createRequest.MetaData["momken_purchase_refund_id"] != got.ID || client.createRequest.MetaData["momken_purchase_id"] != "purchase-1" {
+		t.Fatalf("refund ledger posting must use its own durable reference and metadata namespace: %+v %#v", got, client.createRequest.MetaData)
+	}
+}
+
+func TestTransferRejectsUnknownReferenceNamespace(t *testing.T) {
+	store := &fakeStore{}
+	req := validRequest()
+	req.ReferencePrefix = "admin_adjustment_"
+	service := newTestService(store, &fakeLedger{}, fakeAuthorizer{source: "bln-a", destination: "bln-b"})
+	if _, err := service.Transfer(context.Background(), req); !errors.Is(err, ErrInvalidTransfer) {
+		t.Fatalf("unknown operation namespace must be rejected, got %v", err)
+	}
+	if store.exists {
+		t.Fatal("unsupported operation namespace must not reserve a financial operation")
 	}
 }

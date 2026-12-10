@@ -27,7 +27,7 @@ The balances response contains a wallets array. Each item contains wallet_id, cu
 
 The balance endpoint reads Blnk's posted balance (with_queued=false); queued amounts are not included. It fails the entire request if any listed wallet's authoritative balance cannot be read or does not match its configured currency. It never returns Blnk balance identifiers. When the dedicated BLNK_STATEMENT_READ_API_KEY is configured, statement movements are loaded from Blnk's wallet-filtered transaction feed (APPLIED only), merged from source/destination filters, with exact integer amounts, date-aware bounded pagination, and counterparty labels resolved from Momken wallet records. Otherwise, the API falls back to application posting records and identifies that source explicitly. The direct feed omits Blnk transaction IDs and balance IDs.
 
-Statement movements include APPLIED wallet-filtered Blnk transactions when BLNK_STATEMENT_READ_API_KEY is configured; otherwise they include the supported applied application posting records (transfers, merchant purchases, and synthetic funding). Both modes include debit/credit direction, safe counterparty display details where available, masked account numbers, and no internal Blnk IDs. The statement balance always comes from Blnk. Balance reads require BLNK_BALANCE_READ_API_KEY with balances:read scope; direct transaction history additionally requires a distinct read-only BLNK_STATEMENT_READ_API_KEY with transaction-filter/read scope. Both keys must be separate from provisioning and transfer credentials. Apply migration 0034 for bounded fallback-history indexes and migration 0018 before deploying refresh-token support.
+Statement movements include APPLIED wallet-filtered Blnk transactions when BLNK_STATEMENT_READ_API_KEY is configured; otherwise they include the supported applied application posting records (transfers, merchant purchases, synthetic funding, and purchase refunds). Both modes include debit/credit direction, safe counterparty display details where available, masked account numbers, and no internal Blnk IDs. The statement balance always comes from Blnk. Balance reads require BLNK_BALANCE_READ_API_KEY with balances:read scope; direct transaction history additionally requires a distinct read-only BLNK_STATEMENT_READ_API_KEY with transaction-filter/read scope. Both keys must be separate from provisioning and transfer credentials. Apply migration 0034 for bounded fallback-history indexes, migration 0035 for purchase refunds, and migration 0018 before deploying refresh-token support.
 
 ## Transfers
 
@@ -39,6 +39,17 @@ Statement movements include APPLIED wallet-filtered Blnk transactions when BLNK_
 History responses include direction and counterparty display name; the counterparty account number is masked to its last four digits. Migration 0020 adds source/destination history indexes for bounded pagination. Recipient lookup excludes the caller and requires an active customer and ready wallet (plus verified phone for mobile lookup). A 10-digit identifier resolves only against the immutable alternate number; the 12-digit Momken account number remains separate. Customer-level lookup limits are 10 per minute and 100 per day. Migration 0021 stores only lookup timestamps for rate limiting; submitted identifiers are not retained. A customer can read a transfer only when they own its source or destination wallet. Ledger identifiers and internal references are never returned.
 
 See wallet-transfers.md for exact amount, currency-policy, idempotency, recipient-resolution, and ambiguous-outcome rules.
+
+
+## Merchant purchase refunds
+
+- `POST /v1/merchant/purchases/{id}/refund`
+- Requires an active, phone-verified merchant session and an `Idempotency-Key`.
+- The merchant supplies its own source wallet, currency, and a positive exact integer amount in minor units. The destination is not client-controlled: it is resolved from the original applied purchase and credits only the customer wallet that funded that purchase.
+- Partial refunds are supported. The sum of initiating, pending, applied, and unknown refunds is reserved atomically against the original purchase amount; rejected refunds release their reservation. A duplicate key replays the same operation, while changed input conflicts.
+- Refunds use the original purchase currency precision and policy version. A precision mismatch fails closed. The original purchase record is immutable.
+- An ambiguous Blnk result returns HTTP 202 and must be resolved through the admin purchase-refund reconciliation endpoint before a new refund is attempted.
+- The API never returns Blnk transaction IDs or balance IDs. Applied refunds appear as customer statement credits and merchant statement debits.
 
 ## Important production boundary
 

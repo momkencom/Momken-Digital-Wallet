@@ -38,6 +38,8 @@ type Request struct {
 	Amount              *big.Int
 	Currency            string
 	Description         string
+	ReferencePrefix     string
+	ParentOperationID   string
 }
 
 type Transfer struct {
@@ -108,6 +110,16 @@ func (s *Service) Transfer(ctx context.Context, req Request) (Transfer, error) {
 	if s == nil || s.store == nil || s.ledger == nil || s.authorizer == nil || s.policies == nil {
 		return Transfer{}, fmt.Errorf("%w: transfer service is not configured", ErrInvalidTransfer)
 	}
+	referencePrefix := req.ReferencePrefix
+	if referencePrefix == "" {
+		referencePrefix = "wallet_"
+	}
+	if referencePrefix != "wallet_" && referencePrefix != "purchase_refund_" {
+		return Transfer{}, ErrInvalidTransfer
+	}
+	if (referencePrefix == "purchase_refund_" && strings.TrimSpace(req.ParentOperationID) == "") || (referencePrefix == "wallet_" && req.ParentOperationID != "") {
+		return Transfer{}, ErrInvalidTransfer
+	}
 	if strings.TrimSpace(req.ActorID) == "" || strings.TrimSpace(req.IdempotencyKey) == "" ||
 		req.IdempotencyKey != strings.TrimSpace(req.IdempotencyKey) ||
 		strings.TrimSpace(req.SourceWalletID) == "" || strings.TrimSpace(req.DestinationWalletID) == "" ||
@@ -139,7 +151,7 @@ func (s *Service) Transfer(ctx context.Context, req Request) (Transfer, error) {
 	}
 	candidate := Transfer{
 		ID: id, ActorID: req.ActorID, IdempotencyKey: req.IdempotencyKey,
-		RequestFingerprint: fingerprint, Reference: "wallet_" + refID,
+		RequestFingerprint: fingerprint, Reference: referencePrefix + refID,
 		SourceWalletID: req.SourceWalletID, DestinationWalletID: req.DestinationWalletID,
 		SourceBalanceID: sourceBalance, DestinationBalanceID: destinationBalance,
 		Amount: req.Amount.String(), Precision: policy.Precision, CurrencyPolicyVersion: policy.Version, Currency: req.Currency,
@@ -215,7 +227,7 @@ func (s *Service) Transfer(ctx context.Context, req Request) (Transfer, error) {
 		PreciseAmount: new(big.Int).Set(req.Amount), Precision: reserved.Precision,
 		Currency: reserved.Currency, Reference: reserved.Reference,
 		Source: reserved.SourceBalanceID, Destination: reserved.DestinationBalanceID, Description: reserved.Description,
-		MetaData:           blnkgo.MetaData{"momken_transfer_id": reserved.ID, "currency_policy_version": reserved.CurrencyPolicyVersion},
+		MetaData:           transactionMetadata(referencePrefix, reserved.ID, req.ParentOperationID, reserved.CurrencyPolicyVersion),
 		InflightExpiryDate: &expiresAt,
 	})
 	if err != nil {
@@ -293,8 +305,22 @@ func mapLedgerStatus(status string) string {
 		return StatusUnknown
 	}
 }
+func transactionMetadata(referencePrefix, operationID, parentOperationID string, policyVersion int64) blnkgo.MetaData {
+	metadata := blnkgo.MetaData{"currency_policy_version": policyVersion}
+	if referencePrefix == "purchase_refund_" {
+		metadata["momken_purchase_refund_id"] = operationID
+		metadata["momken_purchase_id"] = parentOperationID
+	} else {
+		metadata["momken_transfer_id"] = operationID
+	}
+	return metadata
+}
+
 func fingerprint(req Request) string {
 	raw := strings.Join([]string{req.ActorID, req.SourceWalletID, req.DestinationWalletID, req.Amount.String(), req.Currency, req.Description}, "\x00")
+	if req.ReferencePrefix != "" && req.ReferencePrefix != "wallet_" {
+		raw += "\x00" + req.ReferencePrefix + "\x00" + req.ParentOperationID
+	}
 	sum := sha256.Sum256([]byte(raw))
 	return hex.EncodeToString(sum[:])
 }
