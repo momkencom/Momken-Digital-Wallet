@@ -28,6 +28,20 @@ func TestSettlementMigrationEnforcesImmutableBalancedBatchesAndMakerChecker(t *t
 			t.Fatalf("settlement migration missing invariant %q", fragment)
 		}
 	}
+	reconciliationMigration, err := os.ReadFile("../../migrations/0041_merchant_settlement_reconciliation.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fragment := range []string{
+		"wallet_merchant_settlement_reconciliation_runs", "wallet_merchant_settlement_reconciliation_items",
+		"append-only", "admin.merchant_settlements.reconcile",
+		"wallet_msr_runs_immutable", "wallet_msr_items_immutable", "wallet_msr_run_guard", "wallet_msr_item_guard",
+		"wallet_msr_run_complete", "wallet_msr_items_complete", "wallet_msr_runs_no_truncate", "wallet_msr_items_no_truncate",
+	} {
+		if !strings.Contains(string(reconciliationMigration), fragment) {
+			t.Fatalf("settlement reconciliation migration missing invariant %q", fragment)
+		}
+	}
 	dsn := os.Getenv("MOMKEN_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("set MOMKEN_TEST_DATABASE_URL to run PostgreSQL settlement migration tests")
@@ -65,12 +79,14 @@ func TestSettlementMigrationEnforcesImmutableBalancedBatchesAndMakerChecker(t *t
 	CREATE TABLE wallet_purchases(
 		id TEXT PRIMARY KEY,merchant_user_id TEXT NOT NULL,reference TEXT NOT NULL,currency VARCHAR(3) NOT NULL,
 		amount_precision BIGINT NOT NULL,precise_amount NUMERIC(78,0) NOT NULL,fee_amount NUMERIC(78,0) NOT NULL,
-		merchant_net_amount NUMERIC(78,0) NOT NULL,status TEXT NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+		merchant_net_amount NUMERIC(78,0) NOT NULL,status TEXT NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+		source_balance_id TEXT NOT NULL DEFAULT '',destination_balance_id TEXT NOT NULL DEFAULT '',fee_balance_id TEXT NOT NULL DEFAULT ''
 	);
 	CREATE TABLE wallet_purchase_refunds(
 		id TEXT PRIMARY KEY,actor_user_id TEXT NOT NULL,reference TEXT NOT NULL,currency VARCHAR(3) NOT NULL,
 		amount_precision BIGINT NOT NULL,precise_amount NUMERIC(78,0) NOT NULL,fee_amount NUMERIC(78,0) NOT NULL,
-		merchant_net_amount NUMERIC(78,0) NOT NULL,status TEXT NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+		merchant_net_amount NUMERIC(78,0) NOT NULL,status TEXT NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+		source_balance_id TEXT NOT NULL DEFAULT '',destination_balance_id TEXT NOT NULL DEFAULT '',fee_balance_id TEXT NOT NULL DEFAULT ''
 	);
 	CREATE TABLE wallet_permissions(permission_key TEXT PRIMARY KEY,resource TEXT,action TEXT,description TEXT);
 	CREATE TABLE wallet_role_permissions(role_key TEXT,permission_key TEXT REFERENCES wallet_permissions(permission_key),PRIMARY KEY(role_key,permission_key));
@@ -84,20 +100,30 @@ func TestSettlementMigrationEnforcesImmutableBalancedBatchesAndMakerChecker(t *t
 	if _, err := pool.Exec(ctx, ddl); err != nil {
 		t.Fatalf("create isolated settlement schema: %v", err)
 	}
-	conn, err := pool.Acquire(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, migrationErr := conn.Exec(ctx, sql, pgx.QueryExecModeSimpleProtocol)
-	conn.Release()
-	if migrationErr != nil {
-		t.Fatalf("apply settlement migration: %v", migrationErr)
+	for _, migrationPath := range []string{"../../migrations/0038_merchant_settlement_batches.sql", "../../migrations/0041_merchant_settlement_reconciliation.sql"} {
+		migration := sql
+		if migrationPath != "../../migrations/0038_merchant_settlement_batches.sql" {
+			migrationBytes, readErr := os.ReadFile(migrationPath)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			migration = string(migrationBytes)
+		}
+		conn, acquireErr := pool.Acquire(ctx)
+		if acquireErr != nil {
+			t.Fatal(acquireErr)
+		}
+		_, migrationErr := conn.Exec(ctx, string(migration), pgx.QueryExecModeSimpleProtocol)
+		conn.Release()
+		if migrationErr != nil {
+			t.Fatalf("apply settlement migration %s: %v", migrationPath, migrationErr)
+		}
 	}
 	var permissions, adminGrants int
-	if err := pool.QueryRow(ctx, "SELECT count(*) FROM wallet_permissions WHERE permission_key LIKE 'admin.merchant_settlements.%'").Scan(&permissions); err != nil || permissions != 3 {
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM wallet_permissions WHERE permission_key LIKE 'admin.merchant_settlements.%'").Scan(&permissions); err != nil || permissions != 4 {
 		t.Fatalf("settlement permissions missing: count=%d err=%v", permissions, err)
 	}
-	if err := pool.QueryRow(ctx, "SELECT count(*) FROM wallet_role_permissions WHERE role_key='admin' AND permission_key LIKE 'admin.merchant_settlements.%'").Scan(&adminGrants); err != nil || adminGrants != 3 {
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM wallet_role_permissions WHERE role_key='admin' AND permission_key LIKE 'admin.merchant_settlements.%'").Scan(&adminGrants); err != nil || adminGrants != 4 {
 		t.Fatalf("admin settlement grants missing: count=%d err=%v", adminGrants, err)
 	}
 	cutoff := time.Now().UTC().Add(-time.Minute)
@@ -135,6 +161,54 @@ func TestSettlementMigrationEnforcesImmutableBalancedBatchesAndMakerChecker(t *t
 	}
 	if _, err := pool.Exec(ctx, "UPDATE wallet_merchant_settlement_batches SET status='approved',approved_by='checker',approved_at=now() WHERE id='batch-1'"); err != nil {
 		t.Fatalf("checker approval should succeed: %v", err)
+	}
+	evidenceTx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := evidenceTx.Exec(ctx, `INSERT INTO wallet_merchant_settlement_reconciliation_runs(
+		id,batch_id,status,total_items,matched_items,exception_items,unknown_items,created_by)
+		VALUES('run-1','batch-1','matched',2,2,0,0,'checker')`); err != nil {
+		_ = evidenceTx.Rollback(ctx)
+		t.Fatalf("append reconciliation run: %v", err)
+	}
+	if _, err := evidenceTx.Exec(ctx, `INSERT INTO wallet_merchant_settlement_reconciliation_items(
+		id,run_id,settlement_item_id,source_type,source_id,source_reference,status,ledger_transaction_id,checked_at)
+		VALUES('run-item-1','run-1','item-1','purchase','purchase-1','purchase-ref-1','matched','txn-purchase',now()),
+		('run-item-2','run-1','item-2','refund','refund-1','refund-ref-1','matched','txn-refund',now())`); err != nil {
+		_ = evidenceTx.Rollback(ctx)
+		t.Fatalf("append reconciliation items: %v", err)
+	}
+	if err := evidenceTx.Commit(ctx); err != nil {
+		t.Fatalf("commit reconciliation evidence: %v", err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE wallet_merchant_settlement_reconciliation_runs SET status='exception' WHERE id='run-1'"); err == nil {
+		t.Fatal("reconciliation runs must be immutable")
+	}
+	if _, err := pool.Exec(ctx, "DELETE FROM wallet_merchant_settlement_reconciliation_items WHERE id='run-item-1'"); err == nil {
+		t.Fatal("reconciliation items must be immutable")
+	}
+	if _, err := pool.Exec(ctx, "TRUNCATE wallet_merchant_settlement_reconciliation_items"); err == nil {
+		t.Fatal("reconciliation evidence must reject truncate")
+	}
+	incomplete, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := incomplete.Exec(ctx, `INSERT INTO wallet_merchant_settlement_reconciliation_runs(
+		id,batch_id,status,total_items,matched_items,exception_items,unknown_items,created_by)
+		VALUES('run-incomplete','batch-1','matched',2,2,0,0,'checker')`); err != nil {
+		_ = incomplete.Rollback(ctx)
+		t.Fatal(err)
+	}
+	if _, err := incomplete.Exec(ctx, `INSERT INTO wallet_merchant_settlement_reconciliation_items(
+		id,run_id,settlement_item_id,source_type,source_id,source_reference,status,ledger_transaction_id,checked_at)
+		VALUES('run-incomplete-item','run-incomplete','item-1','purchase','purchase-1','purchase-ref-1','matched','txn-purchase',now())`); err != nil {
+		_ = incomplete.Rollback(ctx)
+		t.Fatal(err)
+	}
+	if err := incomplete.Commit(ctx); err == nil {
+		t.Fatal("incomplete reconciliation run must fail deferred completeness validation")
 	}
 	if _, err := pool.Exec(ctx, "UPDATE wallet_merchant_settlement_batches SET status='cancelled',cancelled_at=now() WHERE id='batch-1'"); err == nil {
 		t.Fatal("approved settlement batches must not be cancelled")

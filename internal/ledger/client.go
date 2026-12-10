@@ -17,6 +17,7 @@ import (
 )
 
 var ErrInvalidRequest = errors.New("invalid ledger request")
+var ErrTransactionNotFound = errors.New("Blnk transaction not found")
 
 type Client struct {
 	sdk        *blnkgo.Client
@@ -230,8 +231,11 @@ func (c *Client) GetTransactionByReference(reference string) (*blnkgo.Transactio
 	if strings.TrimSpace(reference) == "" {
 		return nil, fmt.Errorf("%w: transaction reference is required", ErrInvalidRequest)
 	}
-	transaction, _, err := c.sdk.Transaction.GetByReference(reference)
+	transaction, response, err := c.sdk.Transaction.GetByReference(reference)
 	if err != nil {
+		if response != nil && response.StatusCode == http.StatusNotFound {
+			return nil, fmt.Errorf("%w: %s", ErrTransactionNotFound, reference)
+		}
 		return nil, fmt.Errorf("get Blnk transaction by reference: %w", err)
 	}
 	return transaction, nil

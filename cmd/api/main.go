@@ -112,11 +112,11 @@ func main() {
 		log.Fatalf("transaction velocity controls require migration 0039")
 	}
 	var merchantSettlementSchemaReady bool
-	if err := db.QueryRow(ctx, "SELECT to_regclass('wallet_merchant_settlement_batches') IS NOT NULL AND to_regclass('wallet_merchant_settlement_items') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_merchant_settlement_batches') AND tgname='wallet_merchant_settlement_batch_guard_trigger' AND NOT tgisinternal) AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_merchant_settlement_items') AND tgname='wallet_merchant_settlement_item_guard_trigger' AND NOT tgisinternal) AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_merchant_settlement_batches') AND tgname='wallet_merchant_settlement_batch_totals_batch_trigger' AND NOT tgisinternal) AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_merchant_settlement_items') AND tgname='wallet_merchant_settlement_batch_totals_item_trigger' AND NOT tgisinternal)").Scan(&merchantSettlementSchemaReady); err != nil {
-		log.Fatalf("validate merchant settlement schema (apply migration 0038): %v", err)
+	if err := db.QueryRow(ctx, "SELECT to_regclass('wallet_merchant_settlement_batches') IS NOT NULL AND to_regclass('wallet_merchant_settlement_items') IS NOT NULL AND to_regclass('wallet_merchant_settlement_reconciliation_runs') IS NOT NULL AND to_regclass('wallet_merchant_settlement_reconciliation_items') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_merchant_settlement_batches') AND tgname='wallet_merchant_settlement_batch_guard_trigger' AND NOT tgisinternal) AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_merchant_settlement_items') AND tgname='wallet_merchant_settlement_item_guard_trigger' AND NOT tgisinternal) AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_merchant_settlement_batches') AND tgname='wallet_merchant_settlement_batch_totals_batch_trigger' AND NOT tgisinternal) AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_merchant_settlement_items') AND tgname='wallet_merchant_settlement_batch_totals_item_trigger' AND NOT tgisinternal) AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_merchant_settlement_reconciliation_runs') AND tgname='wallet_msr_runs_immutable' AND NOT tgisinternal) AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_merchant_settlement_reconciliation_items') AND tgname='wallet_msr_items_immutable' AND NOT tgisinternal) AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_merchant_settlement_reconciliation_runs') AND tgname='wallet_msr_run_guard' AND NOT tgisinternal) AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_merchant_settlement_reconciliation_items') AND tgname='wallet_msr_item_guard' AND NOT tgisinternal) AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_merchant_settlement_reconciliation_runs') AND tgname='wallet_msr_run_complete' AND NOT tgisinternal) AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_merchant_settlement_reconciliation_items') AND tgname='wallet_msr_items_complete' AND NOT tgisinternal) AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_merchant_settlement_reconciliation_runs') AND tgname='wallet_msr_runs_no_truncate' AND NOT tgisinternal) AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_merchant_settlement_reconciliation_items') AND tgname='wallet_msr_items_no_truncate' AND NOT tgisinternal) AND EXISTS (SELECT 1 FROM wallet_permissions WHERE permission_key='admin.merchant_settlements.reconcile') AND EXISTS (SELECT 1 FROM wallet_role_permissions WHERE role_key='admin' AND permission_key='admin.merchant_settlements.reconcile')").Scan(&merchantSettlementSchemaReady); err != nil {
+		log.Fatalf("validate merchant settlement schema (apply migrations 0038 and 0041): %v", err)
 	}
 	if !merchantSettlementSchemaReady {
-		log.Fatalf("merchant settlement batches require migration 0038")
+		log.Fatalf("merchant settlement and reconciliation modules require migrations 0038 and 0041")
 	}
 	var kycSchemaReady bool
 	if err := db.QueryRow(ctx, "SELECT to_regclass('wallet_kyc_cases') IS NOT NULL AND to_regclass('wallet_kyc_reviews') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_kyc_cases') AND tgname='wallet_kyc_case_guard_trigger' AND NOT tgisinternal) AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_kyc_reviews') AND tgname='wallet_kyc_review_immutable_trigger' AND NOT tgisinternal)").Scan(&kycSchemaReady); err != nil {
@@ -173,6 +173,7 @@ func main() {
 	var purchaseStore *purchases.PostgresStore
 	var purchaseRefundExecutor purchases.Executor
 	var purchaseRefundStore *purchases.RefundStore
+	var settlementLedger settlements.ReconciliationLedger
 	var transferReconciliationService *transfers.ReconciliationService
 	var purchaseReconciliationService *transfers.ReconciliationService
 	var purchaseRefundReconciliationService *transfers.ReconciliationService
@@ -206,10 +207,6 @@ func main() {
 	mux.Handle("/v1/admin/transfers", transfers.NewAdminTransferHandlerWithAuthorization(authService, transfers.NewPostgresStore(db), walletStore))
 	feePolicyHandler := fees.NewHandlerWithAuthorization(authService, feePolicyService, walletStore)
 	limitPolicyHandler := limits.NewHandlerWithAuthorization(authService, limitPolicyService, walletStore)
-	settlementService := settlements.NewService(settlements.NewPostgresStore(db), nil)
-	settlementHandler := settlements.NewHandlerWithAuthorization(authService, settlementService, walletStore)
-	mux.Handle("/v1/admin/merchant-settlements", settlementHandler)
-	mux.Handle("/v1/admin/merchant-settlements/", settlementHandler)
 	mux.Handle("/v1/admin/transaction-limit-policies", limitPolicyHandler)
 	mux.Handle("/v1/admin/transaction-limit-policies/", limitPolicyHandler)
 	mux.Handle("/v1/admin/merchant-fee-policies", feePolicyHandler)
@@ -293,6 +290,10 @@ func main() {
 		purchaseReconciliationService = transfers.NewReconciliationService(purchaseStore, transferLedger)
 		purchaseRefundReconciliationService = transfers.NewReconciliationService(purchaseRefundStore, transferLedger)
 	}
+	settlementService := settlements.NewServiceWithLedger(settlements.NewPostgresStore(db), settlementLedger, nil)
+	settlementHandler := settlements.NewHandlerWithAuthorization(authService, settlementService, walletStore)
+	mux.Handle("/v1/admin/merchant-settlements", settlementHandler)
+	mux.Handle("/v1/admin/merchant-settlements/", settlementHandler)
 	// Register protected reconciliation routes even when the Blnk transfer
 	// executor is disabled. Unauthenticated callers still receive 401; an
 	// authorized operator receives 503 until the ledger dependency is ready.

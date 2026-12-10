@@ -138,43 +138,45 @@ func newSettlementStoreTestPool(t *testing.T) (*pgxpool.Pool, time.Time) {
 	cutoff := time.Now().UTC().Add(-time.Minute)
 	ddl := `CREATE TABLE wallet_users(id TEXT PRIMARY KEY,role TEXT,status TEXT);
 	CREATE TABLE wallet_merchants(user_id TEXT PRIMARY KEY REFERENCES wallet_users(id),status TEXT);
-	CREATE TABLE wallet_purchases(id TEXT PRIMARY KEY,merchant_user_id TEXT NOT NULL,reference TEXT NOT NULL,currency VARCHAR(3) NOT NULL,amount_precision BIGINT NOT NULL,precise_amount NUMERIC(78,0) NOT NULL,fee_amount NUMERIC(78,0) NOT NULL,merchant_net_amount NUMERIC(78,0) NOT NULL,status TEXT NOT NULL,created_at TIMESTAMPTZ NOT NULL);
-	CREATE TABLE wallet_purchase_refunds(id TEXT PRIMARY KEY,actor_user_id TEXT NOT NULL,reference TEXT NOT NULL,currency VARCHAR(3) NOT NULL,amount_precision BIGINT NOT NULL,precise_amount NUMERIC(78,0) NOT NULL,fee_amount NUMERIC(78,0) NOT NULL,merchant_net_amount NUMERIC(78,0) NOT NULL,status TEXT NOT NULL,created_at TIMESTAMPTZ NOT NULL);
+	CREATE TABLE wallet_purchases(id TEXT PRIMARY KEY,merchant_user_id TEXT NOT NULL,reference TEXT NOT NULL,currency VARCHAR(3) NOT NULL,amount_precision BIGINT NOT NULL,precise_amount NUMERIC(78,0) NOT NULL,fee_amount NUMERIC(78,0) NOT NULL,merchant_net_amount NUMERIC(78,0) NOT NULL,status TEXT NOT NULL,created_at TIMESTAMPTZ NOT NULL,source_balance_id TEXT NOT NULL DEFAULT '',destination_balance_id TEXT NOT NULL DEFAULT '',fee_balance_id TEXT NOT NULL DEFAULT '');
+	CREATE TABLE wallet_purchase_refunds(id TEXT PRIMARY KEY,actor_user_id TEXT NOT NULL,reference TEXT NOT NULL,currency VARCHAR(3) NOT NULL,amount_precision BIGINT NOT NULL,precise_amount NUMERIC(78,0) NOT NULL,fee_amount NUMERIC(78,0) NOT NULL,merchant_net_amount NUMERIC(78,0) NOT NULL,status TEXT NOT NULL,created_at TIMESTAMPTZ NOT NULL,source_balance_id TEXT NOT NULL DEFAULT '',destination_balance_id TEXT NOT NULL DEFAULT '',fee_balance_id TEXT NOT NULL DEFAULT '');
 	CREATE TABLE wallet_permissions(permission_key TEXT PRIMARY KEY,resource TEXT,action TEXT,description TEXT);
 	CREATE TABLE wallet_role_permissions(role_key TEXT,permission_key TEXT REFERENCES wallet_permissions(permission_key),PRIMARY KEY(role_key,permission_key));
 	CREATE TABLE wallet_security_audit(actor_user_id TEXT,action TEXT,target_type TEXT,target_id TEXT,correlation_id TEXT);
 	INSERT INTO wallet_users(id,role,status) VALUES ('maker','admin','active'),('checker','admin','active'),('merchant-1','merchant','active'),('merchant-2','merchant','active'),('merchant-3','merchant','active'),('merchant-4','merchant','active');
 	INSERT INTO wallet_merchants(user_id,status) VALUES ('merchant-1','active'),('merchant-2','active'),('merchant-3','active'),('merchant-4','active');
-	INSERT INTO wallet_purchases VALUES
-	('p-yer-1','merchant-1','ref-p1','YER',2,10000,267,9733,'applied',now()-interval '5 minutes'),
-	('p-yer-2','merchant-1','ref-p2','YER',2,5000,133,4867,'applied',now()-interval '4 minutes'),
-	('p-sar-1','merchant-1','ref-p3','SAR',2,7000,0,7000,'applied',now()-interval '4 minutes'),
-	('p-concurrent','merchant-2','ref-p4','YER',2,8000,100,7900,'applied',now()-interval '4 minutes'),
-	('p-precision-1','merchant-4','ref-p5','YER',2,1000,10,990,'applied',now()-interval '4 minutes'),
-	('p-precision-2','merchant-4','ref-p6','YER',3,1000,10,990,'applied',now()-interval '3 minutes'),
-	('p-after-cutoff','merchant-1','ref-p7','YER',2,1000,0,1000,'applied',now());
-	INSERT INTO wallet_purchase_refunds VALUES
-	('r-yer-1','merchant-1','ref-r1','YER',2,2000,53,1947,'applied',now()-interval '3 minutes'),
-	('r-negative','merchant-3','ref-r2','YER',2,1000,0,1000,'applied',now()-interval '3 minutes');`
+	INSERT INTO wallet_purchases(id,merchant_user_id,reference,currency,amount_precision,precise_amount,fee_amount,merchant_net_amount,status,created_at,source_balance_id,destination_balance_id,fee_balance_id) VALUES
+	('p-yer-1','merchant-1','ref-p1','YER',2,10000,267,9733,'applied',now()-interval '5 minutes','customer-balance-1','merchant-balance-1','fee-balance-1'),
+	('p-yer-2','merchant-1','ref-p2','YER',2,5000,133,4867,'applied',now()-interval '4 minutes','customer-balance-2','merchant-balance-1','fee-balance-1'),
+	('p-sar-1','merchant-1','ref-p3','SAR',2,7000,0,7000,'applied',now()-interval '4 minutes','customer-balance-sar','merchant-balance-sar',''),
+	('p-concurrent','merchant-2','ref-p4','YER',2,8000,100,7900,'applied',now()-interval '4 minutes','customer-balance-3','merchant-balance-2','fee-balance-2'),
+	('p-precision-1','merchant-4','ref-p5','YER',2,1000,10,990,'applied',now()-interval '4 minutes','customer-balance-4','merchant-balance-4','fee-balance-4'),
+	('p-precision-2','merchant-4','ref-p6','YER',3,1000,10,990,'applied',now()-interval '3 minutes','customer-balance-5','merchant-balance-4','fee-balance-4'),
+	('p-after-cutoff','merchant-1','ref-p7','YER',2,1000,0,1000,'applied',now(),'customer-balance-6','merchant-balance-1','');
+	INSERT INTO wallet_purchase_refunds(id,actor_user_id,reference,currency,amount_precision,precise_amount,fee_amount,merchant_net_amount,status,created_at,source_balance_id,destination_balance_id,fee_balance_id) VALUES
+	('r-yer-1','merchant-1','ref-r1','YER',2,2000,53,1947,'applied',now()-interval '3 minutes','merchant-balance-1','customer-balance-1','fee-balance-1'),
+	('r-negative','merchant-3','ref-r2','YER',2,1000,0,1000,'applied',now()-interval '3 minutes','merchant-balance-3','customer-balance-7','');`
 	if _, err := pool.Exec(ctx, ddl); err != nil {
 		pool.Close()
 		t.Fatalf("create settlement repository schema: %v", err)
 	}
-	migration, err := os.ReadFile("../../migrations/0038_merchant_settlement_batches.sql")
-	if err != nil {
-		pool.Close()
-		t.Fatal(err)
-	}
-	conn, err := pool.Acquire(ctx)
-	if err != nil {
-		pool.Close()
-		t.Fatal(err)
-	}
-	_, err = conn.Exec(ctx, string(migration), pgx.QueryExecModeSimpleProtocol)
-	conn.Release()
-	if err != nil {
-		pool.Close()
-		t.Fatalf("apply settlement migration: %v", err)
+	for _, migrationPath := range []string{"../../migrations/0038_merchant_settlement_batches.sql", "../../migrations/0041_merchant_settlement_reconciliation.sql"} {
+		migration, readErr := os.ReadFile(migrationPath)
+		if readErr != nil {
+			pool.Close()
+			t.Fatal(readErr)
+		}
+		conn, acquireErr := pool.Acquire(ctx)
+		if acquireErr != nil {
+			pool.Close()
+			t.Fatal(acquireErr)
+		}
+		_, execErr := conn.Exec(ctx, string(migration), pgx.QueryExecModeSimpleProtocol)
+		conn.Release()
+		if execErr != nil {
+			pool.Close()
+			t.Fatalf("apply settlement migration %s: %v", migrationPath, execErr)
+		}
 	}
 	return pool, cutoff
 }

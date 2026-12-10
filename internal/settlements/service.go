@@ -12,15 +12,20 @@ type systemClock struct{}
 func (systemClock) Now() time.Time { return time.Now().UTC() }
 
 type Service struct {
-	store Store
-	clock Clock
+	store  Store
+	clock  Clock
+	ledger ReconciliationLedger
 }
 
 func NewService(store Store, clock Clock) *Service {
+	return NewServiceWithLedger(store, nil, clock)
+}
+
+func NewServiceWithLedger(store Store, ledger ReconciliationLedger, clock Clock) *Service {
 	if clock == nil {
 		clock = systemClock{}
 	}
-	return &Service{store: store, clock: clock}
+	return &Service{store: store, clock: clock, ledger: ledger}
 }
 
 func (s *Service) CreateBatch(ctx context.Context, in CreateRequest) (Batch, error) {

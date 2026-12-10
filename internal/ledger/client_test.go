@@ -463,6 +463,22 @@ func TestListTransactionsForBalanceDoesNotFollowRedirects(t *testing.T) {
 	}
 }
 
+func TestGetTransactionByReferenceReturnsTypedNotFound(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+	baseURL, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewClient(baseURL, "scoped-test-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.GetTransactionByReference("settlement-source-ref"); !errors.Is(err, ErrTransactionNotFound) {
+		t.Fatalf("Blnk 404 must be distinguishable from provider failure: %v", err)
+	}
+}
+
 func TestNewClientRejectsCredentialsAndQueryInBaseURL(t *testing.T) {
 	for _, raw := range []string{
 		"https://user:password@blnk.example.test",

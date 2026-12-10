@@ -32,6 +32,9 @@ func NewHandlerWithAuthorization(a *auth.Service, service *Service, checker wall
 	mux.HandleFunc("GET /v1/admin/merchant-settlements/{id}", h.get)
 	mux.HandleFunc("POST /v1/admin/merchant-settlements/{id}/approve", h.approve)
 	mux.HandleFunc("POST /v1/admin/merchant-settlements/{id}/cancel", h.cancel)
+	mux.HandleFunc("POST /v1/admin/merchant-settlements/{id}/reconcile", h.reconcile)
+	mux.HandleFunc("GET /v1/admin/merchant-settlements/{id}/reconciliations", h.listReconciliations)
+	mux.HandleFunc("GET /v1/admin/merchant-settlements/{id}/reconciliations/{runID}", h.getReconciliation)
 	return mux
 }
 
@@ -126,6 +129,65 @@ func (h *Handler) cancel(w http.ResponseWriter, r *http.Request) {
 	writeSettlementJSON(w, http.StatusOK, map[string]any{"settlement": batch})
 }
 
+func (h *Handler) reconcile(w http.ResponseWriter, r *http.Request) {
+	actor, ok := h.authorize(w, r, "admin.merchant_settlements.reconcile")
+	if !ok {
+		return
+	}
+	if h.service == nil {
+		writeSettlementJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "merchant settlement reconciliation unavailable"})
+		return
+	}
+	run, err := h.service.ReconcileBatch(r.Context(), r.PathValue("id"), actor.ID)
+	if err != nil {
+		writeSettlementError(w, err)
+		return
+	}
+	_, items, err := h.service.GetReconciliationRun(r.Context(), r.PathValue("id"), run.ID)
+	if err != nil {
+		writeSettlementError(w, err)
+		return
+	}
+	writeSettlementJSON(w, http.StatusCreated, map[string]any{"reconciliation": run, "items": items})
+}
+
+func (h *Handler) listReconciliations(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.authorize(w, r, "admin.merchant_settlements.read"); !ok {
+		return
+	}
+	if h.service == nil {
+		writeSettlementJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "merchant settlement reconciliation unavailable"})
+		return
+	}
+	limit, err := parseBoundedInt(r.URL.Query().Get("limit"), 25, 1, 100)
+	if err != nil {
+		writeSettlementJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid pagination"})
+		return
+	}
+	runs, err := h.service.ListReconciliationRuns(r.Context(), r.PathValue("id"), limit)
+	if err != nil {
+		writeSettlementError(w, err)
+		return
+	}
+	writeSettlementJSON(w, http.StatusOK, map[string]any{"reconciliations": runs})
+}
+
+func (h *Handler) getReconciliation(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.authorize(w, r, "admin.merchant_settlements.read"); !ok {
+		return
+	}
+	if h.service == nil {
+		writeSettlementJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "merchant settlement reconciliation unavailable"})
+		return
+	}
+	run, items, err := h.service.GetReconciliationRun(r.Context(), r.PathValue("id"), r.PathValue("runID"))
+	if err != nil {
+		writeSettlementError(w, err)
+		return
+	}
+	writeSettlementJSON(w, http.StatusOK, map[string]any{"reconciliation": run, "items": items})
+}
+
 func parseBoundedInt(raw string, fallback, min, max int) (int, error) {
 	if raw == "" {
 		return fallback, nil
@@ -139,10 +201,12 @@ func parseBoundedInt(raw string, fallback, min, max int) (int, error) {
 
 func writeSettlementError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, ErrReconciliationUnavailable):
+		writeSettlementJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "merchant settlement reconciliation unavailable"})
+	case errors.Is(err, ErrReconciliationNotFound), errors.Is(err, ErrNotFound):
+		writeSettlementJSON(w, http.StatusNotFound, map[string]string{"error": "merchant settlement record not found"})
 	case errors.Is(err, ErrInvalidRequest):
 		writeSettlementJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "invalid merchant settlement request"})
-	case errors.Is(err, ErrNotFound):
-		writeSettlementJSON(w, http.StatusNotFound, map[string]string{"error": "merchant settlement not found"})
 	case errors.Is(err, ErrSelfApproval):
 		writeSettlementJSON(w, http.StatusForbidden, map[string]string{"error": "a different administrator must approve this settlement"})
 	case errors.Is(err, ErrInvalidState):
