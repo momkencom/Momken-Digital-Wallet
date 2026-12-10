@@ -378,7 +378,7 @@ func (s *Service) LoginWithPhoneAndPassword(ctx context.Context, rawPhone, passw
 	if err != nil {
 		return Result{}, err
 	}
-	if challenge.ChallengeID == "" || !s.clock.Now().Before(challenge.ExpiresAt) || (challenge.DeliveryStatus != "accepted" && challenge.DeliveryStatus != "unknown") {
+	if challenge.ChallengeID == "" || !s.clock.Now().Before(challenge.ExpiresAt) || (challenge.DeliveryStatus != "accepted") {
 		return Result{}, ErrMFAUnavailable
 	}
 	return Result{MFARequired: true, ChallengeID: challenge.ChallengeID, DeliveryStatus: challenge.DeliveryStatus, OTPExpiresAt: challenge.ExpiresAt, ResendAfter: challenge.ResendAfter}, nil
@@ -505,7 +505,7 @@ func (s *Service) RequestPasswordRecovery(ctx context.Context, rawPhone string) 
 	if err != nil {
 		return PhoneLoginChallenge{}, err
 	}
-	if challenge.ChallengeID == "" || !s.clock.Now().Before(challenge.ExpiresAt) || (challenge.DeliveryStatus != "accepted" && challenge.DeliveryStatus != "unknown") {
+	if challenge.ChallengeID == "" || !s.clock.Now().Before(challenge.ExpiresAt) || (challenge.DeliveryStatus != "accepted") {
 		return PhoneLoginChallenge{}, ErrMFAUnavailable
 	}
 	return challenge, nil

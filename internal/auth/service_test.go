@@ -857,6 +857,7 @@ type fakePasswordRecoveryIssuer struct {
 	verifies   int
 	requestErr error
 	verifyErr  error
+	deliveryStatus string
 }
 
 func (f *fakePasswordRecoveryIssuer) RequestPasswordRecovery(context.Context, string, string) (PhoneLoginChallenge, error) {
@@ -864,7 +865,9 @@ func (f *fakePasswordRecoveryIssuer) RequestPasswordRecovery(context.Context, st
 	if f.requestErr != nil {
 		return PhoneLoginChallenge{}, f.requestErr
 	}
-	return PhoneLoginChallenge{ChallengeID: "recovery-challenge", DeliveryStatus: "accepted", ExpiresAt: time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)}, nil
+	status := f.deliveryStatus
+	if status == "" { status = "accepted" }
+	return PhoneLoginChallenge{ChallengeID: "recovery-challenge", DeliveryStatus: status, ExpiresAt: time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)}, nil
 }
 func (f *fakePasswordRecoveryIssuer) VerifyPasswordRecovery(context.Context, string, string, string, string) error {
 	f.verifies++
@@ -891,6 +894,22 @@ func TestStaffPhoneLoginRequiresVerifiedPhoneMFA(t *testing.T) {
 	}
 	if !result.MFARequired || result.Token != "" || result.ChallengeID == "" || issuer.calls != 1 {
 		t.Fatalf("staff login must not issue a session before phone MFA: result=%+v calls=%d", result, issuer.calls)
+	}
+}
+
+func TestPasswordRecoveryDoesNotReturnUnverifiableUnknownDeliveryChallenge(t *testing.T) {
+	store := newMemoryStore()
+	created, err := NewService(store, testClock{time.Now().UTC()}).Register(context.Background(), "recovery-unknown@example.com", "old-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuer := &fakePasswordRecoveryIssuer{deliveryStatus: "unknown"}
+	service := NewService(store, testClock{time.Now().UTC()})
+	service.SetPasswordRecoveryChallengeIssuer(issuer)
+	phone := store.usersByEmail[created.User.Email].PhoneE164
+	challenge, err := service.RequestPasswordRecovery(context.Background(), phone)
+	if !errors.Is(err, ErrMFAUnavailable) {
+		t.Fatalf("unknown provider outcome must not be presented as a usable recovery challenge: challenge=%+v err=%v", challenge, err)
 	}
 }
 
