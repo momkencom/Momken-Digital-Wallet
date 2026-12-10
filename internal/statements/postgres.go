@@ -40,26 +40,54 @@ func (s *PostgresStore) ListWalletsForOwner(ctx context.Context, actor string) (
 
 func (s *PostgresStore) ListEntries(ctx context.Context, actor, wallet string, limit, offset int, from, to time.Time) ([]Entry, error) {
 	rows, err := s.pool.Query(ctx, `SELECT id,direction,precise_amount,amount_precision,currency,description,counterparty_name,counterparty_account_number_masked,status,created_at FROM (
- SELECT t.id,'debit'::text AS direction,t.precise_amount::text AS precise_amount,t.amount_precision::int AS amount_precision,t.currency,t.description,
- COALESCE(NULLIF(u.display_name,''),'Momken customer') AS counterparty_name,
- CASE WHEN length(u.account_number)>=4 THEN '••••••••' || right(u.account_number,4) ELSE '' END AS counterparty_account_number_masked,
- t.status,t.created_at
- FROM wallet_transfers t
- JOIN wallets source_wallet ON source_wallet.id=t.source_wallet_id AND source_wallet.owner_user_id=$1
- JOIN wallets destination_wallet ON destination_wallet.id=t.destination_wallet_id
- JOIN wallet_users u ON u.id=destination_wallet.owner_user_id
- WHERE t.actor_id=$1 AND t.source_wallet_id=$2 AND t.status='applied'
- UNION ALL
- SELECT t.id,'credit'::text AS direction,t.precise_amount::text AS precise_amount,t.amount_precision::int AS amount_precision,t.currency,t.description,
- COALESCE(NULLIF(u.display_name,''),'Momken customer') AS counterparty_name,
- CASE WHEN length(u.account_number)>=4 THEN '••••••••' || right(u.account_number,4) ELSE '' END AS counterparty_account_number_masked,
- t.status,t.created_at
- FROM wallet_transfers t
- JOIN wallets destination_wallet ON destination_wallet.id=t.destination_wallet_id AND destination_wallet.owner_user_id=$1
- JOIN wallets source_wallet ON source_wallet.id=t.source_wallet_id
- JOIN wallet_users u ON u.id=source_wallet.owner_user_id
- WHERE t.destination_wallet_id=$2 AND t.status='applied'
- ) movements WHERE ($3::timestamptz IS NULL OR created_at >= $3) AND ($4::timestamptz IS NULL OR created_at <= $4) ORDER BY created_at DESC,id DESC,direction ASC LIMIT $5 OFFSET $6`, actor, wallet, nullableDate(from), nullableDate(to), limit, offset)
+		SELECT t.id,'debit'::text AS direction,t.precise_amount::text,t.amount_precision::int,t.currency,t.description,
+			COALESCE(NULLIF(u.display_name,''),'Momken customer') AS counterparty_name,
+			CASE WHEN length(u.account_number)>=4 THEN '••••••••' || right(u.account_number,4) ELSE '' END AS counterparty_account_number_masked,
+			t.status,t.created_at
+		FROM wallet_transfers t
+		JOIN wallets sw ON sw.id=t.source_wallet_id AND sw.owner_user_id=$1
+		JOIN wallets dw ON dw.id=t.destination_wallet_id
+		JOIN wallet_users u ON u.id=dw.owner_user_id
+		WHERE t.actor_id=$1 AND t.source_wallet_id=$2 AND t.status='applied'
+		UNION ALL
+		SELECT t.id,'credit'::text,t.precise_amount::text,t.amount_precision::int,t.currency,t.description,
+			COALESCE(NULLIF(u.display_name,''),'Momken customer'),
+			CASE WHEN length(u.account_number)>=4 THEN '••••••••' || right(u.account_number,4) ELSE '' END,
+			t.status,t.created_at
+		FROM wallet_transfers t
+		JOIN wallets dw ON dw.id=t.destination_wallet_id AND dw.owner_user_id=$1
+		JOIN wallets sw ON sw.id=t.source_wallet_id
+		JOIN wallet_users u ON u.id=sw.owner_user_id
+		WHERE t.destination_wallet_id=$2 AND t.status='applied'
+		UNION ALL
+		SELECT p.id,'debit'::text,p.precise_amount::text,p.amount_precision::int,p.currency,p.description,
+			COALESCE(NULLIF(m.business_name,''),NULLIF(u.display_name,''),'Merchant'),
+			''::text,p.status,p.created_at
+		FROM wallet_purchases p
+		JOIN wallets sw ON sw.id=p.source_wallet_id AND sw.owner_user_id=$1
+		JOIN wallet_users u ON u.id=p.merchant_user_id
+		LEFT JOIN wallet_merchants m ON m.user_id=p.merchant_user_id
+		WHERE p.actor_user_id=$1 AND p.source_wallet_id=$2 AND p.status='applied'
+		UNION ALL
+		SELECT p.id,'credit'::text,p.precise_amount::text,p.amount_precision::int,p.currency,p.description,
+			COALESCE(NULLIF(u.display_name,''),'Momken customer'),
+			CASE WHEN length(u.account_number)>=4 THEN '••••••••' || right(u.account_number,4) ELSE '' END,
+			p.status,p.created_at
+		FROM wallet_purchases p
+		JOIN wallets dw ON dw.id=$2 AND dw.owner_user_id=$1 AND dw.blnk_balance_id=p.destination_balance_id
+		JOIN wallet_users u ON u.id=p.actor_user_id
+		WHERE p.merchant_user_id=$1 AND p.status='applied'
+		UNION ALL
+		SELECT f.id,'credit'::text,f.precise_amount::text,f.amount_precision::int,f.currency,
+			'Synthetic funding'::text,'Momken funding'::text,''::text,f.status,f.created_at
+		FROM wallet_synthetic_fundings f
+		JOIN wallets w ON w.id=f.wallet_id AND w.owner_user_id=$1
+		WHERE f.actor_user_id=$1 AND f.wallet_id=$2 AND f.status='applied'
+	) movements
+	WHERE ($3::timestamptz IS NULL OR created_at >= $3)
+	  AND ($4::timestamptz IS NULL OR created_at <= $4)
+	ORDER BY created_at DESC,id DESC,direction ASC LIMIT $5 OFFSET $6`,
+		actor, wallet, nullableDate(from), nullableDate(to), limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -77,6 +105,7 @@ func (s *PostgresStore) ListEntries(ctx context.Context, actor, wallet string, l
 	}
 	return result, nil
 }
+
 func nullableDate(v time.Time) any {
 	if v.IsZero() {
 		return nil
@@ -97,10 +126,28 @@ func (s *PostgresStore) ResolveWalletForAdmin(ctx context.Context, wallet string
 
 func (s *PostgresStore) ListAdminEntries(ctx context.Context, wallet string, limit, offset int, from, to time.Time) ([]Entry, error) {
 	rows, err := s.pool.Query(ctx, `SELECT id,direction,precise_amount,amount_precision,currency,description,status,created_at FROM (
- SELECT id,'debit'::text AS direction,precise_amount::text AS precise_amount,amount_precision::int AS amount_precision,currency,description,status,created_at FROM wallet_transfers WHERE source_wallet_id=$1 AND status='applied'
- UNION ALL
- SELECT id,'credit'::text AS direction,precise_amount::text AS precise_amount,amount_precision::int AS amount_precision,currency,description,status,created_at FROM wallet_transfers WHERE destination_wallet_id=$1 AND status='applied'
- ) movements WHERE ($2::timestamptz IS NULL OR created_at >= $2) AND ($3::timestamptz IS NULL OR created_at <= $3) ORDER BY created_at DESC,id DESC,direction ASC LIMIT $4 OFFSET $5`, wallet, nullableDate(from), nullableDate(to), limit, offset)
+		SELECT id,'debit'::text AS direction,precise_amount::text,amount_precision::int,currency,description,status,created_at
+		FROM wallet_transfers WHERE source_wallet_id=$1 AND status='applied'
+		UNION ALL
+		SELECT id,'credit'::text,precise_amount::text,amount_precision::int,currency,description,status,created_at
+		FROM wallet_transfers WHERE destination_wallet_id=$1 AND status='applied'
+		UNION ALL
+		SELECT p.id,'debit'::text,p.precise_amount::text,p.amount_precision::int,p.currency,p.description,p.status,p.created_at
+		FROM wallet_purchases p WHERE p.source_wallet_id=$1 AND p.status='applied'
+		UNION ALL
+		SELECT p.id,'credit'::text,p.precise_amount::text,p.amount_precision::int,p.currency,p.description,p.status,p.created_at
+		FROM wallet_purchases p
+		JOIN wallets w ON w.id=$1 AND w.blnk_balance_id=p.destination_balance_id
+		WHERE p.status='applied'
+		UNION ALL
+		SELECT f.id,'credit'::text,f.precise_amount::text,f.amount_precision::int,f.currency,
+			'Synthetic funding'::text,f.status,f.created_at
+		FROM wallet_synthetic_fundings f WHERE f.wallet_id=$1 AND f.status='applied'
+	) movements
+	WHERE ($2::timestamptz IS NULL OR created_at >= $2)
+	  AND ($3::timestamptz IS NULL OR created_at <= $3)
+	ORDER BY created_at DESC,id DESC,direction ASC LIMIT $4 OFFSET $5`,
+		wallet, nullableDate(from), nullableDate(to), limit, offset)
 	if err != nil {
 		return nil, err
 	}

@@ -31,7 +31,7 @@ Do not reuse the provisioning, transfer, balance-read, or synthetic-funding cred
 - [ ] Ensure the Flutter client persists refresh tokens in platform secure storage, rotates them on 401/expiry, handles refresh-token reuse revocation, and clears both tokens on logout. The current Flutter client stores only the access token and does not yet implement refresh-token rotation.
 - [ ] Ensure the client completes phone verification where required and presents the recipient confirmation details before transfer submission.
 - [ ] Complete device/platform security review, privacy review, load testing, and production monitoring/alerting.
-- [ ] Apply all migrations 0001–0021 to the production database in the approved maintenance/release window and verify backups/rollback procedures.
+- [ ] Review and apply all required migrations through 0034 to the production database in the approved maintenance/release window; migration 0034 adds bounded statement-history indexes. Verify backups, migration order, and rollback/recovery procedures.
 
 ## Verified in development
 

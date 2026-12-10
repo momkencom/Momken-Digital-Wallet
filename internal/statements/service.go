@@ -95,7 +95,7 @@ func statementResult(ctx context.Context, ledger Ledger, walletID, balanceID, cu
 	if err != nil {
 		return Statement{}, err
 	}
-	return Statement{WalletID: walletID, Currency: currency, Balance: Balance{Amount: amount.String(), Precision: ledgerBalance.Precision, Currency: currency}, Entries: entries, Limit: q.Limit, Offset: q.Offset, Source: "applied_internal_wallet_transfers"}, nil
+	return Statement{WalletID: walletID, Currency: currency, Balance: Balance{Amount: amount.String(), Precision: ledgerBalance.Precision, Currency: currency}, Entries: entries, Limit: q.Limit, Offset: q.Offset, Source: "blnk_balance_and_application_posting_records"}, nil
 }
 func (s *Service) Balances(ctx context.Context, actorID string) ([]WalletBalance, error) {
 	if s == nil || s.store == nil || s.ledger == nil || strings.TrimSpace(actorID) == "" {

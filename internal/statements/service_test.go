@@ -150,3 +150,15 @@ func (l *multiBalanceLedger) GetBalance(id string) (*Balance, error) {
 	}
 	return l.balances[id], nil
 }
+
+func TestStatementIdentifiesBalanceAndPostingHistorySources(t *testing.T) {
+	store := &fakeStore{balanceID: "bln_wallet", currency: "YER"}
+	ledger := &fakeLedger{balance: &Balance{Amount: "100", Precision: 2, Currency: "YER"}}
+	got, err := NewService(store, ledger).Statement(context.Background(), "user1", "wallet1", Query{Limit: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Source != "blnk_balance_and_application_posting_records" {
+		t.Fatalf("statement source must distinguish authoritative Blnk balance from application history, got %q", got.Source)
+	}
+}
