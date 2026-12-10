@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const beneficiarySelect = `SELECT id,merchant_user_id,provider_key,provider_reference,status,created_by,COALESCE(verified_by,''),COALESCE(verification_method,''),COALESCE(verification_reference,''),created_at::text,COALESCE(verified_at::text,'') FROM wallet_merchant_payout_beneficiaries`
+const beneficiarySelect = `SELECT id,merchant_user_id,provider_key,provider_reference,status,created_by,COALESCE(verified_by,''),COALESCE(verification_method,''),COALESCE(verification_reference,''),created_at,verified_at FROM wallet_merchant_payout_beneficiaries`
 
 type beneficiaryScanner interface{ Scan(...any) error }
 
@@ -165,7 +165,7 @@ func (s *PostgresStore) ListBeneficiaries(ctx context.Context, merchant, status 
 }
 
 func (s *PostgresStore) ListBeneficiaryEvents(ctx context.Context, id string, limit int) ([]BeneficiaryEvent, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id,beneficiary_id,event_type,COALESCE(from_status,''),to_status,actor_user_id,COALESCE(verification_method,''),COALESCE(verification_reference,''),correlation_id,created_at::text FROM wallet_merchant_beneficiary_events WHERE beneficiary_id=$1 ORDER BY created_at DESC,id DESC LIMIT $2`, id, limit)
+	rows, err := s.pool.Query(ctx, `SELECT id,beneficiary_id,event_type,COALESCE(from_status,''),to_status,actor_user_id,COALESCE(verification_method,''),COALESCE(verification_reference,''),correlation_id,created_at FROM wallet_merchant_beneficiary_events WHERE beneficiary_id=$1 ORDER BY created_at DESC,id DESC LIMIT $2`, id, limit)
 	if err != nil {
 		return nil, err
 	}

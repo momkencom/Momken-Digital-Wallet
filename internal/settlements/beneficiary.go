@@ -5,6 +5,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"time"
 )
 
 var (
@@ -28,17 +29,17 @@ type VerifyBeneficiaryRequest struct {
 	VerificationReference string
 }
 type Beneficiary struct {
-	ID                    string `json:"id"`
-	MerchantUserID        string `json:"merchant_user_id"`
-	ProviderKey           string `json:"provider_key"`
-	ProviderReference     string `json:"provider_reference"`
-	Status                string `json:"status"`
-	CreatedBy             string `json:"created_by"`
-	VerifiedBy            string `json:"verified_by,omitempty"`
-	VerificationMethod    string `json:"verification_method,omitempty"`
-	VerificationReference string `json:"verification_reference,omitempty"`
-	CreatedAt             string `json:"created_at"`
-	VerifiedAt            string `json:"verified_at,omitempty"`
+	ID                    string     `json:"id"`
+	MerchantUserID        string     `json:"merchant_user_id"`
+	ProviderKey           string     `json:"provider_key"`
+	ProviderReference     string     `json:"provider_reference"`
+	Status                string     `json:"status"`
+	CreatedBy             string     `json:"created_by"`
+	VerifiedBy            string     `json:"verified_by,omitempty"`
+	VerificationMethod    string     `json:"verification_method,omitempty"`
+	VerificationReference string     `json:"verification_reference,omitempty"`
+	CreatedAt             time.Time  `json:"created_at"`
+	VerifiedAt            *time.Time `json:"verified_at,omitempty"`
 }
 
 func validateCreateBeneficiary(in CreateBeneficiaryRequest) error {
@@ -137,16 +138,16 @@ func (s *Service) ListBeneficiaries(ctx context.Context, merchant, status string
 }
 
 type BeneficiaryEvent struct {
-	ID                    string `json:"id"`
-	BeneficiaryID         string `json:"beneficiary_id"`
-	EventType             string `json:"event_type"`
-	FromStatus            string `json:"from_status,omitempty"`
-	ToStatus              string `json:"to_status"`
-	ActorUserID           string `json:"actor_user_id"`
-	VerificationMethod    string `json:"verification_method,omitempty"`
-	VerificationReference string `json:"verification_reference,omitempty"`
-	CorrelationID         string `json:"correlation_id"`
-	CreatedAt             string `json:"created_at"`
+	ID                    string    `json:"id"`
+	BeneficiaryID         string    `json:"beneficiary_id"`
+	EventType             string    `json:"event_type"`
+	FromStatus            string    `json:"from_status,omitempty"`
+	ToStatus              string    `json:"to_status"`
+	ActorUserID           string    `json:"actor_user_id"`
+	VerificationMethod    string    `json:"verification_method,omitempty"`
+	VerificationReference string    `json:"verification_reference,omitempty"`
+	CorrelationID         string    `json:"correlation_id"`
+	CreatedAt             time.Time `json:"created_at"`
 }
 type BeneficiaryHistoryRepository interface {
 	ListBeneficiaryEvents(context.Context, string, int) ([]BeneficiaryEvent, error)
