@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -261,6 +262,80 @@ func TestPostgresOTPChallengeIsBoundToPurposeAndChallengeID(t *testing.T) {
 	}
 	if expiredConsumed != nil {
 		t.Fatal("expired OTP must not be marked verified")
+	}
+
+	// Parallel verification must consume a valid challenge exactly once.
+	concurrentPhone := "+967777454772"
+	if _, err := pool.Exec(ctx, "INSERT INTO wallet_users(id,phone_e164,phone_verified_at,role,status) VALUES('concurrent-customer',$1,$2,'customer','active')", concurrentPhone, now); err != nil {
+		t.Fatal(err)
+	}
+	concurrentChallenge := Challenge{ID: "concurrent-verify", UserID: "concurrent-customer", Phone: concurrentPhone, Purpose: PurposeLogin, CodeHash: "1212121212121212121212121212121212121212121212121212121212121212", Status: StatusSending, CreatedAt: now, ExpiresAt: now.Add(CodeTTL)}
+	if err := store.CreateChallenge(ctx, concurrentChallenge); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkAccepted(ctx, concurrentChallenge.ID, "wa-concurrent"); err != nil {
+		t.Fatal(err)
+	}
+	const parallelVerifications = 12
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	var successCount, invalidCount int
+	var resultMu sync.Mutex
+	for i := 0; i < parallelVerifications; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			err := store.VerifyChallenge(ctx, concurrentChallenge.ID, concurrentChallenge.UserID, concurrentPhone, PurposeLogin, concurrentChallenge.CodeHash, now)
+			resultMu.Lock()
+			defer resultMu.Unlock()
+			if err == nil {
+				successCount++
+			} else if errors.Is(err, ErrInvalidCode) {
+				invalidCount++
+			} else {
+				t.Errorf("unexpected concurrent verification error: %v", err)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if successCount != 1 || invalidCount != parallelVerifications-1 {
+		t.Fatalf("parallel correct-code verification must succeed exactly once: success=%d invalid=%d", successCount, invalidCount)
+	}
+
+	// Concurrent resend requests for the same user/phone are serialized;
+	// only one challenge may be created inside the 60-second throttle.
+	resendRacePhone := "+967777454773"
+	if _, err := pool.Exec(ctx, "INSERT INTO wallet_users(id,phone_e164,phone_verified_at,role,status) VALUES('resend-race-customer',$1,$2,'customer','active')", resendRacePhone, now); err != nil {
+		t.Fatal(err)
+	}
+	const parallelRequests = 8
+	requestStart := make(chan struct{})
+	var requestWG sync.WaitGroup
+	var createdCount, limitedCount int
+	for i := 0; i < parallelRequests; i++ {
+		requestWG.Add(1)
+		go func(i int) {
+			defer requestWG.Done()
+			<-requestStart
+			challenge := Challenge{ID: fmt.Sprintf("resend-race-%d", i), UserID: "resend-race-customer", Phone: resendRacePhone, Purpose: PurposeLogin, CodeHash: "abababababababababababababababababababababababababababababababab", Status: StatusSending, CreatedAt: now.Add(4 * time.Hour), ExpiresAt: now.Add(4*time.Hour + CodeTTL)}
+			err := store.CreateChallenge(ctx, challenge)
+			resultMu.Lock()
+			defer resultMu.Unlock()
+			if err == nil {
+				createdCount++
+			} else if errors.Is(err, ErrRateLimited) {
+				limitedCount++
+			} else {
+				t.Errorf("unexpected concurrent OTP request error: %v", err)
+			}
+		}(i)
+	}
+	close(requestStart)
+	requestWG.Wait()
+	if createdCount != 1 || limitedCount != parallelRequests-1 {
+		t.Fatalf("parallel OTP requests must enforce resend throttle: created=%d limited=%d", createdCount, limitedCount)
 	}
 
 }
