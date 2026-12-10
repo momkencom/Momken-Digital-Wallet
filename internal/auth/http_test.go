@@ -251,7 +251,7 @@ func TestLogoutAllEndpointRequiresBearerAndRevokesAllSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	secondChallenge, err := service.Login(t.Context(), "logout-all-http@example.com", "a-long-password-123")
+	secondChallenge, err := loginRegisteredFixture(t, service, store, "logout-all-http@example.com", "a-long-password-123")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -318,9 +318,9 @@ func TestPendingStaffCanUseOnlyPhoneEnrollmentEndpoints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	authDB.user = auth.User{ID: "pending-operations", Email: "pending-operations@example.test", Role: "operations", Status: "pending_verification", PasswordHash: passwordHash}
+	authDB.user = auth.User{ID: "pending-operations", Email: "pending-operations@example.test", PhoneE164: "+967777454765", Role: "operations", Status: "pending_verification", PasswordHash: passwordHash}
 	authService := auth.NewService(authDB, nil)
-	login, err := authService.Login(context.Background(), authDB.user.Email, "staff-password-123")
+	login, err := authService.LoginWithPhoneAndPassword(context.Background(), authDB.user.PhoneE164, "staff-password-123")
 	if err != nil {
 		t.Fatal(err)
 	}

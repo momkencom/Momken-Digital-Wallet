@@ -24,7 +24,7 @@ import (
 var (
 	ErrEmailAlreadyRegistered    = errors.New("email already registered")
 	ErrPhoneAlreadyRegistered    = errors.New("phone already registered")
-	ErrInvalidCredentials        = errors.New("invalid email or password")
+	ErrInvalidCredentials        = errors.New("invalid phone or password")
 	ErrUnauthenticated           = errors.New("authentication required")
 	ErrInvalidInput              = errors.New("invalid authentication input")
 	ErrAlternateNumberTaken      = errors.New("alternate number is already in use")
@@ -71,7 +71,6 @@ type Session struct {
 }
 type Store interface {
 	CreateUserWithSession(context.Context, User, Session) (User, error)
-	UserByEmail(context.Context, string) (User, error)
 	UserByID(context.Context, string) (User, error)
 	CreateSessionWithAudit(context.Context, Session, string, string) error
 	SessionByTokenHash(context.Context, string) (Session, error)
@@ -385,83 +384,6 @@ func (s *Service) LoginWithPhoneAndPassword(ctx context.Context, rawPhone, passw
 	return Result{MFARequired: true, ChallengeID: challenge.ChallengeID, DeliveryStatus: challenge.DeliveryStatus, OTPExpiresAt: challenge.ExpiresAt, ResendAfter: challenge.ResendAfter}, nil
 }
 
-func (s *Service) Login(ctx context.Context, email, password string) (Result, error) {
-	if s == nil || s.store == nil {
-		return Result{}, errors.New("authentication service is not configured")
-	}
-	email, err := normalizeEmail(email)
-	if err != nil || len(password) == 0 || len(password) > 128 {
-		return Result{}, ErrInvalidCredentials
-	}
-	user, err := s.store.UserByEmail(ctx, email)
-	if err != nil {
-		if errors.Is(err, ErrInvalidCredentials) {
-			_ = argon2.IDKey([]byte(password), []byte("momken-wallet-dummy-salt"), argonIterations, argonMemory, argonParallelism, argonKeyLength)
-			return Result{}, ErrInvalidCredentials
-		}
-		return Result{}, fmt.Errorf("load account for authentication: %w", err)
-	}
-	if user.Status != "active" && !(user.Status == "pending_verification" && isStaffRole(user.Role)) {
-		return Result{}, ErrInvalidCredentials
-	}
-	valid, err := VerifyPassword(user.PasswordHash, password)
-	if err != nil || !valid {
-		return Result{}, ErrInvalidCredentials
-	}
-	if isStaffRole(user.Role) && user.Status == "pending_verification" {
-		token, err := randomToken(32)
-		if err != nil {
-			return Result{}, err
-		}
-		now := s.clock.Now()
-		expires := now.Add(5 * time.Minute)
-		session := Session{TokenHash: hashToken(token), UserID: user.ID, ExpiresAt: expires}
-		withSessionMetadata(ctx, &session)
-		if err := s.store.CreateSessionWithAudit(ctx, session, "auth.staff.mfa_enrollment_started", user.ID); err != nil {
-			return Result{}, fmt.Errorf("persist restricted staff enrollment session: %w", err)
-		}
-		user.PasswordHash = ""
-		return Result{User: user, Token: token, TokenType: "Bearer", ExpiresAt: expires, MFAEnrollmentRequired: true}, nil
-	}
-	if user.Role == "customer" || isStaffRole(user.Role) {
-		if user.PhoneE164 == "" || user.PhoneVerifiedAt == nil {
-			return Result{}, ErrInvalidCredentials
-		}
-		if s.phoneLoginIssuer == nil {
-			return Result{}, ErrMFAUnavailable
-		}
-		challenge, err := s.phoneLoginIssuer.RequestLogin(ctx, user.ID, user.PhoneE164)
-		if err != nil {
-			return Result{}, err
-		}
-		if challenge.ChallengeID == "" || !s.clock.Now().Before(challenge.ExpiresAt) || (challenge.DeliveryStatus != "accepted" && challenge.DeliveryStatus != "unknown") {
-			return Result{}, ErrMFAUnavailable
-		}
-		return Result{MFARequired: true, ChallengeID: challenge.ChallengeID, DeliveryStatus: challenge.DeliveryStatus, OTPExpiresAt: challenge.ExpiresAt, ResendAfter: challenge.ResendAfter}, nil
-	}
-	token, err := randomToken(32)
-	if err != nil {
-		return Result{}, err
-	}
-	refreshToken, err := randomToken(32)
-	if err != nil {
-		return Result{}, err
-	}
-	familyToken, err := randomToken(32)
-	if err != nil {
-		return Result{}, err
-	}
-	now := s.clock.Now()
-	expires := now.Add(sessionTTL)
-	refreshExpires := now.Add(refreshSessionTTL)
-	session := Session{TokenHash: hashToken(token), RefreshTokenHash: hashToken(refreshToken), FamilyID: hashToken(familyToken), UserID: user.ID, ExpiresAt: expires, RefreshExpiresAt: refreshExpires}
-	withSessionMetadata(ctx, &session)
-	if err := s.store.CreateSessionWithAudit(ctx, session, "auth.login", user.ID); err != nil {
-		return Result{}, fmt.Errorf("persist login session: %w", err)
-	}
-	user.PasswordHash = ""
-	return Result{User: user, Token: token, TokenType: "Bearer", ExpiresAt: expires, RefreshToken: refreshToken, RefreshExpiresAt: refreshExpires}, nil
-}
 func (s *Service) VerifiedPhoneUser(ctx context.Context, phone string) (User, error) {
 	if s == nil || s.store == nil || len(phone) != 13 || !strings.HasPrefix(phone, "+9677") {
 		return User{}, ErrInvalidCredentials

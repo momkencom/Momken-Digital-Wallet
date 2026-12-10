@@ -103,9 +103,6 @@ func (s *PostgresStore) CreatePhoneUserWithSession(ctx context.Context, u User, 
 	return u, nil
 }
 
-func (s *PostgresStore) UserByEmail(ctx context.Context, email string) (User, error) {
-	return scanUser(s.pool.QueryRow(ctx, `SELECT id,email,password_hash,role,status,created_at,account_number,phone_e164,phone_verified_at,display_name,alternate_number FROM wallet_users WHERE lower(email)=$1`, email))
-}
 func (s *PostgresStore) UserByPhone(ctx context.Context, phone string) (User, error) {
 	return scanUser(s.pool.QueryRow(ctx, `SELECT id,email,password_hash,role,status,created_at,account_number,phone_e164,phone_verified_at,display_name,alternate_number FROM wallet_users WHERE phone_e164=$1`, phone))
 }

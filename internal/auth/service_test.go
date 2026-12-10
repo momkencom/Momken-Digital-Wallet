@@ -213,6 +213,9 @@ func (m *memoryStore) ResetPasswordAndRevokeSessions(_ context.Context, userID, 
 		if user.ID == userID && user.Status == "active" && user.PhoneVerifiedAt != nil && user.PhoneE164 == phone {
 			user.PasswordHash = newHash
 			m.usersByEmail[email] = user
+			if user.PhoneE164 != "" {
+				m.usersByPhone[user.PhoneE164] = user
+			}
 			for hash, session := range m.sessions {
 				if session.UserID == userID {
 					m.revoked[hash] = true
@@ -233,6 +236,9 @@ func (m *memoryStore) ChangePasswordAndRevokeSessions(_ context.Context, userID,
 			}
 			user.PasswordHash = newHash
 			m.usersByEmail[email] = user
+			if user.PhoneE164 != "" {
+				m.usersByPhone[user.PhoneE164] = user
+			}
 			for hash, session := range m.sessions {
 				if session.UserID == userID {
 					m.revoked[hash] = true
@@ -314,6 +320,18 @@ func TestAlternateNumberCanBeChosenOnlyOnceAndMustBeUnique(t *testing.T) {
 	}
 }
 
+func loginRegisteredFixture(t *testing.T, service *Service, store *memoryStore, fixtureKey, password string) (Result, error) {
+	t.Helper()
+	user, ok := store.usersByEmail[strings.ToLower(fixtureKey)]
+	if !ok {
+		user, ok = store.usersByEmail[fixtureKey]
+	}
+	if !ok {
+		t.Fatalf("test fixture %q not found", fixtureKey)
+	}
+	return service.LoginWithPhoneAndPassword(t.Context(), user.PhoneE164, password)
+}
+
 func TestLoginAuthenticatesAndRequiresPhoneMFA(t *testing.T) {
 	store := newMemoryStore()
 	svc := NewService(store, testClock{time.Now().UTC()})
@@ -321,10 +339,10 @@ func TestLoginAuthenticatesAndRequiresPhoneMFA(t *testing.T) {
 	if _, err := svc.Register(context.Background(), "user@example.com", "a-long-password-123"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Login(context.Background(), "USER@example.com", "wrong-password-123"); !errors.Is(err, ErrInvalidCredentials) {
+	if _, err := loginRegisteredFixture(t, svc, store, "user@example.com", "wrong-password-123"); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("expected generic invalid credentials, got %v", err)
 	}
-	challenge, err := svc.Login(context.Background(), "USER@example.com", "a-long-password-123")
+	challenge, err := loginRegisteredFixture(t, svc, store, "user@example.com", "a-long-password-123")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -450,7 +468,7 @@ func TestChangePasswordUpdatesHashAndRevokesEverySession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	secondChallenge, err := service.Login(context.Background(), "password-change@example.com", "old-password-123")
+	secondChallenge, err := loginRegisteredFixture(t, service, store, "password-change@example.com", "old-password-123")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -467,10 +485,10 @@ func TestChangePasswordUpdatesHashAndRevokesEverySession(t *testing.T) {
 	if _, err := service.Authenticate(context.Background(), second.Token); !errors.Is(err, ErrUnauthenticated) {
 		t.Fatalf("password change must revoke other sessions: %v", err)
 	}
-	if _, err := service.Login(context.Background(), "password-change@example.com", "old-password-123"); !errors.Is(err, ErrInvalidCredentials) {
+	if _, err := loginRegisteredFixture(t, service, store, "password-change@example.com", "old-password-123"); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("old password must stop working: %v", err)
 	}
-	newChallenge, err := service.Login(context.Background(), "password-change@example.com", "new-password-456")
+	newChallenge, err := loginRegisteredFixture(t, service, store, "password-change@example.com", "new-password-456")
 	if err != nil || !newChallenge.MFARequired {
 		t.Fatalf("new password should reach MFA: challenge=%+v err=%v", newChallenge, err)
 	}
@@ -698,7 +716,7 @@ func (m *memoryStore) CreatePhoneUserWithSession(_ context.Context, u User, sess
 	return u, nil
 }
 
-func TestEmailPasswordLoginWithVerifiedPhoneRequiresMFA(t *testing.T) {
+func TestPhonePasswordLoginWithVerifiedPhoneRequiresMFA(t *testing.T) {
 	store := newMemoryStore()
 	service := NewService(store, testClock{time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)})
 	created, err := service.Register(context.Background(), "email-phone-mfa@example.com", "long-password-123")
@@ -713,7 +731,7 @@ func TestEmailPasswordLoginWithVerifiedPhoneRequiresMFA(t *testing.T) {
 	store.usersByPhone[user.PhoneE164] = user
 	issuer := &fakePhoneLoginIssuer{result: PhoneLoginChallenge{ChallengeID: "email-mfa-challenge", DeliveryStatus: "accepted", ExpiresAt: time.Date(2026, 12, 8, 12, 5, 0, 0, time.UTC)}}
 	service.SetPhoneLoginChallengeIssuer(issuer)
-	result, err := service.Login(context.Background(), user.Email, "long-password-123")
+	result, err := loginRegisteredFixture(t, service, store, user.Email, "long-password-123")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -765,7 +783,7 @@ func TestLogoutAllRevokesEverySessionForAuthenticatedUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	secondChallenge, err := svc.Login(t.Context(), "logout-all@example.com", "a-long-password-123")
+	secondChallenge, err := loginRegisteredFixture(t, svc, store, "logout-all@example.com", "a-long-password-123")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -807,7 +825,7 @@ func TestAuthenticateVerifiedCustomerRequiresVerifiedPhone(t *testing.T) {
 	}
 }
 
-func TestCustomerEmailLoginFailsClosedWithoutVerifiedPhone(t *testing.T) {
+func TestCustomerPhoneLoginFailsClosedWithoutVerifiedPhone(t *testing.T) {
 	store := newMemoryStore()
 	service := NewService(store, testClock{time.Now().UTC()})
 	created, err := service.Register(context.Background(), "unverified-email@example.com", "Fintech-test-passphrase-2026")
@@ -818,7 +836,7 @@ func TestCustomerEmailLoginFailsClosedWithoutVerifiedPhone(t *testing.T) {
 	user.PhoneE164 = ""
 	user.PhoneVerifiedAt = nil
 	store.usersByEmail[user.Email] = user
-	if _, err := service.Login(context.Background(), user.Email, "Fintech-test-passphrase-2026"); !errors.Is(err, ErrInvalidCredentials) {
+	if _, err := loginRegisteredFixture(t, service, store, user.Email, "Fintech-test-passphrase-2026"); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("customer without verified phone must not log in: %v", err)
 	}
 }
@@ -829,7 +847,7 @@ func TestCustomerLoginFailsClosedWhenMFAProviderUnavailable(t *testing.T) {
 	if _, err := service.Register(context.Background(), "mfa-unavailable@example.com", "Fintech-test-passphrase-2026"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.Login(context.Background(), "mfa-unavailable@example.com", "Fintech-test-passphrase-2026"); !errors.Is(err, ErrMFAUnavailable) {
+	if _, err := loginRegisteredFixture(t, service, store, "mfa-unavailable@example.com", "Fintech-test-passphrase-2026"); !errors.Is(err, ErrMFAUnavailable) {
 		t.Fatalf("missing second-factor provider must fail closed: %v", err)
 	}
 }
@@ -853,7 +871,7 @@ func (f *fakePasswordRecoveryIssuer) VerifyPasswordRecovery(context.Context, str
 	return f.verifyErr
 }
 
-func TestStaffEmailLoginRequiresVerifiedPhoneMFA(t *testing.T) {
+func TestStaffPhoneLoginRequiresVerifiedPhoneMFA(t *testing.T) {
 	store := newMemoryStore()
 	created, err := store.CreateUserWithSession(context.Background(), User{
 		ID: "staff-mfa", Email: "staff-mfa@example.com", Role: "admin", Status: "active",
@@ -867,7 +885,7 @@ func TestStaffEmailLoginRequiresVerifiedPhoneMFA(t *testing.T) {
 	service := NewService(store, testClock{time.Now().UTC()})
 	issuer := &fakePhoneLoginIssuer{}
 	service.SetPhoneLoginChallengeIssuer(issuer)
-	result, err := service.Login(context.Background(), "staff-mfa@example.com", "staff-password-123")
+	result, err := loginRegisteredFixture(t, service, store, "staff-mfa@example.com", "staff-password-123")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -901,10 +919,10 @@ func TestPasswordRecoveryRequiresPurposeBoundOTPAndRevokesAllSessions(t *testing
 	if _, err := service.Authenticate(context.Background(), created.Token); !errors.Is(err, ErrUnauthenticated) {
 		t.Fatalf("password recovery must revoke existing sessions: %v", err)
 	}
-	if _, err := service.Login(context.Background(), created.User.Email, "old-password-123"); !errors.Is(err, ErrInvalidCredentials) {
+	if _, err := loginRegisteredFixture(t, service, store, created.User.Email, "old-password-123"); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("old password must stop working: %v", err)
 	}
-	if _, err := service.Login(context.Background(), created.User.Email, "new-password-456"); !errors.Is(err, ErrMFAUnavailable) {
+	if _, err := loginRegisteredFixture(t, service, store, created.User.Email, "new-password-456"); !errors.Is(err, ErrMFAUnavailable) {
 		t.Fatalf("new password must be accepted and proceed to login MFA: %v", err)
 	}
 }
@@ -920,10 +938,11 @@ func mustHashPassword(t *testing.T, password string) string {
 
 func TestPendingStaffLoginGetsPhoneEnrollmentOnlySession(t *testing.T) {
 	store := newMemoryStore()
-	user := User{ID: "pending-admin", Email: "pending-admin@example.com", Role: "admin", Status: "pending_verification", PasswordHash: mustHashPassword(t, "staff-password-123")}
+	user := User{ID: "pending-admin", Email: "pending-admin@example.com", PhoneE164: "+967777454765", Role: "admin", Status: "pending_verification", PasswordHash: mustHashPassword(t, "staff-password-123")}
 	store.usersByEmail[user.Email] = user
+	store.usersByPhone[user.PhoneE164] = user
 	service := NewService(store, testClock{time.Now().UTC()})
-	result, err := service.Login(context.Background(), user.Email, "staff-password-123")
+	result, err := loginRegisteredFixture(t, service, store, user.Email, "staff-password-123")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1183,5 +1202,26 @@ func TestPendingStaffPhoneLoginReturnsRestrictedEnrollmentToken(t *testing.T) {
 	}
 	if !result.MFAEnrollmentRequired || result.Token == "" || result.RefreshToken != "" || result.User.ID != user.ID {
 		t.Fatalf("pending staff phone login must return restricted enrollment token only: %+v", result)
+	}
+}
+
+func TestPhoneOnlyLoginRejectsEmailIdentifier(t *testing.T) {
+	store := newMemoryStore()
+	user := User{
+		ID: "phone-only-auth", Email: "legacy@example.com", PhoneE164: "+967777454765",
+		PhoneVerifiedAt: ptrTime(time.Now().UTC()), Role: "customer", Status: "active",
+		PasswordHash: mustHashPassword(t, "valid-password-123"),
+	}
+	store.usersByPhone[user.PhoneE164] = user
+	store.usersByEmail[user.Email] = user
+	issuer := &fakePhoneLoginIssuer{}
+	service := NewService(store, testClock{time.Now().UTC()})
+	service.SetPhoneLoginChallengeIssuer(issuer)
+
+	if _, err := service.LoginWithPhoneAndPassword(t.Context(), user.Email, "valid-password-123"); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("email must never be accepted as a login identifier: %v", err)
+	}
+	if issuer.calls != 0 {
+		t.Fatalf("email login must not issue an OTP challenge, calls=%d", issuer.calls)
 	}
 }
