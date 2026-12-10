@@ -86,7 +86,7 @@ func Load() (Config, error) {
 		BlnkTransferAPIKey:             os.Getenv("BLNK_TRANSFER_API_KEY"),
 		BlnkBalanceReadAPIKey:          os.Getenv("BLNK_BALANCE_READ_API_KEY"),
 		WAMomkenBaseURL:                env("WA_MOMKEN_BASE_URL", "https://wa.momken.com"),
-		WAMomkenAPIKey:                 os.Getenv("WA_MOMKEN_API_KEY"),
+		WAMomkenAPIKey:                 strings.TrimSpace(os.Getenv("WA_MOMKEN_API_KEY")),
 		PhoneOTPHashSecret:             os.Getenv("PHONE_OTP_HASH_SECRET"),
 		AppEnvironment:                 env("APP_ENV", "production"),
 		SyntheticFundingEnabled:        syntheticEnabled,

@@ -166,3 +166,24 @@ func TestWAClientExposesSafeProviderRejectionCode(t *testing.T) {
 		t.Fatal("provider error must not expose arbitrary response text")
 	}
 }
+
+func TestWAClientTrimsConfiguredAPIKey(t *testing.T) {
+	var authorization string
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authorization = r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(`{"id":"msg-trim","status":"accepted"}`))
+	}))
+	defer server.Close()
+	client, err := NewWAClient(server.URL, "  test-key \n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.httpClient = server.Client()
+	if _, err := client.SendOTP(context.Background(), "967712345678", "654321"); err != nil {
+		t.Fatal(err)
+	}
+	if authorization != "Bearer test-key" {
+		t.Fatalf("API key was not normalized: %q", authorization)
+	}
+}

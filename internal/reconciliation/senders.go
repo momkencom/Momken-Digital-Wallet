@@ -39,7 +39,7 @@ func NewWhatsAppNotificationSender(baseURL, key string, client *http.Client) (*W
 		client = &http.Client{Timeout: 10 * time.Second}
 	}
 	u.Path = strings.TrimRight(u.Path, "/") + "/v1/messages"
-	return &WhatsAppNotificationSender{endpoint: u.String(), key: key, client: client}, nil
+	return &WhatsAppNotificationSender{endpoint: u.String(), key: strings.TrimSpace(key), client: client}, nil
 }
 func (s *WhatsAppNotificationSender) Send(ctx context.Context, j DeliveryJob) (string, error) {
 	if s == nil || s.client == nil || j.Channel != ChannelWhatsApp || ValidateNotificationRecipient(string(ChannelWhatsApp), j.Address) != nil {

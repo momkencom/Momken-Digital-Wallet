@@ -129,3 +129,23 @@ func TestWebhookSenderRejectsSpecialPurposeResolvedAddresses(t *testing.T) {
 		}
 	}
 }
+
+func TestWhatsAppSenderTrimsConfiguredAPIKey(t *testing.T) {
+	var authorization string
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authorization = r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = io.WriteString(w, `{"id":"wa-trim","status":"accepted"}`)
+	}))
+	defer server.Close()
+	sender, err := NewWhatsAppNotificationSender(server.URL, "  test-key \n", server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sender.Send(context.Background(), DeliveryJob{ID: "d-trim", Channel: ChannelWhatsApp, Address: "967712345678"}); err != nil {
+		t.Fatal(err)
+	}
+	if authorization != "Bearer test-key" {
+		t.Fatalf("API key was not normalized: %q", authorization)
+	}
+}
