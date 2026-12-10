@@ -47,7 +47,7 @@ func (s *fakeStore) MarkUnknown(_ context.Context, id, messageID string) error {
 }
 func (s *fakeStore) VerifyChallenge(_ context.Context, challengeID, userID, phone, purpose, codeHash string, now time.Time) error {
 	s.verifiedChallengeID = challengeID
-	if challengeID == "" || challengeID != s.challenge.ID || (s.challenge.Purpose != "" && s.challenge.Purpose != purpose) {
+	if challengeID == "" || challengeID != s.challenge.ID || s.challenge.Status != StatusAccepted || (s.challenge.Purpose != "" && s.challenge.Purpose != purpose) {
 		return ErrInvalidCode
 	}
 	if s.verifyErr != nil {
@@ -148,7 +148,7 @@ func TestVerifyOTPRequiresSixDigits(t *testing.T) {
 }
 
 func TestVerifyPassesOnlyHMACToPersistence(t *testing.T) {
-	store := &fakeStore{challenge: Challenge{ID: "challenge-1"}}
+	store := &fakeStore{challenge: Challenge{ID: "challenge-1", Status: StatusAccepted}}
 	secret := []byte("0123456789abcdef0123456789abcdef")
 	svc := NewService(store, &fakeSender{}, secret, nil)
 	if err := svc.Verify(context.Background(), "challenge-1", "user-1", "712345678", "654321"); err != nil {
@@ -176,7 +176,7 @@ func TestRequestLoginCreatesPurposeBoundChallenge(t *testing.T) {
 }
 
 func TestVerifyLoginBindsCodeToLoginPurposeAndChallengeID(t *testing.T) {
-	store := &fakeStore{challenge: Challenge{ID: "login-challenge", Purpose: PurposeLogin}}
+	store := &fakeStore{challenge: Challenge{ID: "login-challenge", Purpose: PurposeLogin, Status: StatusAccepted}}
 	svc := NewService(store, &fakeSender{}, []byte("0123456789abcdef0123456789abcdef"), nil)
 	if err := svc.VerifyLogin(context.Background(), "login-challenge", "user-1", "712345678", "123456"); err != nil {
 		t.Fatal(err)
@@ -187,7 +187,7 @@ func TestVerifyLoginBindsCodeToLoginPurposeAndChallengeID(t *testing.T) {
 }
 
 func TestPhoneVerificationPurposeCannotBeUsedAsLoginPurpose(t *testing.T) {
-	store := &fakeStore{challenge: Challenge{ID: "phone-challenge", Purpose: PurposePhoneVerification}}
+	store := &fakeStore{challenge: Challenge{ID: "phone-challenge", Purpose: PurposePhoneVerification, Status: StatusAccepted}}
 	svc := NewService(store, &fakeSender{}, []byte("0123456789abcdef0123456789abcdef"), nil)
 	if err := svc.VerifyLogin(context.Background(), "phone-challenge", "user-1", "712345678", "123456"); !errors.Is(err, auth.ErrInvalidMFAChallenge) {
 		t.Fatalf("phone-verification challenge must not authenticate a login: %v", err)
@@ -197,7 +197,7 @@ func TestPhoneVerificationPurposeCannotBeUsedAsLoginPurpose(t *testing.T) {
 	}
 }
 
-func TestRequestOTPKeepsAmbiguousProviderOutcomeVerifiable(t *testing.T) {
+func TestRequestOTPKeepsAmbiguousProviderOutcomeUnverifiable(t *testing.T) {
 	store := &fakeStore{}
 	sender := &fakeSender{err: ErrProviderOutcomeUnknown}
 	svc := NewService(store, sender, []byte("0123456789abcdef0123456789abcdef"), nil)
@@ -206,12 +206,18 @@ func TestRequestOTPKeepsAmbiguousProviderOutcomeVerifiable(t *testing.T) {
 		t.Fatalf("expected pending challenge for uncertain send, got %+v %v", got, err)
 	}
 	if !store.unknown || store.challenge.Status != StatusUnknown {
-		t.Fatal("ambiguous delivery must remain eligible for verification but be marked unknown")
+		t.Fatal("ambiguous delivery must be marked unknown")
+	}
+	if err := svc.Verify(context.Background(), got.ChallengeID, "user-1", "712345678", sender.code); !errors.Is(err, ErrInvalidCode) {
+		t.Fatalf("OTP with uncertain delivery must not be verifiable: %v", err)
+	}
+	if store.verified {
+		t.Fatal("uncertain delivery challenge must not be consumed")
 	}
 }
 
 func TestLoginVerificationRequiresExactChallengeID(t *testing.T) {
-	store := &fakeStore{challenge: Challenge{ID: "challenge-current", Purpose: PurposeLogin}}
+	store := &fakeStore{challenge: Challenge{ID: "challenge-current", Purpose: PurposeLogin, Status: StatusAccepted}}
 	svc := NewService(store, &fakeSender{}, []byte("0123456789abcdef0123456789abcdef"), nil)
 	if err := svc.VerifyLogin(context.Background(), "challenge-other", "user-1", "712345678", "123456"); !errors.Is(err, auth.ErrInvalidMFAChallenge) {
 		t.Fatalf("expected challenge mismatch rejection, got %v", err)

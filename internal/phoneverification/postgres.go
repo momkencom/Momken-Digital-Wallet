@@ -118,7 +118,7 @@ func (s *PostgresStore) VerifyChallenge(ctx context.Context, challengeID, userID
 	var id, storedHash, currentStatus string
 	var attempts int
 	err = tx.QueryRow(ctx, `SELECT id,code_hash,attempts,status FROM wallet_phone_otp_challenges
-		WHERE id=$1 AND user_id=$2 AND phone_e164=$3 AND purpose=$4 AND status IN ('accepted','unknown','sending') AND consumed_at IS NULL AND expires_at>$5 AND attempts<5
+		WHERE id=$1 AND user_id=$2 AND phone_e164=$3 AND purpose=$4 AND status='accepted' AND consumed_at IS NULL AND expires_at>$5 AND attempts<5
 		FOR UPDATE`, challengeID, userID, phone, purpose, now).Scan(&id, &storedHash, &attempts, &currentStatus)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrInvalidCode

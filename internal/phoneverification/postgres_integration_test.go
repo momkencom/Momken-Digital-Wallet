@@ -70,6 +70,16 @@ func TestPostgresOTPChallengeIsBoundToPurposeAndChallengeID(t *testing.T) {
 	}
 	store := NewPostgresStore(pool)
 	loginHash := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	// Challenges whose provider acceptance is not confirmed must never verify.
+	for _, status := range []string{StatusSending, StatusUnknown, StatusFailed} {
+		id := "unconfirmed-" + status
+		if _, err := pool.Exec(ctx, "INSERT INTO wallet_phone_otp_challenges(id,user_id,phone_e164,purpose,code_hash,status,created_at,expires_at) VALUES($1,'customer-1',$2,$3,$4,$5,$6,$7)", id, phone, PurposeLogin, loginHash, status, now, now.Add(CodeTTL)); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.VerifyChallenge(ctx, id, "customer-1", phone, PurposeLogin, loginHash, now); !errors.Is(err, ErrInvalidCode) {
+			t.Fatalf("challenge in %s state must not verify: %v", status, err)
+		}
+	}
 	if err := store.VerifyChallenge(ctx, "login-challenge", "customer-1", phone, PurposePhoneVerification, loginHash, now); !errors.Is(err, ErrInvalidCode) {
 		t.Fatalf("login challenge must not verify a phone-change operation: %v", err)
 	}
@@ -149,12 +159,18 @@ func TestPostgresOTPChallengeIsBoundToPurposeAndChallengeID(t *testing.T) {
 	if err := store.CreateChallenge(ctx, staffLogin); err != nil {
 		t.Fatalf("verified staff must be able to start MFA login: %v", err)
 	}
+	if err := store.MarkAccepted(ctx, staffLogin.ID, "staff-login-wa"); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.VerifyChallenge(ctx, staffLogin.ID, staffLogin.UserID, staffPhone, PurposeLogin, staffLogin.CodeHash, staffLogin.CreatedAt); err != nil {
 		t.Fatalf("verified staff login OTP rejected: %v", err)
 	}
 	recovery := Challenge{ID: "password-recovery", UserID: "staff-admin", Phone: staffPhone, Purpose: PurposePasswordRecovery, CodeHash: "9999999999999999999999999999999999999999999999999999999999999999", Status: StatusSending, CreatedAt: now.Add(3 * time.Hour), ExpiresAt: now.Add(3*time.Hour + CodeTTL)}
 	if err := store.CreateChallenge(ctx, recovery); err != nil {
 		t.Fatalf("verified staff must be able to request password recovery: %v", err)
+	}
+	if err := store.MarkAccepted(ctx, recovery.ID, "recovery-wa"); err != nil {
+		t.Fatal(err)
 	}
 	if err := store.VerifyChallenge(ctx, recovery.ID, recovery.UserID, staffPhone, PurposeLogin, recovery.CodeHash, recovery.CreatedAt); !errors.Is(err, ErrInvalidCode) {
 		t.Fatalf("password recovery OTP must not authenticate a login: %v", err)
@@ -179,6 +195,9 @@ func TestPostgresOTPChallengeIsBoundToPurposeAndChallengeID(t *testing.T) {
 	secondChallenge := Challenge{ID: "resend-new", UserID: "resend-customer", Phone: resendPhone, Purpose: PurposeLogin, CodeHash: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", Status: StatusSending, CreatedAt: secondCreated, ExpiresAt: secondCreated.Add(CodeTTL)}
 	if err := store.CreateChallenge(ctx, secondChallenge); err != nil {
 		t.Fatalf("create replacement challenge: %v", err)
+	}
+	if err := store.MarkAccepted(ctx, secondChallenge.ID, "wa-second"); err != nil {
+		t.Fatal(err)
 	}
 	var previousStatus string
 	var previousConsumed *time.Time

@@ -179,7 +179,7 @@ func TestPhoneLoginVerificationRequiresLoginPurposeAndIssuesRefreshSession(t *te
 		t.Run(purpose, func(t *testing.T) {
 			authDB := &authStore{user: auth.User{ID: "mfa-customer", PhoneE164: "+967777454765", PhoneVerifiedAt: &verifiedAt, Role: "customer", Status: "active"}, sessions: map[string]auth.Session{}}
 			authService := auth.NewService(authDB, nil)
-			store := &fakeStore{challenge: Challenge{ID: "challenge-mfa-1", Purpose: purpose}}
+			store := &fakeStore{challenge: Challenge{ID: "challenge-mfa-1", Purpose: purpose, Status: StatusAccepted}}
 			phoneService := NewService(store, &fakeSender{}, []byte("0123456789abcdef0123456789abcdef"), nil)
 			handler := NewHandler(authService, phoneService)
 			body := "{\"challenge_id\":\"challenge-mfa-1\",\"phone\":\"777454765\",\"code\":\"123456\"}"
