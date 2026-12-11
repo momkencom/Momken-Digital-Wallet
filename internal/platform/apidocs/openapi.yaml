@@ -464,7 +464,7 @@ paths:
                 display_name: {type: string, maxLength: 320}
       responses:
         "201": {description: Account created with restricted session; response includes next_step verify_phone, verification endpoints, and wallet_access_enabled false}
-        "400": {description: Invalid input, mismatched password confirmation, or email identifier rejected}
+        "400": {description: Invalid input, mismatched password confirmation, or email identifier rejected, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
         "409": {description: Account exists}
   /v1/auth/login:
     post:
@@ -484,7 +484,7 @@ paths:
               properties:
                 phone: {type: string, pattern: "^[0-9]{9}$", description: Yemen mobile number}
                 password: {type: string, minLength: 1, maxLength: 128, format: password}
-      responses: {"202": {description: Login OTP challenge or restricted staff phone-enrollment token; no operational session issued}, "400": {description: Email login or invalid input rejected}, "401": {description: Invalid credentials}, "429": {description: OTP rate limit}, "503": {description: Phone second factor unavailable}}
+      responses: {"202": {description: Login OTP challenge or restricted staff phone-enrollment token; no operational session issued}, "400": {description: Email login or invalid input rejected, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}, "401": {description: Invalid credentials}, "429": {description: OTP rate limit}, "503": {description: Phone second factor unavailable}}
   /v1/auth/refresh:
     post:
       operationId: postAuthRefresh
@@ -820,6 +820,7 @@ paths:
       responses:
         '201': {description: Wallet provisioned}
         '503': {description: Ledger unavailable}
+        '429': {description: Wallet provisioning rate limit exceeded, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
         '401':
           description: Authentication required or session invalid
           content:

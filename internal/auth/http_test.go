@@ -581,3 +581,24 @@ func TestRefreshRejectsMalformedBodyWithJSONAPIError(t *testing.T) {
 		t.Fatalf("expected APIError JSON body, got %q (err=%v)", response.Body.String(), err)
 	}
 }
+
+func TestRegistrationAndLoginRejectMalformedBodiesWithJSONAPIError(t *testing.T) {
+	handler := NewHandler(NewService(newMemoryStore(), testClock{time.Now().UTC()}))
+	for _, route := range []string{"/v1/auth/register", "/v1/individual/register", "/v1/auth/login"} {
+		t.Run(route, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodPost, route, bytes.NewBufferString(`{}`))
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("expected 400, got %d: %s", response.Code, response.Body.String())
+			}
+			if !strings.Contains(response.Header().Get("Content-Type"), "application/json") {
+				t.Fatalf("expected JSON error content type, got %q", response.Header().Get("Content-Type"))
+			}
+			var body map[string]string
+			if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || body["error"] == "" {
+				t.Fatalf("expected APIError JSON body, got %q (err=%v)", response.Body.String(), err)
+			}
+		})
+	}
+}

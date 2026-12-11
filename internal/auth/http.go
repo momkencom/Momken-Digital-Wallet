@@ -158,7 +158,7 @@ func decodeRefreshRequest(w http.ResponseWriter, r *http.Request, dst *refreshRe
 		return false
 	}
 	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		http.Error(w, "invalid request body", http.StatusBadRequest)
+		writeAuthJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return false
 	}
 	return true
@@ -253,11 +253,11 @@ func decodeChangePasswordRequest(w http.ResponseWriter, r *http.Request, dst *ch
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(dst); err != nil || dst.CurrentPassword == "" || len(dst.CurrentPassword) > 128 || len(dst.NewPassword) < 12 || len(dst.NewPassword) > 128 {
-		http.Error(w, "invalid request body", http.StatusBadRequest)
+		writeAuthJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return false
 	}
 	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		http.Error(w, "invalid request body", http.StatusBadRequest)
+		writeAuthJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return false
 	}
 	return true
@@ -307,11 +307,11 @@ func (h *Handler) setAlternateNumber(w http.ResponseWriter, r *http.Request) {
 	decoder.DisallowUnknownFields()
 	var req setAlternateNumberRequest
 	if err := decoder.Decode(&req); err != nil {
-		http.Error(w, "invalid request body", http.StatusBadRequest)
+		writeAuthJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return
 	}
 	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		http.Error(w, "invalid request body", http.StatusBadRequest)
+		writeAuthJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return
 	}
 	user, err := h.service.SetAlternateNumber(r.Context(), token, req.AlternateNumber)
@@ -327,11 +327,11 @@ func decodeRegistrationRequest(w http.ResponseWriter, r *http.Request, dst *regi
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(dst); err != nil || dst.Phone == "" || dst.Password == "" || len(dst.Phone) > 32 || len(dst.DisplayName) > 320 || len(dst.PasswordConfirmation) > 128 || (dst.PasswordConfirmation != "" && dst.PasswordConfirmation != dst.Password) || utf8.RuneCountInString(dst.FirstName) > 80 || utf8.RuneCountInString(dst.SecondName) > 80 || utf8.RuneCountInString(dst.ThirdName) > 80 || utf8.RuneCountInString(dst.LastName) > 80 || len(dst.Gender) > 16 {
-		http.Error(w, "invalid request body", http.StatusBadRequest)
+		writeAuthJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return false
 	}
 	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		http.Error(w, "invalid request body", http.StatusBadRequest)
+		writeAuthJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return false
 	}
 	return true
@@ -342,11 +342,11 @@ func decodeUpdateMeRequest(w http.ResponseWriter, r *http.Request, dst *updateMe
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(dst); err != nil || dst.DisplayName == "" || len(dst.DisplayName) > 320 {
-		http.Error(w, "invalid request body", http.StatusBadRequest)
+		writeAuthJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return false
 	}
 	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		http.Error(w, "invalid request body", http.StatusBadRequest)
+		writeAuthJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return false
 	}
 	return true
@@ -468,16 +468,16 @@ func decodeCredentials(w http.ResponseWriter, r *http.Request, dst *credentials)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(dst); err != nil || dst.Phone == "" || len(dst.Phone) > 32 || dst.Password == "" || len(dst.Password) > 128 {
-		http.Error(w, "invalid request body", http.StatusBadRequest)
+		writeAuthJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return false
 	}
 	identifier, err := recipients.NormalizeIdentifier(dst.Phone)
 	if err != nil || identifier.Type != recipients.IdentifierMobile {
-		http.Error(w, "invalid request body", http.StatusBadRequest)
+		writeAuthJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return false
 	}
 	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		http.Error(w, "invalid request body", http.StatusBadRequest)
+		writeAuthJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return false
 	}
 	return true

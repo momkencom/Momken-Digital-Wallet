@@ -269,12 +269,46 @@ func TestOpenAPIDocumentsObservedAuthenticationAndValidationFailures(t *testing.
 		}
 	}
 	for _, route := range []struct{ method, path string }{
+		{http.MethodPost, "/v1/individual/register"},
+		{http.MethodPost, "/v1/auth/register"},
+		{http.MethodPost, "/v1/auth/login"},
 		{http.MethodPost, "/v1/auth/refresh"},
 		{http.MethodPost, "/v1/auth/phone/login/verify"},
 		{http.MethodPost, "/v1/auth/accept-invitation"},
 	} {
-		if _, ok := document.Paths[route.path][strings.ToLower(route.method)].Responses["400"]; !ok {
+		badRequest, ok := document.Paths[route.path][strings.ToLower(route.method)].Responses["400"]
+		if !ok {
 			t.Errorf("%s %s must document observed validation response 400", route.method, route.path)
+			continue
 		}
+		if got := badRequest.Content["application/json"].Schema.Ref; got != "#/components/schemas/APIError" {
+			t.Errorf("%s %s 400 schema = %q, want APIError", route.method, route.path, got)
+		}
+	}
+}
+
+func TestOpenAPIWalletProvisioningDocumentsRateLimitResponse(t *testing.T) {
+	response := httptest.NewRecorder()
+	NewHandler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/openapi.yaml", nil))
+	var document struct {
+		Paths map[string]map[string]struct {
+			Responses map[string]struct {
+				Content map[string]struct {
+					Schema struct {
+						Ref string `yaml:"$ref"`
+					} `yaml:"schema"`
+				} `yaml:"content"`
+			} `yaml:"responses"`
+		} `yaml:"paths"`
+	}
+	if err := yaml.Unmarshal(response.Body.Bytes(), &document); err != nil {
+		t.Fatal(err)
+	}
+	limited, ok := document.Paths["/v1/wallets/provision"]["post"].Responses["429"]
+	if !ok {
+		t.Fatal("wallet provisioning must document observed 429 rate-limit response")
+	}
+	if got := limited.Content["application/json"].Schema.Ref; got != "#/components/schemas/APIError" {
+		t.Fatalf("429 schema = %q, want APIError", got)
 	}
 }
