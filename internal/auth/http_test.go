@@ -478,3 +478,42 @@ func TestProtectedProfileAndPasswordRoutesRejectInvalidBearerBeforeParsingBody(t
 		})
 	}
 }
+
+func TestIndividualRegistrationReturnsExplicitPhoneVerificationNextStep(t *testing.T) {
+	handler := NewHandler(NewService(newMemoryStore(), testClock{time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)}))
+	req := httptest.NewRequest(http.MethodPost, "/v1/individual/register", strings.NewReader(`{"phone":"٧٧٧٤٥٤٧٦٥","password":"a-long-password-123","password_confirmation":"a-long-password-123","display_name":"  Daoud   Al Barakani  "}`))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, req)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", response.Code, response.Body.String())
+	}
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	var nextStep string
+	if err := json.Unmarshal(body["next_step"], &nextStep); err != nil || nextStep != "verify_phone" {
+		t.Fatalf("expected next_step=verify_phone, got %q (%s)", nextStep, body["next_step"])
+	}
+	var walletAccessEnabled bool
+	if err := json.Unmarshal(body["wallet_access_enabled"], &walletAccessEnabled); err != nil || walletAccessEnabled {
+		t.Fatalf("wallet access must remain disabled before phone verification: %s", body["wallet_access_enabled"])
+	}
+	var verification map[string]string
+	if err := json.Unmarshal(body["verification"], &verification); err != nil {
+		t.Fatal(err)
+	}
+	if verification["request_otp"] != "POST /v1/auth/phone/otp" || verification["verify_otp"] != "POST /v1/auth/phone/verify" {
+		t.Fatalf("unexpected verification instructions: %+v", verification)
+	}
+}
+
+func TestIndividualRegistrationRejectsMismatchedPasswordConfirmation(t *testing.T) {
+	handler := NewHandler(NewService(newMemoryStore(), nil))
+	req := httptest.NewRequest(http.MethodPost, "/v1/individual/register", strings.NewReader(`{"phone":"777454765","password":"a-long-password-123","password_confirmation":"a-different-password"}`))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, req)
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for mismatched password confirmation, got %d: %s", response.Code, response.Body.String())
+	}
+}

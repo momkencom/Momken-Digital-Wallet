@@ -273,10 +273,14 @@ paths:
               required: [phone, password]
               additionalProperties: false
               properties:
-                phone: {type: string, pattern: "^[0-9]{9}$"}
+                phone: {type: string, minLength: 9, maxLength: 32, description: Yemen mobile number; ASCII and Arabic-Indic digits are normalized}
                 password: {type: string, minLength: 12, maxLength: 128, format: password}
+                password_confirmation: {type: string, minLength: 12, maxLength: 128, format: password, description: Optional confirmation; when supplied it must match password}
                 display_name: {type: string, maxLength: 320}
-      responses: {"201": {description: Account created; phone verification required}, "400": {description: Invalid input}, "409": {description: Account exists}}
+      responses:
+        "201": {description: Account created with restricted session; response includes next_step verify_phone, verification endpoints, and wallet_access_enabled false}
+        "400": {description: Invalid input or mismatched password confirmation}
+        "409": {description: Account exists}
   /v1/merchant/register:
     post:
       operationId: postMerchantRegister
@@ -334,10 +338,14 @@ paths:
               required: [phone, password]
               additionalProperties: false
               properties:
-                phone: {type: string, pattern: "^[0-9]{9}$", description: Yemen mobile number}
+                phone: {type: string, minLength: 9, maxLength: 32, description: Yemen mobile number; ASCII, Arabic-Indic, and Eastern Arabic-Indic digits are normalized}
                 password: {type: string, minLength: 12, maxLength: 128, format: password}
+                password_confirmation: {type: string, minLength: 12, maxLength: 128, format: password, description: Optional confirmation; when supplied it must match password}
                 display_name: {type: string, maxLength: 320}
-      responses: {"201": {description: Account created; phone registration session is restricted until verification}, "400": {description: Invalid input or email identifier rejected}, "409": {description: Account exists}}
+      responses:
+        "201": {description: Account created with restricted session; response includes next_step verify_phone, verification endpoints, and wallet_access_enabled false}
+        "400": {description: Invalid input, mismatched password confirmation, or email identifier rejected}
+        "409": {description: Account exists}
   /v1/auth/login:
     post:
       operationId: postAuthLogin

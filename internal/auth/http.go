@@ -75,7 +75,20 @@ func (h *Handler) register(w http.ResponseWriter, r *http.Request) {
 		writeAuthError(w, err)
 		return
 	}
-	writeAuthJSON(w, http.StatusCreated, result)
+	writeAuthJSON(w, http.StatusCreated, map[string]any{
+		"user":                  result.User,
+		"access_token":          result.Token,
+		"token_type":            result.TokenType,
+		"expires_at":            result.ExpiresAt,
+		"refresh_token":         result.RefreshToken,
+		"refresh_expires_at":    result.RefreshExpiresAt,
+		"next_step":             "verify_phone",
+		"wallet_access_enabled": false,
+		"verification": map[string]string{
+			"request_otp": "POST /v1/auth/phone/otp",
+			"verify_otp":  "POST /v1/auth/phone/verify",
+		},
+	})
 }
 func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	r = requestWithSessionMetadata(r)
@@ -308,7 +321,7 @@ func decodeRegistrationRequest(w http.ResponseWriter, r *http.Request, dst *regi
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(dst); err != nil || dst.Phone == "" || dst.Password == "" || len(dst.Phone) > 32 || len(dst.DisplayName) > 320 {
+	if err := decoder.Decode(dst); err != nil || dst.Phone == "" || dst.Password == "" || len(dst.Phone) > 32 || len(dst.DisplayName) > 320 || len(dst.PasswordConfirmation) > 128 || (dst.PasswordConfirmation != "" && dst.PasswordConfirmation != dst.Password) {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return false
 	}
@@ -434,9 +447,10 @@ type credentials struct {
 	Password string `json:"password"`
 }
 type registrationRequest struct {
-	Phone       string `json:"phone"`
-	Password    string `json:"password"`
-	DisplayName string `json:"display_name"`
+	Phone                string `json:"phone"`
+	Password             string `json:"password"`
+	PasswordConfirmation string `json:"password_confirmation,omitempty"`
+	DisplayName          string `json:"display_name"`
 }
 
 func decodeCredentials(w http.ResponseWriter, r *http.Request, dst *credentials) bool {
