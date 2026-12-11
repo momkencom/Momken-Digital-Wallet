@@ -466,6 +466,8 @@ paths:
         "201": {description: Account created with restricted session; response includes next_step verify_phone, verification endpoints, and wallet_access_enabled false}
         "400": {description: Invalid input, mismatched password confirmation, or email identifier rejected, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
         "409": {description: Account exists}
+        '429': {description: Request rate limit exceeded; retry after the Retry-After interval, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
+        '503': {description: Request protection service unavailable, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/auth/login:
     post:
       operationId: postAuthLogin
@@ -484,7 +486,7 @@ paths:
               properties:
                 phone: {type: string, pattern: "^[0-9]{9}$", description: Yemen mobile number}
                 password: {type: string, minLength: 1, maxLength: 128, format: password}
-      responses: {"202": {description: Login OTP challenge or restricted staff phone-enrollment token; no operational session issued}, "400": {description: Email login or invalid input rejected, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}, "401": {description: Invalid credentials}, "429": {description: OTP rate limit}, "503": {description: Phone second factor unavailable}}
+      responses: {"202": {description: Login OTP challenge or restricted staff phone-enrollment token; no operational session issued}, "400": {description: Email login or invalid input rejected, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}, "401": {description: Invalid credentials}, '429': {description: Request rate limit exceeded; retry after the Retry-After interval, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}, '503': {description: Request protection service unavailable, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}}
   /v1/auth/refresh:
     post:
       operationId: postAuthRefresh
@@ -508,6 +510,8 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '429': {description: Request rate limit exceeded; retry after the Retry-After interval, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
+        '503': {description: Request protection service unavailable, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/auth/sessions:
     get:
       operationId: getAuthSessions
@@ -614,6 +618,8 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '429': {description: Request rate limit exceeded; retry after the Retry-After interval, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
+        '503': {description: Request protection service unavailable, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/auth/me:
     get:
       operationId: getAuthMe
@@ -673,6 +679,8 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '429': {description: Request rate limit exceeded; retry after the Retry-After interval, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
+        '503': {description: Request protection service unavailable, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/auth/password/recovery/request:
     post:
       operationId: postAuthPasswordRecoveryRequest
@@ -688,7 +696,7 @@ paths:
               type: object
               required: [phone]
               properties: {phone: {type: string, pattern: "^[0-9]{9}$", description: Yemen mobile number}}
-      responses: {"202": {description: Generic recovery acknowledgement with opaque challenge ID}, "400": {description: Invalid phone}}
+      responses: {"202": {description: Generic recovery acknowledgement with opaque challenge ID}, "400": {description: Invalid phone}, '429': {description: Request rate limit exceeded; retry after the Retry-After interval, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}, '503': {description: Request protection service unavailable, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}}
   /v1/auth/password/recovery/complete:
     post:
       operationId: postAuthPasswordRecoveryComplete
@@ -707,7 +715,7 @@ paths:
                 challenge_id: {type: string}
                 code: {type: string, pattern: "^[0-9]{6}$"}
                 new_password: {type: string, minLength: 12, maxLength: 128, format: password}
-      responses: {"200": {description: Password reset; all sessions revoked}, "400": {description: Invalid request}, "401": {description: Invalid, expired, consumed, or wrong-purpose OTP}}
+      responses: {"200": {description: Password reset; all sessions revoked}, "400": {description: Invalid request}, "401": {description: Invalid, expired, consumed, or wrong-purpose OTP}, '429': {description: Request rate limit exceeded; retry after the Retry-After interval, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}, '503': {description: Request protection service unavailable, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}}
   /v1/auth/phone/otp:
     post:
       operationId: postAuthPhoneOtp
@@ -725,12 +733,13 @@ paths:
               properties: {phone: {type: string, pattern: "^[0-9]{9}$", description: Yemen mobile number}}
       responses:
         '202': {description: OTP accepted}
-        '429': {description: Rate limited}
+        '429': {description: Request rate limit exceeded; retry after the Retry-After interval, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
         '401':
           description: Authentication required or session invalid
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '503': {description: Request protection service unavailable, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/auth/phone/verify:
     post:
       operationId: postAuthPhoneVerify
@@ -754,6 +763,8 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '429': {description: Request rate limit exceeded; retry after the Retry-After interval, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
+        '503': {description: Request protection service unavailable, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/auth/phone/login/otp:
     post:
       operationId: postAuthPhoneLoginOtp
@@ -762,7 +773,7 @@ paths:
       tags: [Authentication]
       summary: Retired passwordless phone login request
       description: This endpoint is retired. Start phone login with POST /v1/auth/login using phone and password.
-      responses: {"410": {description: Use password login to start phone verification}}
+      responses: {"410": {description: Use password login to start phone verification}, '429': {description: Request rate limit exceeded; retry after the Retry-After interval, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}, '503': {description: Request protection service unavailable, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}}
   /v1/auth/phone/login/verify:
     post:
       operationId: postAuthPhoneLoginVerify
@@ -785,12 +796,13 @@ paths:
         '200': {description: Authenticated session with standard access and refresh tokens and optional
     new_device_login security notice}
         '401': {description: Invalid, expired: null, consumed: null, or wrong-purpose OTP: null}
-        '503': {description: Phone verification unavailable}
+        '503': {description: Request protection service unavailable, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
         '400':
           description: Invalid request body or required fields
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '429': {description: Request rate limit exceeded; retry after the Retry-After interval, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/wallets:
     get:
       operationId: getWallets
@@ -819,8 +831,8 @@ paths:
               properties: {currency: {type: string, enum: [YER, SAR, USD]}}
       responses:
         '201': {description: Wallet provisioned}
-        '503': {description: Ledger unavailable}
-        '429': {description: Wallet provisioning rate limit exceeded, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
+        '503': {description: Request protection service unavailable, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
+        '429': {description: Request rate limit exceeded; retry after the Retry-After interval, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -885,6 +897,8 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '429': {description: Request rate limit exceeded; retry after the Retry-After interval, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
+        '503': {description: Request protection service unavailable, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/transfers:
     get:
       operationId: getTransfers
@@ -919,12 +933,13 @@ paths:
       responses:
         '201': {description: Transfer accepted}
         '409': {description: Conflict}
-        '503': {description: Ledger unavailable}
+        '503': {description: Request protection service unavailable, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
         '401':
           description: Authentication required or session invalid
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '429': {description: Request rate limit exceeded; retry after the Retry-After interval, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/transfers/{id}:
     get:
       operationId: getTransfersById

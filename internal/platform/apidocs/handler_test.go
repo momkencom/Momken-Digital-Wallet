@@ -312,3 +312,44 @@ func TestOpenAPIWalletProvisioningDocumentsRateLimitResponse(t *testing.T) {
 		t.Fatalf("429 schema = %q, want APIError", got)
 	}
 }
+
+func TestOpenAPIRateLimitedOperationsDocumentTyped429And503(t *testing.T) {
+	response := httptest.NewRecorder()
+	NewHandler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/openapi.yaml", nil))
+	var document struct {
+		Paths map[string]map[string]struct {
+			Responses map[string]struct {
+				Content map[string]struct {
+					Schema struct {
+						Ref string `yaml:"$ref"`
+					} `yaml:"schema"`
+				} `yaml:"content"`
+			} `yaml:"responses"`
+		} `yaml:"paths"`
+	}
+	if err := yaml.Unmarshal(response.Body.Bytes(), &document); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{
+		"/v1/auth/login", "/v1/auth/register", "/v1/auth/refresh", "/v1/auth/change-password",
+		"/v1/auth/password/recovery/request", "/v1/auth/password/recovery/complete", "/v1/auth/me/alternate-number",
+		"/v1/auth/phone/otp", "/v1/auth/phone/verify", "/v1/auth/phone/login/otp", "/v1/auth/phone/login/verify",
+		"/v1/recipients/lookup", "/v1/transfers", "/v1/wallets/provision",
+	} {
+		operation, ok := document.Paths[path]["post"]
+		if !ok {
+			t.Errorf("missing POST %s", path)
+			continue
+		}
+		for _, status := range []string{"429", "503"} {
+			response, ok := operation.Responses[status]
+			if !ok {
+				t.Errorf("POST %s missing %s rate-limit response", path, status)
+				continue
+			}
+			if got := response.Content["application/json"].Schema.Ref; got != "#/components/schemas/APIError" {
+				t.Errorf("POST %s %s schema = %q, want APIError", path, status, got)
+			}
+		}
+	}
+}

@@ -2,6 +2,7 @@ package partners
 
 import (
 	"context"
+	"encoding/json"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/auth"
 	"net/http"
 	"net/http/httptest"
@@ -54,5 +55,27 @@ func TestPartnerRegisterCreatesPendingApplication(t *testing.T) {
 	h.ServeHTTP(res, req)
 	if res.Code != 201 || store.app.Status != "pending" || store.app.UserID != login.User.ID {
 		t.Fatalf("unexpected response %d %s %+v", res.Code, res.Body.String(), store.app)
+	}
+}
+
+func TestPartnerAuthenticationErrorsUseJSONContentType(t *testing.T) {
+	handler := NewHandler(auth.NewService(&testAuthStore{}, nil), &testPartnerStore{})
+	for _, route := range []struct{ method, path string }{
+		{http.MethodPost, "/v1/partner/register"},
+		{http.MethodGet, "/v1/partner/application"},
+	} {
+		request := httptest.NewRequest(route.method, route.path, nil)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusUnauthorized {
+			t.Fatalf("%s %s: expected 401, got %d", route.method, route.path, response.Code)
+		}
+		if !strings.Contains(response.Header().Get("Content-Type"), "application/json") {
+			t.Errorf("%s %s: expected JSON content type, got %q", route.method, route.path, response.Header().Get("Content-Type"))
+		}
+		var body map[string]string
+		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || body["error"] == "" {
+			t.Errorf("%s %s: invalid APIError body %q", route.method, route.path, response.Body.String())
+		}
 	}
 }

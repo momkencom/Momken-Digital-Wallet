@@ -46,25 +46,25 @@ func NewHandler(a *auth.Service, s Store) http.Handler {
 }
 func (h *Handler) current(w http.ResponseWriter, r *http.Request) (auth.User, bool) {
 	if h.auth == nil {
-		http.Error(w, `{"error":"service unavailable"}`, 503)
+		writePartnerError(w, 503, "service unavailable")
 		return auth.User{}, false
 	}
 	parts := strings.Fields(r.Header.Get("Authorization"))
 	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
-		http.Error(w, `{"error":"authentication required"}`, 401)
+		writePartnerError(w, 401, "authentication required")
 		return auth.User{}, false
 	}
 	u, err := h.auth.Authenticate(r.Context(), parts[1])
 	if err != nil {
-		http.Error(w, `{"error":"authentication required"}`, 401)
+		writePartnerError(w, 401, "authentication required")
 		return auth.User{}, false
 	}
 	if u.PhoneVerifiedAt == nil {
-		http.Error(w, `{"error":"phone verification required"}`, 401)
+		writePartnerError(w, 401, "phone verification required")
 		return auth.User{}, false
 	}
 	if u.Role != "customer" {
-		http.Error(w, `{"error":"customer account required"}`, 403)
+		writePartnerError(w, 403, "customer account required")
 		return auth.User{}, false
 	}
 	return u, true
@@ -73,7 +73,7 @@ func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
 	d.DisallowUnknownFields()
 	if d.Decode(dst) != nil || !errors.Is(d.Decode(&struct{}{}), io.EOF) {
-		http.Error(w, `{"error":"invalid request body"}`, 400)
+		writePartnerError(w, 400, "invalid request body")
 		return false
 	}
 	return true
@@ -95,20 +95,20 @@ func (h *Handler) register(w http.ResponseWriter, r *http.Request) {
 	in.PartnerType = strings.TrimSpace(in.PartnerType)
 	in.ContactName = strings.TrimSpace(in.ContactName)
 	if len([]rune(in.OrganizationName)) < 2 || len([]rune(in.OrganizationName)) > 120 || len(in.PartnerType) < 2 || len(in.PartnerType) > 40 || len([]rune(in.ContactName)) < 2 || len([]rune(in.ContactName)) > 120 {
-		http.Error(w, `{"error":"invalid partner application"}`, 400)
+		writePartnerError(w, 400, "invalid partner application")
 		return
 	}
 	if h.store == nil {
-		http.Error(w, `{"error":"partner enrollment unavailable"}`, 503)
+		writePartnerError(w, 503, "partner enrollment unavailable")
 		return
 	}
 	a, err := h.store.Create(r.Context(), u.ID, in.OrganizationName, in.PartnerType, in.ContactName)
 	if errors.Is(err, ErrApplicationExists) {
-		http.Error(w, `{"error":"partner application already exists"}`, 409)
+		writePartnerError(w, 409, "partner application already exists")
 		return
 	}
 	if err != nil {
-		http.Error(w, `{"error":"partner application could not be created"}`, 500)
+		writePartnerError(w, 500, "partner application could not be created")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -121,20 +121,27 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.store == nil {
-		http.Error(w, `{"error":"partner enrollment unavailable"}`, 503)
+		writePartnerError(w, 503, "partner enrollment unavailable")
 		return
 	}
 	a, err := h.store.Get(r.Context(), u.ID)
 	if errors.Is(err, ErrApplicationNotFound) {
-		http.Error(w, `{"error":"partner application not found"}`, 404)
+		writePartnerError(w, 404, "partner application not found")
 		return
 	}
 	if err != nil {
-		http.Error(w, `{"error":"partner application unavailable"}`, 500)
+		writePartnerError(w, 500, "partner application unavailable")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"application": a})
+}
+
+func writePartnerError(w http.ResponseWriter, status int, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
 }
 
 type PostgresStore struct{ pool *pgxpool.Pool }
