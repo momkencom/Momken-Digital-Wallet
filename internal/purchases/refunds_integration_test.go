@@ -166,6 +166,30 @@ func TestPostgresRefundReservationsSerializeAndNeverExceedPurchaseAmount(t *test
 		t.Fatalf("purchase retry must replay original immutable fee allocation: %+v created=%t err=%v", replayedPurchase, wasCreated, err)
 	}
 
+	// Exercise the boundary where a later partial refund is funded entirely by
+	// the platform fee balance and therefore has no merchant source leg.
+	feeOnlyPolicy, err := feePolicyStore.CreateDraft(ctx, fees.Policy{
+		Currency: "YER", Enabled: true, RateBPS: 9999, FixedAmount: "0",
+		MinAmount: "0", MaxAmount: "0", RoundingMode: fees.RoundingFloor,
+		PlatformBalanceID: "bln-fees", Status: "draft", CreatedBy: "customer-1",
+	})
+	if err != nil {
+		t.Fatalf("create fee-only refund policy fixture: %v", err)
+	}
+	if _, err := feePolicyStore.Approve(ctx, "YER", feeOnlyPolicy.Version, "merchant-1", time.Now().UTC()); err != nil {
+		t.Fatalf("approve fee-only refund policy fixture: %v", err)
+	}
+	_, err = pool.Exec(ctx, `INSERT INTO wallet_purchases(
+		id,actor_user_id,idempotency_key,request_fingerprint,reference,source_wallet_id,merchant_user_id,merchant_point_id,
+		point_number,source_balance_id,destination_balance_id,precise_amount,amount_precision,currency_policy_version,
+		currency,description,status,fee_amount,merchant_net_amount,fee_policy_version,fee_balance_id
+	) VALUES('purchase-fee-only','customer-1','purchase-fee-only-key',$1,'wallet_purchase_fee_only','customer-wallet',
+		'merchant-1','point-1','123456','bln-customer','bln-merchant',10000,2,3,'YER','fee-only refund fixture',
+		'applied',9999,1,$2,'bln-fees')`, strings.Repeat("f", 64), feeOnlyPolicy.Version)
+	if err != nil {
+		t.Fatalf("seed fee-only refund purchase: %v", err)
+	}
+
 	authorizer := NewRefundAuthorizer(pool)
 	merchantBalance, customerBalance, err := authorizer.ResolveBalances(ctx, "merchant-1", "merchant-wallet", "purchase-fee-1", "YER")
 	if err != nil || merchantBalance != "bln-merchant" || customerBalance != "bln-customer" {
@@ -175,6 +199,30 @@ func TestPostgresRefundReservationsSerializeAndNeverExceedPurchaseAmount(t *test
 		t.Fatalf("refund authorizer must deny another merchant: %v", err)
 	}
 	store := NewRefundStore(pool)
+	firstFeeOnly := transfers.Transfer{
+		ID: "refund-fee-only-first", ActorID: "merchant-1", IdempotencyKey: "refund-fee-only-first-key",
+		RequestFingerprint: strings.Repeat("1", 64), Reference: "purchase_refund_" + strings.Repeat("1", 32),
+		SourceWalletID: "merchant-wallet", DestinationWalletID: "purchase-fee-only",
+		SourceBalanceID: "bln-merchant", DestinationBalanceID: "bln-customer", Amount: "1",
+		Precision: 2, CurrencyPolicyVersion: 1, Currency: "YER", Status: transfers.StatusInitiating,
+	}
+	firstFeeOnlyResult, created, err := store.Reserve(ctx, firstFeeOnly)
+	if err != nil || !created || firstFeeOnlyResult.FeeAmount != "0" || firstFeeOnlyResult.MerchantNetAmount != "1" {
+		t.Fatalf("first tiny refund must allocate the remaining merchant net: %+v created=%t err=%v", firstFeeOnlyResult, created, err)
+	}
+	finalFeeOnly := firstFeeOnly
+	finalFeeOnly.ID, finalFeeOnly.IdempotencyKey, finalFeeOnly.RequestFingerprint = "refund-fee-only-final", "refund-fee-only-final-key", strings.Repeat("2", 64)
+	finalFeeOnly.Reference, finalFeeOnly.Amount = "purchase_refund_"+strings.Repeat("2", 32), "9999"
+	finalFeeOnlyResult, created, err := store.Reserve(ctx, finalFeeOnly)
+	if err != nil || !created || finalFeeOnlyResult.FeeAmount != "9999" || finalFeeOnlyResult.MerchantNetAmount != "0" ||
+		len(finalFeeOnlyResult.SourceLegs) != 1 || finalFeeOnlyResult.SourceLegs[0].BalanceID != "bln-fees" || finalFeeOnlyResult.SourceLegs[0].PreciseAmount.String() != "9999" {
+		t.Fatalf("final fee-only refund must debit the fee balance alone: %+v created=%t err=%v", finalFeeOnlyResult, created, err)
+	}
+	replayedFeeOnly, created, err := store.Reserve(ctx, finalFeeOnly)
+	if err != nil || created || replayedFeeOnly.ID != finalFeeOnlyResult.ID || len(replayedFeeOnly.SourceLegs) != 1 || replayedFeeOnly.SourceLegs[0].BalanceID != "bln-fees" {
+		t.Fatalf("replayed fee-only refund must reconstruct its single source leg: %+v created=%t err=%v", replayedFeeOnly, created, err)
+	}
+
 	candidates := []transfers.Transfer{
 		{ID: "refund-a", ActorID: "merchant-1", IdempotencyKey: "refund-key-a", RequestFingerprint: strings.Repeat("a", 64), Reference: "purchase_refund_" + strings.Repeat("a", 32), SourceWalletID: "merchant-wallet", DestinationWalletID: "purchase-fee-1", SourceBalanceID: "bln-merchant", DestinationBalanceID: "bln-customer", Amount: "6000", Precision: 2, CurrencyPolicyVersion: 1, Currency: "YER", Status: transfers.StatusInitiating},
 		{ID: "refund-b", ActorID: "merchant-1", IdempotencyKey: "refund-key-b", RequestFingerprint: strings.Repeat("b", 64), Reference: "purchase_refund_" + strings.Repeat("b", 32), SourceWalletID: "merchant-wallet", DestinationWalletID: "purchase-fee-1", SourceBalanceID: "bln-merchant", DestinationBalanceID: "bln-customer", Amount: "6000", Precision: 2, CurrencyPolicyVersion: 1, Currency: "YER", Status: transfers.StatusInitiating},

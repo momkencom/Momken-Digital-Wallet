@@ -69,7 +69,7 @@ func calculateRefundAllocation(originalGross, originalFee, alreadyRefundedGross,
 		cumulativeFee.Quo(cumulativeFee, originalGross)
 		feeRefund = new(big.Int).Sub(cumulativeFee, alreadyRefundedFee)
 	}
-	if feeRefund.Sign() < 0 || feeRefund.Cmp(requested) >= 0 {
+	if feeRefund.Sign() < 0 || feeRefund.Cmp(requested) > 0 {
 		return nil, nil, ErrRefundLimitExceeded
 	}
 	merchantNet := new(big.Int).Sub(new(big.Int).Set(requested), feeRefund)

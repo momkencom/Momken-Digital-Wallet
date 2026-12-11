@@ -76,3 +76,13 @@ func TestRefundResponseIncludesGrossFeeAndMerchantNetAmounts(t *testing.T) {
 		t.Fatalf("refund response must expose exact gross, fee, and merchant-net amounts: %#v", got)
 	}
 }
+
+func TestRefundSourceLegsOmitZeroMerchantNet(t *testing.T) {
+	legs := refundSourceLegs("bln-merchant", "bln-fees", big.NewInt(0), big.NewInt(9999))
+	if len(legs) != 1 || legs[0].BalanceID != "bln-fees" || legs[0].PreciseAmount.Cmp(big.NewInt(9999)) != 0 {
+		t.Fatalf("fee-only refund must contain only its positive source leg: %+v", legs)
+	}
+	if len(refundSourceLegs("bln-merchant", "bln-fees", big.NewInt(5840), big.NewInt(160))) != 2 {
+		t.Fatal("ordinary fee refunds must retain both positive source legs")
+	}
+}

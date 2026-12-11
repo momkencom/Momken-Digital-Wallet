@@ -577,3 +577,32 @@ func TestTransferKeepsLimitReservationWhenLedgerOutcomeIsUnknown(t *testing.T) {
 		t.Fatalf("unknown outcome must retain reservation: %+v", limits)
 	}
 }
+
+func TestRefundServiceSupportsFeeOnlySourceLeg(t *testing.T) {
+	req := Request{
+		ActorID: "merchant-1", IdempotencyKey: "refund-fee-only", SourceWalletID: "merchant-wallet",
+		DestinationWalletID: "purchase-1", Amount: big.NewInt(9999), Currency: "YER",
+		ReferencePrefix: "purchase_refund_", ParentOperationID: "purchase-1",
+	}
+	reserved := Transfer{
+		ID: "refund-fee-only-record", ActorID: req.ActorID, IdempotencyKey: req.IdempotencyKey,
+		RequestFingerprint: fingerprint(req), Reference: "purchase_refund_abcdef0123456789abcdef0123456789",
+		SourceWalletID: req.SourceWalletID, DestinationWalletID: req.DestinationWalletID,
+		SourceBalanceID: "bln-merchant", DestinationBalanceID: "bln-customer",
+		Amount: "9999", Precision: 100, CurrencyPolicyVersion: 1, Currency: "YER",
+		Status: StatusInitiating, FeeAmount: "9999", MerchantNetAmount: "0",
+		FeePolicyVersion: 2, FeeBalanceID: "bln-fees",
+		SourceLegs: []ledger.SourceLeg{{BalanceID: "bln-fees", PreciseAmount: big.NewInt(9999)}},
+	}
+	store := &fakeStore{exists: true, transfer: reserved}
+	ledgerClient := &fakeLedger{}
+	service := newTestService(store, ledgerClient, fakeAuthorizer{source: "bln-merchant", destination: "bln-customer"})
+	got, err := service.Transfer(context.Background(), req)
+	if err != nil || got.Status != StatusApplied {
+		t.Fatalf("fee-only refund should complete: %+v err=%v", got, err)
+	}
+	post := ledgerClient.createRequest
+	if post.Source != "bln-fees" || len(post.Sources) != 0 || post.Destination != "bln-customer" || post.PreciseAmount.String() != "9999" {
+		t.Fatalf("fee-only refund must debit only the platform fee balance: %+v", post)
+	}
+}

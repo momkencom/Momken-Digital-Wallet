@@ -153,10 +153,7 @@ func (s *RefundStore) Reserve(ctx context.Context, in transfers.Transfer) (trans
 	in.FeeAmount, in.MerchantNetAmount = refundFee.String(), refundNet.String()
 	if refundFee.Sign() > 0 {
 		in.FeePolicyVersion, in.FeeBalanceID = originalFeePolicyVersion, originalFeeBalanceID
-		in.SourceLegs = []ledger.SourceLeg{
-			{BalanceID: purchaseDestinationBalance, PreciseAmount: new(big.Int).Set(refundNet)},
-			{BalanceID: originalFeeBalanceID, PreciseAmount: new(big.Int).Set(refundFee)},
-		}
+		in.SourceLegs = refundSourceLegs(purchaseDestinationBalance, originalFeeBalanceID, refundNet, refundFee)
 	}
 	tag, err := tx.Exec(ctx, `INSERT INTO wallet_purchase_refunds(
 		id,actor_user_id,purchase_id,idempotency_key,request_fingerprint,reference,source_wallet_id,destination_wallet_id,
@@ -202,15 +199,23 @@ func scanRefund(row pgx.Row) (transfers.Transfer, error) {
 	if err == nil && item.FeeAmount != "" && item.FeeAmount != "0" {
 		fee, feeOK := new(big.Int).SetString(item.FeeAmount, 10)
 		net, netOK := new(big.Int).SetString(item.MerchantNetAmount, 10)
-		if !feeOK || !netOK || fee.Sign() <= 0 || net.Sign() <= 0 || item.FeeBalanceID == "" || item.FeePolicyVersion <= 0 {
+		if !feeOK || !netOK || fee.Sign() <= 0 || net.Sign() < 0 || item.FeeBalanceID == "" || item.FeePolicyVersion <= 0 {
 			return transfers.Transfer{}, errors.New("stored purchase refund fee allocation is invalid")
 		}
-		item.SourceLegs = []ledger.SourceLeg{
-			{BalanceID: item.SourceBalanceID, PreciseAmount: net},
-			{BalanceID: item.FeeBalanceID, PreciseAmount: fee},
-		}
+		item.SourceLegs = refundSourceLegs(item.SourceBalanceID, item.FeeBalanceID, net, fee)
 	}
 	return item, err
+}
+
+func refundSourceLegs(merchantBalanceID, feeBalanceID string, merchantNet, fee *big.Int) []ledger.SourceLeg {
+	legs := make([]ledger.SourceLeg, 0, 2)
+	if merchantNet != nil && merchantNet.Sign() > 0 {
+		legs = append(legs, ledger.SourceLeg{BalanceID: merchantBalanceID, PreciseAmount: new(big.Int).Set(merchantNet)})
+	}
+	if fee != nil && fee.Sign() > 0 {
+		legs = append(legs, ledger.SourceLeg{BalanceID: feeBalanceID, PreciseAmount: new(big.Int).Set(fee)})
+	}
+	return legs
 }
 
 func (s *RefundStore) Update(ctx context.Context, id, status, txnID string) error {

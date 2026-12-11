@@ -321,19 +321,28 @@ func (s *Service) Transfer(ctx context.Context, req Request) (Transfer, error) {
 	}
 	if len(reserved.SourceLegs) > 0 {
 		total := new(big.Int)
+		seenSources := make(map[string]struct{}, len(reserved.SourceLegs))
 		for _, leg := range reserved.SourceLegs {
 			if leg.PreciseAmount == nil || leg.PreciseAmount.Sign() <= 0 || leg.BalanceID == "" ||
 				leg.BalanceID == reserved.DestinationBalanceID {
 				return Transfer{}, ErrInvalidTransfer
 			}
+			if _, duplicate := seenSources[leg.BalanceID]; duplicate {
+				return Transfer{}, ErrInvalidTransfer
+			}
+			seenSources[leg.BalanceID] = struct{}{}
 			total.Add(total, leg.PreciseAmount)
 		}
 		gross, ok := new(big.Int).SetString(reserved.Amount, 10)
-		if !ok || total.Cmp(gross) != 0 || len(reserved.SourceLegs) < 2 {
+		if !ok || total.Cmp(gross) != 0 || len(reserved.SourceLegs) < 1 {
 			return Transfer{}, ErrInvalidTransfer
 		}
-		ledgerRequest.Source = ""
-		ledgerRequest.Sources = append([]ledger.SourceLeg(nil), reserved.SourceLegs...)
+		if len(reserved.SourceLegs) == 1 {
+			ledgerRequest.Source = reserved.SourceLegs[0].BalanceID
+		} else {
+			ledgerRequest.Source = ""
+			ledgerRequest.Sources = append([]ledger.SourceLeg(nil), reserved.SourceLegs...)
+		}
 		metadata["refund_fee_amount"] = reserved.FeeAmount
 		metadata["refund_merchant_net_amount"] = reserved.MerchantNetAmount
 		metadata["merchant_fee_policy_version"] = reserved.FeePolicyVersion

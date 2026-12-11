@@ -39,3 +39,18 @@ func TestCalculateRefundAllocationRejectsInvalidOrExcessAllocation(t *testing.T)
 		})
 	}
 }
+
+func TestCalculateRefundAllocationAllowsFeeOnlyFinalRefund(t *testing.T) {
+	gross, fee := big.NewInt(10000), big.NewInt(9999)
+	firstFee, firstNet, err := calculateRefundAllocation(gross, fee, big.NewInt(0), big.NewInt(0), big.NewInt(1))
+	if err != nil || firstFee.String() != "0" || firstNet.String() != "1" {
+		t.Fatalf("first refund should return the remaining merchant proceeds: fee=%v net=%v err=%v", firstFee, firstNet, err)
+	}
+	finalFee, finalNet, err := calculateRefundAllocation(gross, fee, big.NewInt(1), firstFee, big.NewInt(9999))
+	if err != nil || finalFee.String() != "9999" || finalNet.Sign() != 0 {
+		t.Fatalf("final refund should be funded entirely by the fee balance: fee=%v net=%v err=%v", finalFee, finalNet, err)
+	}
+	if new(big.Int).Add(firstFee, finalFee).Cmp(fee) != 0 || new(big.Int).Add(firstNet, finalNet).Cmp(big.NewInt(1)) != 0 {
+		t.Fatal("partial refunds must conserve the original fee and merchant proceeds exactly")
+	}
+}
