@@ -6,24 +6,28 @@ tags: [{name: Authentication}, {name: Profile}, {name: Wallets}, {name: Transfer
 paths:
   /health/live:
     get:
+      operationId: getHealthLive
       security: []
       tags: [Administration]
       summary: Liveness probe
       responses: {"200": {description: Process is alive}}
   /health/ready:
     get:
+      operationId: getHealthReady
       security: []
       tags: [Administration]
       summary: Dependency readiness
       responses: {"200": {description: Database and cache ready}, "503": {description: Dependency unavailable}}
   /v1/paylinks:
     get:
+      operationId: getPaylinks
       tags: [Paylinks]
       summary: List payment requests created by the authenticated customer
       responses:
         "200": {description: Customer payment request list}
         "401": {description: Authentication or phone verification required}
     post:
+      operationId: postPaylinks
       tags: [Paylinks]
       summary: Create a demo payment request (does not collect money)
       description: Requests expire automatically after 24 hours unless cancelled or simulated as paid in the sandbox.
@@ -46,6 +50,7 @@ paths:
         "401": {description: Authentication or phone verification required}
   /pay/{id}:
     get:
+      operationId: getPayById
       security: []
       tags: [Paylinks]
       summary: Open a browser-friendly demo payment request landing page
@@ -55,6 +60,7 @@ paths:
         "404": {description: Payment request not found}
   /v1/paylinks/{id}:
     get:
+      operationId: getPaylinksById
       security: []
       tags: [Paylinks]
       summary: Resolve a shareable payment request by its unguessable link ID
@@ -65,6 +71,7 @@ paths:
         "404": {description: Payment request not found}
   /v1/paylinks/{id}/events:
     get:
+      operationId: getPaylinksByIdEvents
       tags: [Paylinks]
       summary: Read the event timeline for an owned payment request
       description: Owner-only audit history. Events include creation, confirmed share-sheet selection, sandbox settlement, cancellation, and expiry.
@@ -75,6 +82,7 @@ paths:
         "404": {description: Request not found or not owned by caller}
   /v1/paylinks/{id}/events/shared:
     post:
+      operationId: postPaylinksByIdEventsShared
       tags: [Paylinks]
       summary: Record a successful share action for an owned request
       parameters: [{$ref: "#/components/parameters/GenericID"}]
@@ -84,6 +92,7 @@ paths:
         "404": {description: Request not found or not owned by caller}
   /v1/paylinks/{id}/sandbox/pay:
     post:
+      operationId: postPaylinksByIdSandboxPay
       tags: [Paylinks]
       summary: Simulate a sandbox payment for a shared demo request
       description: Requires an authenticated, phone-verified customer acting as the payer; the payer need not own the link. This endpoint never debits a wallet, contacts a payment provider, creates a ledger entry, or transfers money. Only unpaid and unexpired demo links can transition to paid.
@@ -95,6 +104,7 @@ paths:
         "409": {description: Request is already terminal or expired}
   /v1/paylinks/{id}/cancel:
     post:
+      operationId: postPaylinksByIdCancel
       tags: [Paylinks]
       summary: Cancel an owned unpaid demo payment request
       description: Owner-authenticated cancellation. Terminal requests cannot be reopened.
@@ -106,6 +116,7 @@ paths:
         "409": {description: Request is already terminal or expired}
   /v1/purchases:
     post:
+      operationId: postPurchases
       tags: [Purchases]
       summary: Pay an active merchant point from a customer wallet
       parameters:
@@ -136,6 +147,7 @@ paths:
         "503": {description: Payment ledger is not configured}
   /v1/merchant/purchases/{id}/refund:
     post:
+      operationId: postMerchantPurchasesByIdRefund
       tags: [Purchases]
       summary: Refund an applied merchant purchase
       description: Merchant-only, phone-verified, idempotent partial or full refund. The original purchase and merchant wallet are verified server-side. Cumulative reservations include initiating, pending, applied, and unknown refunds; ambiguous outcomes require reconciliation before more funds can be refunded.
@@ -167,6 +179,7 @@ paths:
         "503": {description: Refund ledger is not configured}
   /v1/merchant/application:
     post:
+      operationId: postMerchantApplication
       tags: [Merchants]
       summary: Submit merchant onboarding application
       requestBody:
@@ -180,15 +193,18 @@ paths:
                 business_name: {type: string, minLength: 2, maxLength: 120}
       responses: {"201": {description: Application submitted for review}, "409": {description: Pending application already exists}}
     get:
+      operationId: getMerchantApplication
       tags: [Merchants]
       summary: Read own merchant application status
       responses: {"200": {description: Application status}, "404": {description: No application}}
   /v1/merchant/points:
     get:
+      operationId: getMerchantPoints
       tags: [Merchants]
       summary: List own merchant points
       responses: {"200": {description: Merchant point list}, "403": {description: Active merchant account required}}
     post:
+      operationId: postMerchantPoints
       tags: [Merchants]
       summary: Create a point of sale
       requestBody:
@@ -204,6 +220,7 @@ paths:
       responses: {"201": {description: Point created with unique 6–12 digit number}}
   /v1/merchant/points/{id}/status:
     patch:
+      operationId: patchMerchantPointsByIdStatus
       tags: [Merchants]
       summary: Activate or suspend an owned merchant point
       parameters: [{$ref: "#/components/parameters/GenericID"}]
@@ -218,12 +235,14 @@ paths:
       responses: {"200": {description: Point status updated}, "404": {description: Point not found}}
   /v1/admin/merchant-applications:
     get:
+      operationId: getAdminMerchantApplications
       tags: [Administration]
       summary: List merchant applications
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
       responses: {"200": {description: Merchant application list}}
   /v1/admin/merchant-applications/{id}/review:
     post:
+      operationId: postAdminMerchantApplicationsByIdReview
       tags: [Administration]
       summary: Approve or reject a merchant application
       parameters: [{$ref: "#/components/parameters/GenericID"}]
@@ -240,6 +259,7 @@ paths:
       responses: {"200": {description: Application reviewed}, "404": {description: Pending application not found}}
   /v1/auth/register:
     post:
+      operationId: postAuthRegister
       security: []
       tags: [Authentication]
       summary: Register customer using a Yemen mobile number only
@@ -259,6 +279,7 @@ paths:
       responses: {"201": {description: Account created; phone registration session is restricted until verification}, "400": {description: Invalid input or email identifier rejected}, "409": {description: Account exists}}
   /v1/auth/login:
     post:
+      operationId: postAuthLogin
       security: []
       tags: [Authentication]
       summary: Customer and staff login using mobile number, password, and mandatory phone OTP
@@ -277,6 +298,7 @@ paths:
       responses: {"202": {description: Login OTP challenge or restricted staff phone-enrollment token; no operational session issued}, "400": {description: Email login or invalid input rejected}, "401": {description: Invalid credentials}, "429": {description: OTP rate limit}, "503": {description: Phone second factor unavailable}}
   /v1/auth/refresh:
     post:
+      operationId: postAuthRefresh
       security: []
       tags: [Authentication]
       summary: Rotate refresh token
@@ -292,6 +314,7 @@ paths:
       responses: {"200": {description: New token pair}, "401": {description: Invalid token}}
   /v1/auth/sessions:
     get:
+      operationId: getAuthSessions
       security:
         - bearerAuth: []
       tags: [Authentication]
@@ -303,6 +326,7 @@ paths:
           description: Authentication required
   /v1/auth/sessions/{sessionID}:
     delete:
+      operationId: deleteAuthSessionsBySessionID
       security:
         - bearerAuth: []
       tags: [Authentication]
@@ -322,6 +346,7 @@ paths:
           description: Authentication required or session not owned by account
   /v1/auth/logout:
     post:
+      operationId: postAuthLogout
       security:
         - bearerAuth: []
       tags: [Authentication]
@@ -329,6 +354,7 @@ paths:
       responses: {"204": {description: Session revoked}, "401": {description: Unauthorized}}
   /v1/auth/sessions/revoke-others:
     post:
+      operationId: postAuthSessionsRevokeOthers
       security:
         - bearerAuth: []
       tags: [Authentication]
@@ -340,6 +366,7 @@ paths:
           description: Authentication required
   /v1/auth/logout-all:
     post:
+      operationId: postAuthLogoutAll
       security:
         - bearerAuth: []
       tags: [Authentication]
@@ -347,6 +374,7 @@ paths:
       responses: {"204": {description: All sessions revoked}, "401": {description: Unauthorized}}
   /v1/auth/change-password:
     post:
+      operationId: postAuthChangePassword
       security:
         - bearerAuth: []
       tags: [Authentication]
@@ -364,12 +392,14 @@ paths:
       responses: {"204": {description: Password changed}, "400": {description: Invalid password}}
   /v1/auth/me:
     get:
+      operationId: getAuthMe
       security:
         - bearerAuth: []
       tags: [Profile]
       summary: Get customer profile
       responses: {"200": {description: Customer profile}}
     patch:
+      operationId: patchAuthMe
       security:
         - bearerAuth: []
       tags: [Profile]
@@ -385,6 +415,7 @@ paths:
       responses: {"200": {description: Updated profile}}
   /v1/auth/me/alternate-number:
     post:
+      operationId: postAuthMeAlternateNumber
       security:
         - bearerAuth: []
       tags: [Profile]
@@ -401,6 +432,7 @@ paths:
       responses: {"200": {description: Assigned}, "409": {description: Already assigned or in use}}
   /v1/auth/password/recovery/request:
     post:
+      operationId: postAuthPasswordRecoveryRequest
       security: []
       tags: [Authentication]
       summary: Request password recovery by verified phone
@@ -416,6 +448,7 @@ paths:
       responses: {"202": {description: Generic recovery acknowledgement with opaque challenge ID}, "400": {description: Invalid phone}}
   /v1/auth/password/recovery/complete:
     post:
+      operationId: postAuthPasswordRecoveryComplete
       security: []
       tags: [Authentication]
       summary: Complete password recovery with OTP
@@ -434,6 +467,7 @@ paths:
       responses: {"200": {description: Password reset; all sessions revoked}, "400": {description: Invalid request}, "401": {description: Invalid, expired, consumed, or wrong-purpose OTP}}
   /v1/auth/phone/otp:
     post:
+      operationId: postAuthPhoneOtp
       security:
         - bearerAuth: []
       tags: [Authentication]
@@ -449,6 +483,7 @@ paths:
       responses: {"202": {description: OTP accepted}, "429": {description: Rate limited}}
   /v1/auth/phone/verify:
     post:
+      operationId: postAuthPhoneVerify
       security:
         - bearerAuth: []
       tags: [Authentication]
@@ -464,6 +499,7 @@ paths:
       responses: {"200": {description: Phone verified}, "400": {description: Invalid code}}
   /v1/auth/phone/login/otp:
     post:
+      operationId: postAuthPhoneLoginOtp
       security: []
       deprecated: true
       tags: [Authentication]
@@ -472,6 +508,7 @@ paths:
       responses: {"410": {description: Use password login to start phone verification}}
   /v1/auth/phone/login/verify:
     post:
+      operationId: postAuthPhoneLoginVerify
       security: []
       tags: [Authentication]
       summary: Verify the OTP challenge created after phone password login
@@ -490,11 +527,13 @@ paths:
       responses: {"200": {description: Authenticated session with standard access and refresh tokens and optional new_device_login security notice}, "401": {description: Invalid, expired, consumed, or wrong-purpose OTP}, "503": {description: Phone verification unavailable}}
   /v1/wallets:
     get:
+      operationId: getWallets
       tags: [Wallets]
       summary: List customer or approved merchant wallets
       responses: {"200": {description: Wallet list}}
   /v1/wallets/provision:
     post:
+      operationId: postWalletsProvision
       tags: [Wallets]
       summary: Provision customer or approved merchant wallets
       parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
@@ -509,11 +548,13 @@ paths:
       responses: {"201": {description: Wallet provisioned}, "503": {description: Ledger unavailable}}
   /v1/wallets/balances:
     get:
+      operationId: getWalletsBalances
       tags: [Wallets]
       summary: Read posted wallet balances
       responses: {"200": {description: Exact balances by currency}, "503": {description: Balance provider unavailable}}
   /v1/wallets/{id}/statement:
     get:
+      operationId: getWalletsByIdStatement
       tags: [Statements]
       summary: Read customer wallet statement
       parameters:
@@ -526,6 +567,7 @@ paths:
       responses: {"200": {description: Blnk posted balance plus APPLIED wallet-filtered Blnk movements when configured; otherwise explicitly sourced application posting history. Internal Blnk IDs are omitted.}, "403": {description: Wallet not owned}}
   /v1/recipients/lookup:
     post:
+      operationId: postRecipientsLookup
       tags: [Transfers]
       summary: Resolve customer by mobile, account or alternate number
       description: Mobile is 9 digits; alternate number is 10 digits; account number is issued by Momken.
@@ -542,11 +584,13 @@ paths:
       responses: {"200": {description: Masked recipient details}, "404": {description: Not found or ineligible}}
   /v1/transfers:
     get:
+      operationId: getTransfers
       tags: [Transfers]
       summary: List incoming and outgoing transfers
       parameters: [{$ref: "#/components/parameters/PageLimit"}, {$ref: "#/components/parameters/PageCursor"}]
       responses: {"200": {description: Transfer history page}}
     post:
+      operationId: postTransfers
       tags: [Transfers]
       summary: Transfer to another customer
       parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
@@ -566,18 +610,21 @@ paths:
       responses: {"201": {description: Transfer accepted}, "409": {description: Conflict}, "503": {description: Ledger unavailable}}
   /v1/transfers/{id}:
     get:
+      operationId: getTransfersById
       tags: [Transfers]
       summary: Read transfer details
       parameters: [{$ref: "#/components/parameters/TransferID"}]
       responses: {"200": {description: Transfer details}, "404": {description: Not found}}
   /v1/admin/wallets:
     get:
+      operationId: getAdminWallets
       tags: [Administration]
       summary: List wallets
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
       responses: {"200": {description: Wallet list}}
   /v1/admin/wallets/{id}/statement:
     get:
+      operationId: getAdminWalletsByIdStatement
       tags: [Administration, Statements]
       summary: Read wallet statement
       parameters:
@@ -590,29 +637,34 @@ paths:
       responses: {"200": {description: Authoritative Blnk posted balance plus Blnk-filtered APPLIED movements or explicitly sourced application history. Internal Blnk IDs are omitted.}}
   /v1/admin/customers:
     get:
+      operationId: getAdminCustomers
       tags: [Administration]
       summary: List customers
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
       responses: {"200": {description: Customer page}}
   /v1/admin/customers/{id}:
     get:
+      operationId: getAdminCustomersById
       tags: [Administration]
       summary: Read customer
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses: {"200": {description: Customer details}, "404": {description: Not found}}
   /v1/admin/staff:
     get:
+      operationId: getAdminStaff
       tags: [Administration]
       summary: List staff
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
       responses: {"200": {description: Staff page}}
   /v1/admin/staff/invitations:
     get:
+      operationId: getAdminStaffInvitations
       tags: [Administration]
       summary: List pending staff invitations
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
       responses: {"200": {description: Invitation list}}
     post:
+      operationId: postAdminStaffInvitations
       tags: [Administration]
       summary: Invite staff member
       requestBody:
@@ -628,12 +680,14 @@ paths:
       responses: {"201": {description: Invitation created; one-time token returned}}
   /v1/admin/staff/invitations/{id}/revoke:
     post:
+      operationId: postAdminStaffInvitationsByIdRevoke
       tags: [Administration]
       summary: Revoke pending invitation
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses: {"204": {description: Invitation revoked}}
   /v1/admin/staff/{id}/role:
     patch:
+      operationId: patchAdminStaffByIdRole
       tags: [Administration]
       summary: Change staff role
       parameters: [{$ref: "#/components/parameters/GenericID"}]
@@ -650,6 +704,7 @@ paths:
       responses: {"200": {description: Role changed}, "409": {description: Conflict}}
   /v1/admin/staff/{id}/status:
     patch:
+      operationId: patchAdminStaffByIdStatus
       tags: [Administration]
       summary: Suspend or reactivate staff
       parameters: [{$ref: "#/components/parameters/GenericID"}]
@@ -666,6 +721,7 @@ paths:
       responses: {"200": {description: Status changed}}
   /v1/auth/accept-invitation:
     post:
+      operationId: postAuthAcceptInvitation
       security: []
       tags: [Authentication]
       summary: Accept staff invitation using the single-use invitation token
@@ -684,11 +740,13 @@ paths:
       responses: {"201": {description: Staff account created}, "410": {description: Invitation expired or revoked}}
   /v1/admin/roles:
     get:
+      operationId: getAdminRoles
       tags: [Administration]
       summary: List roles
       responses: {"200": {description: Role catalog}}
   /v1/admin/roles/{role}/permissions:
     post:
+      operationId: postAdminRolesByRolePermissions
       tags: [Administration]
       summary: Replace role permissions
       parameters: [{in: path, name: role, required: true, schema: {type: string}}]
@@ -705,21 +763,25 @@ paths:
       responses: {"200": {description: Permissions updated}}
   /v1/admin/permissions:
     get:
+      operationId: getAdminPermissions
       tags: [Administration]
       summary: List permissions
       responses: {"200": {description: Permission catalog}}
   /v1/admin/audit-events:
     get:
+      operationId: getAdminAuditEvents
       tags: [Administration]
       summary: List audit events
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
       responses: {"200": {description: Audit event page}}
   /v1/admin/currency-policies:
     get:
+      operationId: getAdminCurrencyPolicies
       tags: [Administration]
       summary: List currency policies
       responses: {"200": {description: Policy list}}
     post:
+      operationId: postAdminCurrencyPolicies
       tags: [Administration]
       summary: Create currency policy draft
       requestBody:
@@ -735,6 +797,7 @@ paths:
       responses: {"201": {description: Draft created}}
   /v1/admin/currency-policies/{currency}/{version}/approve:
     post:
+      operationId: postAdminCurrencyPoliciesByCurrencyByVersionApprove
       tags: [Administration]
       summary: Approve currency policy version
       parameters:
@@ -743,6 +806,7 @@ paths:
       responses: {"200": {description: Policy approved}}
   /v1/admin/merchant-fee-policies:
     get:
+      operationId: getAdminMerchantFeePolicies
       tags: [Merchant Fees]
       summary: List merchant fee policy versions
       description: Requires admin.merchant_fees.read. Returns immutable policy history.
@@ -750,6 +814,7 @@ paths:
         - {in: query, name: currency, schema: {type: string, enum: [YER, SAR, USD]}}
       responses: {"200": {description: Fee policy versions}}
     post:
+      operationId: postAdminMerchantFeePolicies
       tags: [Merchant Fees]
       summary: Create merchant fee policy draft
       description: Requires admin.merchant_fees.manage. Enabled policies require an independently approved platform fee balance.
@@ -773,6 +838,7 @@ paths:
       responses: {"201": {description: Fee policy draft created}}
   /v1/admin/merchant-fee-policies/{currency}/{version}/approve:
     post:
+      operationId: postAdminMerchantFeePoliciesByCurrencyByVersionApprove
       tags: [Merchant Fees]
       summary: Approve merchant fee policy
       description: Requires admin.merchant_fees.manage. A different administrator approves the policy after platform fee balance verification.
@@ -782,6 +848,7 @@ paths:
       responses: {"200": {description: Fee policy approved}}
   /v1/admin/transaction-limit-policies:
     get:
+      operationId: getAdminTransactionLimitPolicies
       tags: [Transaction Limits]
       summary: List transaction limit policy versions
       description: Requires admin.transaction_limits.read. Filters are optional.
@@ -791,6 +858,7 @@ paths:
         - {in: query, name: operation_type, schema: {type: string, enum: [wallet_transfer, merchant_purchase, merchant_refund]}}
       responses: {"200": {description: Immutable policy versions}}
     post:
+      operationId: postAdminTransactionLimitPolicies
       tags: [Transaction Limits]
       summary: Create transaction limit policy draft
       description: Requires admin.transaction_limits.manage. A different administrator must approve it. No approved policy means the operation fails closed; an approved disabled policy freezes the operation.
@@ -815,6 +883,7 @@ paths:
       responses: {"201": {description: Transaction limit policy draft created}}
   /v1/admin/transaction-limit-policies/{currency}/{actor_role}/{operation_type}/{version}/approve:
     post:
+      operationId: postAdminTransactionLimitPoliciesByCurrencyByActorRoleByOperationTypeByVersionApprove
       tags: [Transaction Limits]
       summary: Approve transaction limit policy
       description: Requires admin.transaction_limits.manage. Maker-checker is enforced and the previous approved version is retired atomically.
@@ -826,6 +895,7 @@ paths:
       responses: {"200": {description: Policy approved}}
   /v1/admin/merchant-settlements:
     get:
+      operationId: getAdminMerchantSettlements
       tags: [Merchant Settlements]
       summary: List merchant settlement batches
       description: Requires admin.merchant_settlements.read. Results are bounded to 100 per page. Approval does not execute a payout.
@@ -837,6 +907,7 @@ paths:
         - {in: query, name: offset, schema: {type: integer, minimum: 0, maximum: 10000, default: 0}}
       responses: {"200": {description: Settlement batch page}}
     post:
+      operationId: postAdminMerchantSettlements
       tags: [Merchant Settlements]
       summary: Create merchant settlement draft
       description: Requires admin.merchant_settlements.manage. Allocates at most 10,000 eligible applied purchases and refunds. No ledger transaction or payout is executed.
@@ -859,6 +930,7 @@ paths:
         "413": {description: Settlement source window exceeds the 10,000 item limit}
   /v1/admin/merchant-settlements/{id}:
     get:
+      operationId: getAdminMerchantSettlementsById
       tags: [Merchant Settlements]
       summary: Read merchant settlement batch and allocated source items
       description: Requires admin.merchant_settlements.read.
@@ -866,6 +938,7 @@ paths:
       responses: {"200": {description: Settlement batch and source items}, "404": {description: Not found}}
   /v1/admin/merchant-settlements/{id}/approve:
     post:
+      operationId: postAdminMerchantSettlementsByIdApprove
       tags: [Merchant Settlements]
       summary: Approve merchant settlement batch
       description: Requires admin.merchant_settlements.approve. A different active administrator must approve the maker's draft. Approval records the calculation only and does not send funds.
@@ -873,6 +946,7 @@ paths:
       responses: {"200": {description: Settlement batch approved}, "403": {description: Maker-checker violation}, "409": {description: Batch is not a draft}}
   /v1/admin/merchant-settlements/{id}/cancel:
     post:
+      operationId: postAdminMerchantSettlementsByIdCancel
       tags: [Merchant Settlements]
       summary: Cancel merchant settlement draft and release its source allocations
       description: Requires admin.merchant_settlements.manage. Only draft batches can be cancelled.
@@ -880,6 +954,7 @@ paths:
       responses: {"200": {description: Settlement draft cancelled}, "409": {description: Batch is not a draft}}
   /v1/admin/merchant-settlements/{id}/reconcile:
     post:
+      operationId: postAdminMerchantSettlementsByIdReconcile
       tags: [Merchant Settlements, Reconciliation]
       summary: Reconcile an approved merchant settlement batch against Blnk
       description: Requires admin.merchant_settlements.reconcile. Read-only ledger verification for every allocated purchase/refund source. Verifies reference, applied status, precise amount, currency, precision, source/destination balances, and fee split. Creates an append-only run and per-item evidence. It never moves funds or marks a payout as completed.
@@ -895,6 +970,7 @@ paths:
         "503": {description: Blnk ledger reconciliation is not configured or available}
   /v1/admin/merchant-settlements/{id}/reconciliations:
     get:
+      operationId: getAdminMerchantSettlementsByIdReconciliations
       tags: [Merchant Settlements, Reconciliation]
       summary: List append-only reconciliation runs for a settlement batch
       description: Requires admin.merchant_settlements.read. Returns reconciliation history without changing financial records.
@@ -909,6 +985,7 @@ paths:
               schema: {$ref: "#/components/schemas/MerchantSettlementReconciliationHistory"}
   /v1/admin/merchant-settlements/{id}/reconciliations/{runID}:
     get:
+      operationId: getAdminMerchantSettlementsByIdReconciliationsByRunID
       tags: [Merchant Settlements, Reconciliation]
       summary: Read reconciliation run and item-level ledger evidence
       description: Requires admin.merchant_settlements.read. Findings are immutable; reruns append a new run and do not overwrite earlier evidence.
@@ -924,6 +1001,7 @@ paths:
         "404": {description: Reconciliation run not found}
   /v1/admin/merchant-beneficiaries:
     get:
+      operationId: getAdminMerchantBeneficiaries
       tags: [Merchant Beneficiaries]
       summary: List tokenized merchant beneficiary references
       description: Requires admin.merchant_beneficiaries.read. Only opaque provider references are stored; raw account details are prohibited.
@@ -934,6 +1012,7 @@ paths:
         - {in: query, name: offset, schema: {type: integer, minimum: 0, maximum: 10000, default: 0}}
       responses: {"200": {description: Beneficiary reference page}}
     post:
+      operationId: postAdminMerchantBeneficiaries
       tags: [Merchant Beneficiaries]
       summary: Submit a tokenized merchant beneficiary reference
       description: Requires admin.merchant_beneficiaries.manage. Creates a pending verification request. Provider reference must be an opaque token, never a bank account number or IBAN. Reusing Idempotency-Key with different content is rejected.
@@ -953,6 +1032,7 @@ paths:
       responses: {"201": {description: Pending beneficiary created}, "409": {description: Idempotency or provider reference conflict}}
   /v1/admin/merchant-beneficiaries/{id}:
     get:
+      operationId: getAdminMerchantBeneficiariesById
       tags: [Merchant Beneficiaries]
       summary: Read tokenized beneficiary reference
       description: Requires admin.merchant_beneficiaries.read.
@@ -960,6 +1040,7 @@ paths:
       responses: {"200": {description: Beneficiary reference and verification state}, "404": {description: Not found}}
   /v1/admin/merchant-beneficiaries/{id}/events:
     get:
+      operationId: getAdminMerchantBeneficiariesByIdEvents
       tags: [Merchant Beneficiaries]
       summary: Read append-only beneficiary verification history
       description: Requires admin.merchant_beneficiaries.read. Submission, verification, and disable events cannot be updated or deleted.
@@ -969,6 +1050,7 @@ paths:
       responses: {"200": {description: Beneficiary lifecycle events}, "404": {description: Not found}}
   /v1/admin/merchant-beneficiaries/{id}/verify:
     post:
+      operationId: postAdminMerchantBeneficiariesByIdVerify
       tags: [Merchant Beneficiaries]
       summary: Independently verify a pending beneficiary reference
       description: Requires admin.merchant_beneficiaries.verify. The verifier must be a different active administrator from the maker and must provide a verification method and external evidence reference. Verification does not initiate a test transfer.
@@ -987,6 +1069,7 @@ paths:
       responses: {"200": {description: Beneficiary verified}, "403": {description: Maker-checker violation}, "409": {description: Beneficiary is not pending}}
   /v1/admin/merchant-beneficiaries/{id}/disable:
     post:
+      operationId: postAdminMerchantBeneficiariesByIdDisable
       tags: [Merchant Beneficiaries]
       summary: Disable a verified beneficiary reference
       description: Requires admin.merchant_beneficiaries.manage. The reference cannot be reactivated or edited; submit a new reference for changes.
@@ -994,6 +1077,7 @@ paths:
       responses: {"200": {description: Beneficiary disabled}, "409": {description: Beneficiary is not verified}}
   /v1/admin/merchant-payouts:
     get:
+      operationId: getAdminMerchantPayouts
       tags: [Merchant Payouts]
       summary: List merchant payout requests
       description: Requires admin.merchant_payouts.read. Payout execution is disabled; no provider transfer is initiated.
@@ -1003,6 +1087,7 @@ paths:
         - {in: query, name: offset, schema: {type: integer, minimum: 0, maximum: 10000, default: 0}}
       responses: {"200": {description: Payout request page and execution_enabled=false}}
     post:
+      operationId: postAdminMerchantPayouts
       tags: [Merchant Payouts]
       summary: Create a merchant payout request
       description: Requires admin.merchant_payouts.manage. Requires an approved settlement, its latest matched reconciliation, and a verified tokenized beneficiary reference owned by the same merchant. Creates pending_approval only; does not execute a transfer.
@@ -1023,6 +1108,7 @@ paths:
         "409": {description: Settlement not approved, latest reconciliation not matched, beneficiary not verified, or idempotency conflict}
   /v1/admin/merchant-payouts/{id}:
     get:
+      operationId: getAdminMerchantPayoutsById
       tags: [Merchant Payouts]
       summary: Read merchant payout request
       description: Requires admin.merchant_payouts.read.
@@ -1030,6 +1116,7 @@ paths:
       responses: {"200": {description: Payout request; execution_enabled=false}, "404": {description: Not found}}
   /v1/admin/merchant-payouts/{id}/approve:
     post:
+      operationId: postAdminMerchantPayoutsByIdApprove
       tags: [Merchant Payouts]
       summary: Approve and queue a merchant payout request
       description: Requires admin.merchant_payouts.approve. An independent active administrator must approve. Queued means approved for future provider execution; no transfer is initiated in this release.
@@ -1037,6 +1124,7 @@ paths:
       responses: {"200": {description: Payout request queued; execution_enabled=false}, "403": {description: Maker-checker violation}, "409": {description: Request is not pending approval}}
   /v1/admin/synthetic-fundings:
     post:
+      operationId: postAdminSyntheticFundings
       tags: [Administration]
       summary: Create controlled synthetic funding entry
       parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
@@ -1055,48 +1143,56 @@ paths:
       responses: {"201": {description: Funding entry recorded}}
   /v1/admin/transfers:
     get:
+      operationId: getAdminTransfers
       tags: [Administration, Transfers]
       summary: List transfers for operations
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
       responses: {"200": {description: Transfer page}}
   /v1/admin/transfers/reconciliation:
     get:
+      operationId: getAdminTransfersReconciliation
       tags: [Reconciliation]
       summary: List transfer reconciliation records
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
       responses: {"200": {description: Reconciliation page}}
   /v1/admin/transfers/reconciliation/{id}:
     post:
+      operationId: postAdminTransfersReconciliationById
       tags: [Reconciliation]
       summary: Reconcile transfer
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses: {"200": {description: Reconciliation result}}
   /v1/admin/purchases/reconciliation:
     get:
+      operationId: getAdminPurchasesReconciliation
       tags: [Reconciliation]
       summary: List pending merchant purchase reconciliation records
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
       responses: {"200": {description: Purchase reconciliation page}}
   /v1/admin/purchases/reconciliation/{id}:
     post:
+      operationId: postAdminPurchasesReconciliationById
       tags: [Reconciliation]
       summary: Reconcile a merchant purchase against the ledger
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses: {"200": {description: Purchase reconciliation result}}
   /v1/admin/purchase-refunds/reconciliation:
     get:
+      operationId: getAdminPurchaseRefundsReconciliation
       tags: [Reconciliation]
       summary: List pending merchant purchase refund reconciliation records
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
       responses: {"200": {description: Purchase refund reconciliation page}}
   /v1/admin/purchase-refunds/reconciliation/{id}:
     post:
+      operationId: postAdminPurchaseRefundsReconciliationById
       tags: [Reconciliation]
       summary: Reconcile a merchant purchase refund against the ledger
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses: {"200": {description: Purchase refund reconciliation result}}
   /v1/admin/reconciliation/preview:
     get:
+      operationId: getAdminReconciliationPreview
       tags: [Reconciliation]
       summary: Preview reconciliation differences
       parameters:
@@ -1105,11 +1201,13 @@ paths:
       responses: {"200": {description: Preview result}}
   /v1/admin/reconciliation/runs:
     get:
+      operationId: getAdminReconciliationRuns
       tags: [Reconciliation]
       summary: List reconciliation runs
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
       responses: {"200": {description: Run page}}
     post:
+      operationId: postAdminReconciliationRuns
       tags: [Reconciliation]
       summary: Start reconciliation run
       requestBody:
@@ -1124,29 +1222,34 @@ paths:
       responses: {"202": {description: Run accepted}}
   /v1/admin/reconciliation/alerts:
     get:
+      operationId: getAdminReconciliationAlerts
       tags: [Reconciliation]
       summary: List reconciliation alerts
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
       responses: {"200": {description: Alert page}}
   /v1/admin/reconciliation/alerts/policies:
     get:
+      operationId: getAdminReconciliationAlertsPolicies
       tags: [Reconciliation]
       summary: List alert policies
       responses: {"200": {description: Alert policies}}
   /v1/admin/reconciliation/alerts/{id}/acknowledge:
     post:
+      operationId: postAdminReconciliationAlertsByIdAcknowledge
       tags: [Reconciliation]
       summary: Acknowledge alert
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses: {"200": {description: Alert acknowledged}}
   /v1/admin/reconciliation/reports/daily:
     get:
+      operationId: getAdminReconciliationReportsDaily
       tags: [Reconciliation]
       summary: Daily reconciliation report
       parameters: [{in: query, name: date, schema: {type: string, format: date}}]
       responses: {"200": {description: Daily report}}
   /v1/admin/reconciliation/reports/compare:
     get:
+      operationId: getAdminReconciliationReportsCompare
       tags: [Reconciliation]
       summary: Compare reconciliation reports
       parameters:
@@ -1155,16 +1258,19 @@ paths:
       responses: {"200": {description: Comparison report}}
   /v1/admin/reconciliation/schedule/runs:
     get:
+      operationId: getAdminReconciliationScheduleRuns
       tags: [Reconciliation]
       summary: List scheduled runs
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
       responses: {"200": {description: Scheduled run history}}
   /v1/admin/reconciliation/notifications/recipients:
     get:
+      operationId: getAdminReconciliationNotificationsRecipients
       tags: [Reconciliation]
       summary: List notification recipients
       responses: {"200": {description: Recipient list}}
     post:
+      operationId: postAdminReconciliationNotificationsRecipients
       tags: [Reconciliation]
       summary: Add notification recipient
       requestBody:
@@ -1180,41 +1286,48 @@ paths:
       responses: {"201": {description: Recipient added}}
   /v1/admin/reconciliation/notifications/recipients/{id}/disable:
     post:
+      operationId: postAdminReconciliationNotificationsRecipientsByIdDisable
       tags: [Reconciliation]
       summary: Disable notification recipient
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses: {"200": {description: Recipient disabled}}
   /v1/admin/reconciliation/notifications/recipients/{id}/enable:
     post:
+      operationId: postAdminReconciliationNotificationsRecipientsByIdEnable
       tags: [Reconciliation]
       summary: Enable notification recipient
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses: {"200": {description: Recipient enabled}}
   /v1/admin/reconciliation/notifications/deliveries:
     get:
+      operationId: getAdminReconciliationNotificationsDeliveries
       tags: [Reconciliation]
       summary: List notification deliveries
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
       responses: {"200": {description: Delivery page}}
   /v1/admin/reconciliation/notifications/deliveries/stats:
     get:
+      operationId: getAdminReconciliationNotificationsDeliveriesStats
       tags: [Reconciliation]
       summary: Notification delivery statistics
       responses: {"200": {description: Delivery statistics}}
   /v1/admin/reconciliation/notifications/deliveries/{id}/attempts:
     get:
+      operationId: getAdminReconciliationNotificationsDeliveriesByIdAttempts
       tags: [Reconciliation]
       summary: Read delivery attempts
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses: {"200": {description: Attempt list}}
   /v1/admin/reconciliation/notifications/deliveries/{id}/retry:
     post:
+      operationId: postAdminReconciliationNotificationsDeliveriesByIdRetry
       tags: [Reconciliation]
       summary: Retry failed delivery
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses: {"202": {description: Retry accepted}}
   /v1/kyc/cases:
     post:
+      operationId: postKycCases
       tags: [KYC]
       summary: Submit identity verification case
       security: [{ bearerAuth: [] }]
@@ -1232,6 +1345,7 @@ paths:
         '503': { description: KYC unavailable until dedicated secrets are configured }
   /v1/kyc/cases/current:
     get:
+      operationId: getKycCasesCurrent
       tags: [KYC]
       summary: Get current user's KYC case
       security: [{ bearerAuth: [] }]
@@ -1240,6 +1354,7 @@ paths:
         '404': { description: No KYC case found }
   /v1/admin/kyc/cases:
     get:
+      operationId: getAdminKycCases
       tags: [KYC Admin]
       summary: List KYC cases
       security: [{ bearerAuth: [] }]
@@ -1252,6 +1367,7 @@ paths:
         '403': { description: Permission denied }
   /v1/admin/kyc/cases/{id}:
     get:
+      operationId: getAdminKycCasesById
       tags: [KYC Admin]
       summary: Read KYC case for authorized reviewer
       security: [{ bearerAuth: [] }]
@@ -1262,6 +1378,7 @@ paths:
         '404': { description: KYC case not found }
   /v1/admin/kyc/cases/{id}/review:
     post:
+      operationId: postAdminKycCasesByIdReview
       tags: [KYC Admin]
       summary: Review a KYC case or propose verification
       security: [{ bearerAuth: [] }]
@@ -1278,6 +1395,7 @@ paths:
         '409': { description: Case state conflict }
   /v1/admin/kyc/cases/{id}/approve:
     post:
+      operationId: postAdminKycCasesByIdApprove
       tags: [KYC Admin]
       summary: Independently approve a proposed KYC verification
       security: [{ bearerAuth: [] }]
