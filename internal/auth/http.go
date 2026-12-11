@@ -154,7 +154,7 @@ func decodeRefreshRequest(w http.ResponseWriter, r *http.Request, dst *refreshRe
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(dst); err != nil || dst.RefreshToken == "" || len(dst.RefreshToken) > 256 {
-		http.Error(w, "invalid request body", http.StatusBadRequest)
+		writeAuthJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return false
 	}
 	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {

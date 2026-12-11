@@ -25,7 +25,11 @@ paths:
       summary: List payment requests created by the authenticated customer
       responses:
         "200": {description: Customer payment request list}
-        "401": {description: Authentication or phone verification required}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
     post:
       operationId: postPaylinks
       tags: [Paylinks]
@@ -47,7 +51,11 @@ paths:
       responses:
         "201": {description: Demo payment request created}
         "400": {description: Invalid request}
-        "401": {description: Authentication or phone verification required}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /pay/{id}:
     get:
       operationId: getPayById
@@ -78,8 +86,12 @@ paths:
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses:
         "200": {description: Ordered event history}
-        "401": {description: Authentication or phone verification required}
         "404": {description: Request not found or not owned by caller}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/paylinks/{id}/events/shared:
     post:
       operationId: postPaylinksByIdEventsShared
@@ -88,8 +100,12 @@ paths:
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses:
         "201": {description: Share event recorded}
-        "401": {description: Authentication required}
         "404": {description: Request not found or not owned by caller}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/paylinks/{id}/sandbox/pay:
     post:
       operationId: postPaylinksByIdSandboxPay
@@ -99,9 +115,13 @@ paths:
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses:
         "200": {description: Demo request marked paid; no funds moved}
-        "401": {description: Authentication or phone verification required}
         "404": {description: Request not found or not owned by caller}
         "409": {description: Request is already terminal or expired}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/paylinks/{id}/cancel:
     post:
       operationId: postPaylinksByIdCancel
@@ -111,9 +131,13 @@ paths:
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses:
         "200": {description: Request cancelled}
-        "401": {description: Authentication or phone verification required}
         "404": {description: Request not found or not owned by caller}
         "409": {description: Request is already terminal or expired}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/purchases:
     post:
       operationId: postPurchases
@@ -145,6 +169,11 @@ paths:
         "409": {description: Idempotency key conflict or original purchase precision mismatch}
         "422": {description: Purchase rejected by ledger}
         "503": {description: Payment ledger is not configured}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/merchant/purchases/{id}/refund:
     post:
       operationId: postMerchantPurchasesByIdRefund
@@ -180,13 +209,17 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/PurchaseRefundResponse"}
         "400": {description: Invalid request, missing idempotency key, or unavailable currency policy, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
-        "401": {description: Authentication or phone verification required, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
         "403": {description: Merchant does not own the purchase or source wallet, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
         "409": {description: Idempotency conflict, changed currency precision, or limit reservation conflict, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
         "422": {description: Refund exceeds remaining refundable amount, refund policy disabled, or ledger rejected it, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
         "429": {description: Approved refund velocity limit exceeded, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
         "500": {description: Refund could not be completed, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
         "503": {description: Refund ledger or approved limit policy unavailable, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/merchant/application:
     post:
       operationId: postMerchantApplication
@@ -201,18 +234,39 @@ paths:
               required: [business_name]
               properties:
                 business_name: {type: string, minLength: 2, maxLength: 120}
-      responses: {"201": {description: Application submitted for review}, "409": {description: Pending application already exists}}
+      responses:
+        '201': {description: Application submitted for review}
+        '409': {description: Pending application already exists}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
     get:
       operationId: getMerchantApplication
       tags: [Merchants]
       summary: Read own merchant application status
-      responses: {"200": {description: Application status}, "404": {description: No application}}
+      responses:
+        '200': {description: Application status}
+        '404': {description: No application}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/merchant/points:
     get:
       operationId: getMerchantPoints
       tags: [Merchants]
       summary: List own merchant points
-      responses: {"200": {description: Merchant point list}, "403": {description: Active merchant account required}}
+      responses:
+        '200': {description: Merchant point list}
+        '403': {description: Active merchant account required}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
     post:
       operationId: postMerchantPoints
       tags: [Merchants]
@@ -227,7 +281,13 @@ paths:
               properties:
                 name: {type: string, minLength: 2, maxLength: 80}
                 description: {type: string, maxLength: 240}
-      responses: {"201": {description: Point created with unique 6–12 digit number}}
+      responses:
+        '201': {description: Point created with unique 6–12 digit number}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/merchant/points/{id}/status:
     patch:
       operationId: patchMerchantPointsByIdStatus
@@ -242,14 +302,27 @@ paths:
               type: object
               required: [status]
               properties: {status: {type: string, enum: [active, suspended]}}
-      responses: {"200": {description: Point status updated}, "404": {description: Point not found}}
+      responses:
+        '200': {description: Point status updated}
+        '404': {description: Point not found}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/merchant-applications:
     get:
       operationId: getAdminMerchantApplications
       tags: [Administration]
       summary: List merchant applications
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
-      responses: {"200": {description: Merchant application list}}
+      responses:
+        '200': {description: Merchant application list}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/merchant-applications/{id}/review:
     post:
       operationId: postAdminMerchantApplicationsByIdReview
@@ -266,7 +339,14 @@ paths:
               properties:
                 decision: {type: string, enum: [approved, rejected]}
                 reason: {type: string, enum: [business_verified, not_verified, duplicate_application, other]}
-      responses: {"200": {description: Application reviewed}, "404": {description: Pending application not found}}
+      responses:
+        '200': {description: Application reviewed}
+        '404': {description: Pending application not found}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/individual/register:
     post:
       operationId: postIndividualRegister
@@ -310,9 +390,13 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/MerchantApplicationResponse"}
         "400": {description: Invalid business name or account role, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
-        "401": {description: Bearer authentication or verified phone required, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
         "409": {description: Existing merchant application, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
         "500": {description: Application could not be created, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/partner/register:
     post:
       operationId: postPartnerRegister
@@ -331,17 +415,28 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/PartnerApplicationResponse"}
         "400": {description: Invalid application fields or request body, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
-        "401": {description: Bearer authentication or verified phone required, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
         "403": {description: Account is not eligible to submit a partner application, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
         "409": {description: Partner application already exists, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
         "500": {description: Application could not be created, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
         "503": {description: Partner enrollment service unavailable, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/partner/application:
     get:
       operationId: getPartnerApplication
       tags: [Partners]
       summary: Get own partner application status
-      responses: {"200": {description: Application status}, "401": {description: Authentication required}, "404": {description: Application not found}}
+      responses:
+        '200': {description: Application status}
+        '404': {description: Application not found}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/auth/register:
     post:
       operationId: postAuthRegister
@@ -405,7 +500,14 @@ paths:
               type: object
               required: [refresh_token]
               properties: {refresh_token: {type: string}}
-      responses: {"200": {description: New token pair}, "401": {description: Invalid token}}
+      responses:
+        '200': {description: New token pair}
+        '401': {description: Invalid token}
+        '400':
+          description: Invalid request body or required fields
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/auth/sessions:
     get:
       operationId: getAuthSessions
@@ -417,7 +519,10 @@ paths:
         '200':
           description: Active sessions with current marker, user agent, IP address, creation and expiry times
         '401':
-          description: Authentication required
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/auth/sessions/{sessionID}:
     delete:
       operationId: deleteAuthSessionsBySessionID
@@ -437,7 +542,10 @@ paths:
         '204':
           description: Session revoked
         '401':
-          description: Authentication required or session not owned by account
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/auth/logout:
     post:
       operationId: postAuthLogout
@@ -445,7 +553,13 @@ paths:
         - bearerAuth: []
       tags: [Authentication]
       summary: Revoke current session
-      responses: {"204": {description: Session revoked}, "401": {description: Unauthorized}}
+      responses:
+        '204': {description: Session revoked}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/auth/sessions/revoke-others:
     post:
       operationId: postAuthSessionsRevokeOthers
@@ -457,7 +571,10 @@ paths:
         '200':
           description: Number of sessions revoked
         '401':
-          description: Authentication required
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/auth/logout-all:
     post:
       operationId: postAuthLogoutAll
@@ -465,7 +582,13 @@ paths:
         - bearerAuth: []
       tags: [Authentication]
       summary: Revoke all active sessions for the authenticated user
-      responses: {"204": {description: All sessions revoked}, "401": {description: Unauthorized}}
+      responses:
+        '204': {description: All sessions revoked}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/auth/change-password:
     post:
       operationId: postAuthChangePassword
@@ -483,7 +606,14 @@ paths:
               properties:
                 current_password: {type: string, format: password}
                 new_password: {type: string, minLength: 12, maxLength: 128, format: password}
-      responses: {"204": {description: Password changed}, "400": {description: Invalid password}}
+      responses:
+        '204': {description: Password changed}
+        '400': {description: Invalid password}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/auth/me:
     get:
       operationId: getAuthMe
@@ -491,7 +621,13 @@ paths:
         - bearerAuth: []
       tags: [Profile]
       summary: Get customer profile
-      responses: {"200": {description: Customer profile}}
+      responses:
+        '200': {description: Customer profile}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
     patch:
       operationId: patchAuthMe
       security:
@@ -506,7 +642,13 @@ paths:
               type: object
               required: [display_name]
               properties: {display_name: {type: string, minLength: 1, maxLength: 320}}
-      responses: {"200": {description: Updated profile}}
+      responses:
+        '200': {description: Updated profile}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/auth/me/alternate-number:
     post:
       operationId: postAuthMeAlternateNumber
@@ -523,7 +665,14 @@ paths:
               type: object
               required: [alternate_number]
               properties: {alternate_number: {type: string, pattern: "^[0-9]{10}$", example: "1234567890"}}
-      responses: {"200": {description: Assigned}, "409": {description: Already assigned or in use}}
+      responses:
+        '200': {description: Assigned}
+        '409': {description: Already assigned or in use}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/auth/password/recovery/request:
     post:
       operationId: postAuthPasswordRecoveryRequest
@@ -574,7 +723,14 @@ paths:
               type: object
               required: [phone]
               properties: {phone: {type: string, pattern: "^[0-9]{9}$", description: Yemen mobile number}}
-      responses: {"202": {description: OTP accepted}, "429": {description: Rate limited}}
+      responses:
+        '202': {description: OTP accepted}
+        '429': {description: Rate limited}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/auth/phone/verify:
     post:
       operationId: postAuthPhoneVerify
@@ -590,7 +746,14 @@ paths:
               type: object
               required: [challenge_id, phone, code]
               properties: {challenge_id: {type: string}, phone: {type: string}, code: {type: string, pattern: "^[0-9]{6}$"}}
-      responses: {"200": {description: Phone verified}, "400": {description: Invalid code}}
+      responses:
+        '200': {description: Phone verified}
+        '400': {description: Invalid code}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/auth/phone/login/otp:
     post:
       operationId: postAuthPhoneLoginOtp
@@ -618,13 +781,28 @@ paths:
                 challenge_id: {type: string}
                 phone: {type: string, pattern: "^[0-9]{9}$"}
                 code: {type: string, pattern: "^[0-9]{6}$"}
-      responses: {"200": {description: Authenticated session with standard access and refresh tokens and optional new_device_login security notice}, "401": {description: Invalid, expired, consumed, or wrong-purpose OTP}, "503": {description: Phone verification unavailable}}
+      responses:
+        '200': {description: Authenticated session with standard access and refresh tokens and optional
+    new_device_login security notice}
+        '401': {description: Invalid, expired: null, consumed: null, or wrong-purpose OTP: null}
+        '503': {description: Phone verification unavailable}
+        '400':
+          description: Invalid request body or required fields
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/wallets:
     get:
       operationId: getWallets
       tags: [Wallets]
       summary: List customer or approved merchant wallets
-      responses: {"200": {description: Wallet list}}
+      responses:
+        '200': {description: Wallet list}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/wallets/provision:
     post:
       operationId: postWalletsProvision
@@ -639,13 +817,27 @@ paths:
               type: object
               required: [currency]
               properties: {currency: {type: string, enum: [YER, SAR, USD]}}
-      responses: {"201": {description: Wallet provisioned}, "503": {description: Ledger unavailable}}
+      responses:
+        '201': {description: Wallet provisioned}
+        '503': {description: Ledger unavailable}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/wallets/balances:
     get:
       operationId: getWalletsBalances
       tags: [Wallets]
       summary: Read posted wallet balances
-      responses: {"200": {description: Exact balances by currency}, "503": {description: Balance provider unavailable}}
+      responses:
+        '200': {description: Exact balances by currency}
+        '503': {description: Balance provider unavailable}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/wallets/{id}/statement:
     get:
       operationId: getWalletsByIdStatement
@@ -658,7 +850,16 @@ paths:
         - {$ref: "#/components/parameters/StatementFrom"}
         - {$ref: "#/components/parameters/StatementTo"}
         - {$ref: "#/components/parameters/StatementFormat"}
-      responses: {"200": {description: Blnk posted balance plus APPLIED wallet-filtered Blnk movements when configured; otherwise explicitly sourced application posting history. Internal Blnk IDs are omitted.}, "403": {description: Wallet not owned}}
+      responses:
+        '200': {description: Blnk posted balance plus APPLIED wallet-filtered Blnk movements when
+    configured; otherwise explicitly sourced application posting history. Internal
+    Blnk IDs are omitted.}
+        '403': {description: Wallet not owned}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/recipients/lookup:
     post:
       operationId: postRecipientsLookup
@@ -675,14 +876,27 @@ paths:
               properties:
                 identifier: {type: string, description: Mobile, Momken account or alternate number}
                 currency: {type: string, enum: [YER, SAR, USD]}
-      responses: {"200": {description: Masked recipient details}, "404": {description: Not found or ineligible}}
+      responses:
+        '200': {description: Masked recipient details}
+        '404': {description: Not found or ineligible}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/transfers:
     get:
       operationId: getTransfers
       tags: [Transfers]
       summary: List incoming and outgoing transfers
       parameters: [{$ref: "#/components/parameters/PageLimit"}, {$ref: "#/components/parameters/PageCursor"}]
-      responses: {"200": {description: Transfer history page}}
+      responses:
+        '200': {description: Transfer history page}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
     post:
       operationId: postTransfers
       tags: [Transfers]
@@ -701,21 +915,42 @@ paths:
                 amount: {type: string, example: "1500.00", description: Positive amount in wallet currency}
                 currency: {type: string, enum: [YER, SAR, USD]}
                 description: {type: string, maxLength: 280, description: Optional note}
-      responses: {"201": {description: Transfer accepted}, "409": {description: Conflict}, "503": {description: Ledger unavailable}}
+      responses:
+        '201': {description: Transfer accepted}
+        '409': {description: Conflict}
+        '503': {description: Ledger unavailable}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/transfers/{id}:
     get:
       operationId: getTransfersById
       tags: [Transfers]
       summary: Read transfer details
       parameters: [{$ref: "#/components/parameters/TransferID"}]
-      responses: {"200": {description: Transfer details}, "404": {description: Not found}}
+      responses:
+        '200': {description: Transfer details}
+        '404': {description: Not found}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/wallets:
     get:
       operationId: getAdminWallets
       tags: [Administration]
       summary: List wallets
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
-      responses: {"200": {description: Wallet list}}
+      responses:
+        '200': {description: Wallet list}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/wallets/{id}/statement:
     get:
       operationId: getAdminWalletsByIdStatement
@@ -728,35 +963,67 @@ paths:
         - {$ref: "#/components/parameters/StatementFrom"}
         - {$ref: "#/components/parameters/StatementTo"}
         - {$ref: "#/components/parameters/StatementFormat"}
-      responses: {"200": {description: Authoritative Blnk posted balance plus Blnk-filtered APPLIED movements or explicitly sourced application history. Internal Blnk IDs are omitted.}}
+      responses:
+        '200': {description: Authoritative Blnk posted balance plus Blnk-filtered APPLIED movements
+    or explicitly sourced application history. Internal Blnk IDs are omitted.}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/customers:
     get:
       operationId: getAdminCustomers
       tags: [Administration]
       summary: List customers
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
-      responses: {"200": {description: Customer page}}
+      responses:
+        '200': {description: Customer page}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/customers/{id}:
     get:
       operationId: getAdminCustomersById
       tags: [Administration]
       summary: Read customer
       parameters: [{$ref: "#/components/parameters/GenericID"}]
-      responses: {"200": {description: Customer details}, "404": {description: Not found}}
+      responses:
+        '200': {description: Customer details}
+        '404': {description: Not found}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/staff:
     get:
       operationId: getAdminStaff
       tags: [Administration]
       summary: List staff
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
-      responses: {"200": {description: Staff page}}
+      responses:
+        '200': {description: Staff page}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/staff/invitations:
     get:
       operationId: getAdminStaffInvitations
       tags: [Administration]
       summary: List pending staff invitations
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
-      responses: {"200": {description: Invitation list}}
+      responses:
+        '200': {description: Invitation list}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
     post:
       operationId: postAdminStaffInvitations
       tags: [Administration]
@@ -771,14 +1038,26 @@ paths:
               properties:
                 email: {type: string, format: email}
                 role: {type: string, enum: [merchant, agent, operations, admin]}
-      responses: {"201": {description: Invitation created; one-time token returned}}
+      responses:
+        '201': {description: Invitation created; one-time token returned}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/staff/invitations/{id}/revoke:
     post:
       operationId: postAdminStaffInvitationsByIdRevoke
       tags: [Administration]
       summary: Revoke pending invitation
       parameters: [{$ref: "#/components/parameters/GenericID"}]
-      responses: {"204": {description: Invitation revoked}}
+      responses:
+        '204': {description: Invitation revoked}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/staff/{id}/role:
     patch:
       operationId: patchAdminStaffByIdRole
@@ -795,7 +1074,14 @@ paths:
               properties:
                 role: {type: string, enum: [merchant, agent, operations, admin]}
                 reason: {type: string, enum: [role_change, access_review, staff_onboarding, staff_offboarding, security_incident]}
-      responses: {"200": {description: Role changed}, "409": {description: Conflict}}
+      responses:
+        '200': {description: Role changed}
+        '409': {description: Conflict}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/staff/{id}/status:
     patch:
       operationId: patchAdminStaffByIdStatus
@@ -812,7 +1098,13 @@ paths:
               properties:
                 status: {type: string, enum: [active, suspended]}
                 reason: {type: string}
-      responses: {"200": {description: Status changed}}
+      responses:
+        '200': {description: Status changed}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/auth/accept-invitation:
     post:
       operationId: postAuthAcceptInvitation
@@ -831,13 +1123,26 @@ paths:
                 token: {type: string}
                 phone: {type: string, pattern: "^[0-9]{9}$", description: Yemen mobile number used for authentication and mandatory OTP enrollment}
                 password: {type: string, minLength: 12, maxLength: 128, format: password}
-      responses: {"201": {description: Staff account created}, "410": {description: Invitation expired or revoked}}
+      responses:
+        '201': {description: Staff account created}
+        '410': {description: Invitation expired or revoked}
+        '400':
+          description: Invalid request body or required fields
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/roles:
     get:
       operationId: getAdminRoles
       tags: [Administration]
       summary: List roles
-      responses: {"200": {description: Role catalog}}
+      responses:
+        '200': {description: Role catalog}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/roles/{role}/permissions:
     post:
       operationId: postAdminRolesByRolePermissions
@@ -854,26 +1159,50 @@ paths:
               properties:
                 permissions: {type: array, items: {type: string}}
                 reason: {type: string}
-      responses: {"200": {description: Permissions updated}}
+      responses:
+        '200': {description: Permissions updated}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/permissions:
     get:
       operationId: getAdminPermissions
       tags: [Administration]
       summary: List permissions
-      responses: {"200": {description: Permission catalog}}
+      responses:
+        '200': {description: Permission catalog}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/audit-events:
     get:
       operationId: getAdminAuditEvents
       tags: [Administration]
       summary: List audit events
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
-      responses: {"200": {description: Audit event page}}
+      responses:
+        '200': {description: Audit event page}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/currency-policies:
     get:
       operationId: getAdminCurrencyPolicies
       tags: [Administration]
       summary: List currency policies
-      responses: {"200": {description: Policy list}}
+      responses:
+        '200': {description: Policy list}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
     post:
       operationId: postAdminCurrencyPolicies
       tags: [Administration]
@@ -888,7 +1217,13 @@ paths:
               properties:
                 currency: {type: string, enum: [YER, SAR, USD]}
                 policy: {type: object, additionalProperties: true}
-      responses: {"201": {description: Draft created}}
+      responses:
+        '201': {description: Draft created}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/currency-policies/{currency}/{version}/approve:
     post:
       operationId: postAdminCurrencyPoliciesByCurrencyByVersionApprove
@@ -897,7 +1232,13 @@ paths:
       parameters:
         - {in: path, name: currency, required: true, schema: {type: string, enum: [YER, SAR, USD]}}
         - {in: path, name: version, required: true, schema: {type: string}}
-      responses: {"200": {description: Policy approved}}
+      responses:
+        '200': {description: Policy approved}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/merchant-fee-policies:
     get:
       operationId: getAdminMerchantFeePolicies
@@ -906,7 +1247,13 @@ paths:
       description: Requires admin.merchant_fees.read. Returns immutable policy history.
       parameters:
         - {in: query, name: currency, schema: {type: string, enum: [YER, SAR, USD]}}
-      responses: {"200": {description: Fee policy versions}}
+      responses:
+        '200': {description: Fee policy versions}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
     post:
       operationId: postAdminMerchantFeePolicies
       tags: [Merchant Fees]
@@ -929,7 +1276,13 @@ paths:
                 max_amount: {type: string, minLength: 1, maxLength: 78}
                 rounding_mode: {type: string, enum: [floor]}
                 platform_balance_id: {type: string}
-      responses: {"201": {description: Fee policy draft created}}
+      responses:
+        '201': {description: Fee policy draft created}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/merchant-fee-policies/{currency}/{version}/approve:
     post:
       operationId: postAdminMerchantFeePoliciesByCurrencyByVersionApprove
@@ -939,7 +1292,13 @@ paths:
       parameters:
         - {in: path, name: currency, required: true, schema: {type: string, enum: [YER, SAR, USD]}}
         - {in: path, name: version, required: true, schema: {type: integer, minimum: 1}}
-      responses: {"200": {description: Fee policy approved}}
+      responses:
+        '200': {description: Fee policy approved}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/transaction-limit-policies:
     get:
       operationId: getAdminTransactionLimitPolicies
@@ -950,7 +1309,13 @@ paths:
         - {in: query, name: currency, schema: {type: string, enum: [YER, SAR, USD]}}
         - {in: query, name: actor_role, schema: {type: string, enum: [customer, merchant]}}
         - {in: query, name: operation_type, schema: {type: string, enum: [wallet_transfer, merchant_purchase, merchant_refund]}}
-      responses: {"200": {description: Immutable policy versions}}
+      responses:
+        '200': {description: Immutable policy versions}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
     post:
       operationId: postAdminTransactionLimitPolicies
       tags: [Transaction Limits]
@@ -974,7 +1339,13 @@ paths:
                 daily_transaction_limit: {type: integer, minimum: 1}
                 monthly_amount_limit: {type: string, minLength: 1, maxLength: 78}
                 monthly_transaction_limit: {type: integer, minimum: 1}
-      responses: {"201": {description: Transaction limit policy draft created}}
+      responses:
+        '201': {description: Transaction limit policy draft created}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/transaction-limit-policies/{currency}/{actor_role}/{operation_type}/{version}/approve:
     post:
       operationId: postAdminTransactionLimitPoliciesByCurrencyByActorRoleByOperationTypeByVersionApprove
@@ -986,7 +1357,13 @@ paths:
         - {in: path, name: actor_role, required: true, schema: {type: string, enum: [customer, merchant]}}
         - {in: path, name: operation_type, required: true, schema: {type: string, enum: [wallet_transfer, merchant_purchase, merchant_refund]}}
         - {in: path, name: version, required: true, schema: {type: integer, minimum: 1}}
-      responses: {"200": {description: Policy approved}}
+      responses:
+        '200': {description: Policy approved}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/merchant-settlements:
     get:
       operationId: getAdminMerchantSettlements
@@ -999,7 +1376,13 @@ paths:
         - {in: query, name: status, schema: {type: string, enum: [draft, approved, cancelled]}}
         - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100, default: 25}}
         - {in: query, name: offset, schema: {type: integer, minimum: 0, maximum: 10000, default: 0}}
-      responses: {"200": {description: Settlement batch page}}
+      responses:
+        '200': {description: Settlement batch page}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
     post:
       operationId: postAdminMerchantSettlements
       tags: [Merchant Settlements]
@@ -1022,6 +1405,11 @@ paths:
         "201": {description: Settlement draft created}
         "409": {description: No eligible postings, non-positive payable, precision mismatch, or idempotency conflict}
         "413": {description: Settlement source window exceeds the 10,000 item limit}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/merchant-settlements/{id}:
     get:
       operationId: getAdminMerchantSettlementsById
@@ -1029,7 +1417,14 @@ paths:
       summary: Read merchant settlement batch and allocated source items
       description: Requires admin.merchant_settlements.read.
       parameters: [{$ref: "#/components/parameters/GenericID"}]
-      responses: {"200": {description: Settlement batch and source items}, "404": {description: Not found}}
+      responses:
+        '200': {description: Settlement batch and source items}
+        '404': {description: Not found}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/merchant-settlements/{id}/approve:
     post:
       operationId: postAdminMerchantSettlementsByIdApprove
@@ -1037,7 +1432,15 @@ paths:
       summary: Approve merchant settlement batch
       description: Requires admin.merchant_settlements.approve. A different active administrator must approve the maker's draft. Approval records the calculation only and does not send funds.
       parameters: [{$ref: "#/components/parameters/GenericID"}]
-      responses: {"200": {description: Settlement batch approved}, "403": {description: Maker-checker violation}, "409": {description: Batch is not a draft}}
+      responses:
+        '200': {description: Settlement batch approved}
+        '403': {description: Maker-checker violation}
+        '409': {description: Batch is not a draft}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/merchant-settlements/{id}/cancel:
     post:
       operationId: postAdminMerchantSettlementsByIdCancel
@@ -1045,7 +1448,14 @@ paths:
       summary: Cancel merchant settlement draft and release its source allocations
       description: Requires admin.merchant_settlements.manage. Only draft batches can be cancelled.
       parameters: [{$ref: "#/components/parameters/GenericID"}]
-      responses: {"200": {description: Settlement draft cancelled}, "409": {description: Batch is not a draft}}
+      responses:
+        '200': {description: Settlement draft cancelled}
+        '409': {description: Batch is not a draft}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/merchant-settlements/{id}/reconcile:
     post:
       operationId: postAdminMerchantSettlementsByIdReconcile
@@ -1062,6 +1472,11 @@ paths:
         "403": {description: Reconciliation permission required}
         "409": {description: Batch must be approved before reconciliation}
         "503": {description: Blnk ledger reconciliation is not configured or available}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/merchant-settlements/{id}/reconciliations:
     get:
       operationId: getAdminMerchantSettlementsByIdReconciliations
@@ -1077,6 +1492,11 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/MerchantSettlementReconciliationHistory"}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/merchant-settlements/{id}/reconciliations/{runID}:
     get:
       operationId: getAdminMerchantSettlementsByIdReconciliationsByRunID
@@ -1093,6 +1513,11 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/MerchantSettlementReconciliationResult"}
         "404": {description: Reconciliation run not found}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/merchant-beneficiaries:
     get:
       operationId: getAdminMerchantBeneficiaries
@@ -1104,7 +1529,13 @@ paths:
         - {in: query, name: status, schema: {type: string, enum: [pending, verified, disabled]}}
         - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100, default: 25}}
         - {in: query, name: offset, schema: {type: integer, minimum: 0, maximum: 10000, default: 0}}
-      responses: {"200": {description: Beneficiary reference page}}
+      responses:
+        '200': {description: Beneficiary reference page}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
     post:
       operationId: postAdminMerchantBeneficiaries
       tags: [Merchant Beneficiaries]
@@ -1123,7 +1554,14 @@ paths:
                 merchant_user_id: {type: string}
                 provider_key: {type: string, pattern: '^[a-z][a-z0-9_-]{1,31}$'}
                 provider_reference: {type: string, minLength: 8, maxLength: 160, description: Opaque provider token; raw financial account identifiers are rejected}
-      responses: {"201": {description: Pending beneficiary created}, "409": {description: Idempotency or provider reference conflict}}
+      responses:
+        '201': {description: Pending beneficiary created}
+        '409': {description: Idempotency or provider reference conflict}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/merchant-beneficiaries/{id}:
     get:
       operationId: getAdminMerchantBeneficiariesById
@@ -1131,7 +1569,14 @@ paths:
       summary: Read tokenized beneficiary reference
       description: Requires admin.merchant_beneficiaries.read.
       parameters: [{$ref: "#/components/parameters/GenericID"}]
-      responses: {"200": {description: Beneficiary reference and verification state}, "404": {description: Not found}}
+      responses:
+        '200': {description: Beneficiary reference and verification state}
+        '404': {description: Not found}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/merchant-beneficiaries/{id}/events:
     get:
       operationId: getAdminMerchantBeneficiariesByIdEvents
@@ -1141,7 +1586,14 @@ paths:
       parameters:
         - {$ref: "#/components/parameters/GenericID"}
         - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
-      responses: {"200": {description: Beneficiary lifecycle events}, "404": {description: Not found}}
+      responses:
+        '200': {description: Beneficiary lifecycle events}
+        '404': {description: Not found}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/merchant-beneficiaries/{id}/verify:
     post:
       operationId: postAdminMerchantBeneficiariesByIdVerify
@@ -1160,7 +1612,15 @@ paths:
               properties:
                 verification_method: {type: string, enum: [provider_confirmation, document_review, test_payout]}
                 verification_reference: {type: string, minLength: 1, maxLength: 160, description: Opaque evidence or provider case reference; not bank account details}
-      responses: {"200": {description: Beneficiary verified}, "403": {description: Maker-checker violation}, "409": {description: Beneficiary is not pending}}
+      responses:
+        '200': {description: Beneficiary verified}
+        '403': {description: Maker-checker violation}
+        '409': {description: Beneficiary is not pending}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/merchant-beneficiaries/{id}/disable:
     post:
       operationId: postAdminMerchantBeneficiariesByIdDisable
@@ -1168,7 +1628,14 @@ paths:
       summary: Disable a verified beneficiary reference
       description: Requires admin.merchant_beneficiaries.manage. The reference cannot be reactivated or edited; submit a new reference for changes.
       parameters: [{$ref: "#/components/parameters/GenericID"}]
-      responses: {"200": {description: Beneficiary disabled}, "409": {description: Beneficiary is not verified}}
+      responses:
+        '200': {description: Beneficiary disabled}
+        '409': {description: Beneficiary is not verified}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/merchant-payouts:
     get:
       operationId: getAdminMerchantPayouts
@@ -1179,7 +1646,13 @@ paths:
         - {in: query, name: status, schema: {type: string, enum: [pending_approval, queued, processing, paid, failed, unknown, cancelled]}}
         - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100, default: 25}}
         - {in: query, name: offset, schema: {type: integer, minimum: 0, maximum: 10000, default: 0}}
-      responses: {"200": {description: Payout request page and execution_enabled=false}}
+      responses:
+        '200': {description: Payout request page and execution_enabled=false}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
     post:
       operationId: postAdminMerchantPayouts
       tags: [Merchant Payouts]
@@ -1200,6 +1673,11 @@ paths:
       responses:
         "201": {description: Payout request created pending independent approval; execution disabled}
         "409": {description: Settlement not approved, latest reconciliation not matched, beneficiary not verified, or idempotency conflict}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/merchant-payouts/{id}:
     get:
       operationId: getAdminMerchantPayoutsById
@@ -1207,7 +1685,14 @@ paths:
       summary: Read merchant payout request
       description: Requires admin.merchant_payouts.read.
       parameters: [{$ref: "#/components/parameters/GenericID"}]
-      responses: {"200": {description: Payout request; execution_enabled=false}, "404": {description: Not found}}
+      responses:
+        '200': {description: Payout request; execution_enabled=false}
+        '404': {description: Not found}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/merchant-payouts/{id}/approve:
     post:
       operationId: postAdminMerchantPayoutsByIdApprove
@@ -1215,7 +1700,15 @@ paths:
       summary: Approve and queue a merchant payout request
       description: Requires admin.merchant_payouts.approve. An independent active administrator must approve. Queued means approved for future provider execution; no transfer is initiated in this release.
       parameters: [{$ref: "#/components/parameters/GenericID"}]
-      responses: {"200": {description: Payout request queued; execution_enabled=false}, "403": {description: Maker-checker violation}, "409": {description: Request is not pending approval}}
+      responses:
+        '200': {description: Payout request queued; execution_enabled=false}
+        '403': {description: Maker-checker violation}
+        '409': {description: Request is not pending approval}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/synthetic-fundings:
     post:
       operationId: postAdminSyntheticFundings
@@ -1234,56 +1727,104 @@ paths:
                 amount: {type: string}
                 currency: {type: string, enum: [YER, SAR, USD]}
                 reason: {type: string}
-      responses: {"201": {description: Funding entry recorded}}
+      responses:
+        '201': {description: Funding entry recorded}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/transfers:
     get:
       operationId: getAdminTransfers
       tags: [Administration, Transfers]
       summary: List transfers for operations
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
-      responses: {"200": {description: Transfer page}}
+      responses:
+        '200': {description: Transfer page}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/transfers/reconciliation:
     get:
       operationId: getAdminTransfersReconciliation
       tags: [Reconciliation]
       summary: List transfer reconciliation records
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
-      responses: {"200": {description: Reconciliation page}}
+      responses:
+        '200': {description: Reconciliation page}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/transfers/reconciliation/{id}:
     post:
       operationId: postAdminTransfersReconciliationById
       tags: [Reconciliation]
       summary: Reconcile transfer
       parameters: [{$ref: "#/components/parameters/GenericID"}]
-      responses: {"200": {description: Reconciliation result}}
+      responses:
+        '200': {description: Reconciliation result}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/purchases/reconciliation:
     get:
       operationId: getAdminPurchasesReconciliation
       tags: [Reconciliation]
       summary: List pending merchant purchase reconciliation records
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
-      responses: {"200": {description: Purchase reconciliation page}}
+      responses:
+        '200': {description: Purchase reconciliation page}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/purchases/reconciliation/{id}:
     post:
       operationId: postAdminPurchasesReconciliationById
       tags: [Reconciliation]
       summary: Reconcile a merchant purchase against the ledger
       parameters: [{$ref: "#/components/parameters/GenericID"}]
-      responses: {"200": {description: Purchase reconciliation result}}
+      responses:
+        '200': {description: Purchase reconciliation result}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/purchase-refunds/reconciliation:
     get:
       operationId: getAdminPurchaseRefundsReconciliation
       tags: [Reconciliation]
       summary: List pending merchant purchase refund reconciliation records
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
-      responses: {"200": {description: Purchase refund reconciliation page}}
+      responses:
+        '200': {description: Purchase refund reconciliation page}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/purchase-refunds/reconciliation/{id}:
     post:
       operationId: postAdminPurchaseRefundsReconciliationById
       tags: [Reconciliation]
       summary: Reconcile a merchant purchase refund against the ledger
       parameters: [{$ref: "#/components/parameters/GenericID"}]
-      responses: {"200": {description: Purchase refund reconciliation result}}
+      responses:
+        '200': {description: Purchase refund reconciliation result}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/reconciliation/preview:
     get:
       operationId: getAdminReconciliationPreview
@@ -1292,14 +1833,26 @@ paths:
       parameters:
         - {in: query, name: from, schema: {type: string, format: date}}
         - {in: query, name: to, schema: {type: string, format: date}}
-      responses: {"200": {description: Preview result}}
+      responses:
+        '200': {description: Preview result}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/reconciliation/runs:
     get:
       operationId: getAdminReconciliationRuns
       tags: [Reconciliation]
       summary: List reconciliation runs
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
-      responses: {"200": {description: Run page}}
+      responses:
+        '200': {description: Run page}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
     post:
       operationId: postAdminReconciliationRuns
       tags: [Reconciliation]
@@ -1313,34 +1866,64 @@ paths:
               properties:
                 from: {type: string, format: date}
                 to: {type: string, format: date}
-      responses: {"202": {description: Run accepted}}
+      responses:
+        '202': {description: Run accepted}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/reconciliation/alerts:
     get:
       operationId: getAdminReconciliationAlerts
       tags: [Reconciliation]
       summary: List reconciliation alerts
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
-      responses: {"200": {description: Alert page}}
+      responses:
+        '200': {description: Alert page}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/reconciliation/alerts/policies:
     get:
       operationId: getAdminReconciliationAlertsPolicies
       tags: [Reconciliation]
       summary: List alert policies
-      responses: {"200": {description: Alert policies}}
+      responses:
+        '200': {description: Alert policies}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/reconciliation/alerts/{id}/acknowledge:
     post:
       operationId: postAdminReconciliationAlertsByIdAcknowledge
       tags: [Reconciliation]
       summary: Acknowledge alert
       parameters: [{$ref: "#/components/parameters/GenericID"}]
-      responses: {"200": {description: Alert acknowledged}}
+      responses:
+        '200': {description: Alert acknowledged}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/reconciliation/reports/daily:
     get:
       operationId: getAdminReconciliationReportsDaily
       tags: [Reconciliation]
       summary: Daily reconciliation report
       parameters: [{in: query, name: date, schema: {type: string, format: date}}]
-      responses: {"200": {description: Daily report}}
+      responses:
+        '200': {description: Daily report}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/reconciliation/reports/compare:
     get:
       operationId: getAdminReconciliationReportsCompare
@@ -1349,20 +1932,38 @@ paths:
       parameters:
         - {in: query, name: from, required: true, schema: {type: string, format: date}}
         - {in: query, name: to, required: true, schema: {type: string, format: date}}
-      responses: {"200": {description: Comparison report}}
+      responses:
+        '200': {description: Comparison report}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/reconciliation/schedule/runs:
     get:
       operationId: getAdminReconciliationScheduleRuns
       tags: [Reconciliation]
       summary: List scheduled runs
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
-      responses: {"200": {description: Scheduled run history}}
+      responses:
+        '200': {description: Scheduled run history}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/reconciliation/notifications/recipients:
     get:
       operationId: getAdminReconciliationNotificationsRecipients
       tags: [Reconciliation]
       summary: List notification recipients
-      responses: {"200": {description: Recipient list}}
+      responses:
+        '200': {description: Recipient list}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
     post:
       operationId: postAdminReconciliationNotificationsRecipients
       tags: [Reconciliation]
@@ -1377,48 +1978,90 @@ paths:
               properties:
                 channel: {type: string, enum: [email, whatsapp, webhook]}
                 destination: {type: string}
-      responses: {"201": {description: Recipient added}}
+      responses:
+        '201': {description: Recipient added}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/reconciliation/notifications/recipients/{id}/disable:
     post:
       operationId: postAdminReconciliationNotificationsRecipientsByIdDisable
       tags: [Reconciliation]
       summary: Disable notification recipient
       parameters: [{$ref: "#/components/parameters/GenericID"}]
-      responses: {"200": {description: Recipient disabled}}
+      responses:
+        '200': {description: Recipient disabled}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/reconciliation/notifications/recipients/{id}/enable:
     post:
       operationId: postAdminReconciliationNotificationsRecipientsByIdEnable
       tags: [Reconciliation]
       summary: Enable notification recipient
       parameters: [{$ref: "#/components/parameters/GenericID"}]
-      responses: {"200": {description: Recipient enabled}}
+      responses:
+        '200': {description: Recipient enabled}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/reconciliation/notifications/deliveries:
     get:
       operationId: getAdminReconciliationNotificationsDeliveries
       tags: [Reconciliation]
       summary: List notification deliveries
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
-      responses: {"200": {description: Delivery page}}
+      responses:
+        '200': {description: Delivery page}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/reconciliation/notifications/deliveries/stats:
     get:
       operationId: getAdminReconciliationNotificationsDeliveriesStats
       tags: [Reconciliation]
       summary: Notification delivery statistics
-      responses: {"200": {description: Delivery statistics}}
+      responses:
+        '200': {description: Delivery statistics}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/reconciliation/notifications/deliveries/{id}/attempts:
     get:
       operationId: getAdminReconciliationNotificationsDeliveriesByIdAttempts
       tags: [Reconciliation]
       summary: Read delivery attempts
       parameters: [{$ref: "#/components/parameters/GenericID"}]
-      responses: {"200": {description: Attempt list}}
+      responses:
+        '200': {description: Attempt list}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/reconciliation/notifications/deliveries/{id}/retry:
     post:
       operationId: postAdminReconciliationNotificationsDeliveriesByIdRetry
       tags: [Reconciliation]
       summary: Retry failed delivery
       parameters: [{$ref: "#/components/parameters/GenericID"}]
-      responses: {"202": {description: Retry accepted}}
+      responses:
+        '202': {description: Retry accepted}
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/kyc/cases:
     post:
       operationId: postKycCases
@@ -1433,10 +2076,14 @@ paths:
               $ref: '#/components/schemas/KYCSubmitRequest'
       responses:
         '201': { description: KYC case submitted }
-        '401': { description: Authentication or phone verification required }
         '409': { description: Active case or document conflict }
         '422': { description: Invalid submission or missing consent }
         '503': { description: KYC unavailable until dedicated secrets are configured }
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/kyc/cases/current:
     get:
       operationId: getKycCasesCurrent
@@ -1446,6 +2093,11 @@ paths:
       responses:
         '200': { description: Current KYC case }
         '404': { description: No KYC case found }
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/kyc/cases:
     get:
       operationId: getAdminKycCases
@@ -1459,6 +2111,11 @@ paths:
       responses:
         '200': { description: KYC case queue }
         '403': { description: Permission denied }
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/kyc/cases/{id}:
     get:
       operationId: getAdminKycCasesById
@@ -1470,6 +2127,11 @@ paths:
       responses:
         '200': { description: KYC case including decrypted profile fields }
         '404': { description: KYC case not found }
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/kyc/cases/{id}/review:
     post:
       operationId: postAdminKycCasesByIdReview
@@ -1487,6 +2149,11 @@ paths:
         '200': { description: Review recorded }
         '403': { description: Permission denied }
         '409': { description: Case state conflict }
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/admin/kyc/cases/{id}/approve:
     post:
       operationId: postAdminKycCasesByIdApprove
@@ -1500,6 +2167,11 @@ paths:
         '403': { description: Checker must differ from reviewer }
         '409': { description: Case state conflict }
 
+        '401':
+          description: Authentication required or session invalid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
 components:
   securitySchemes:
     bearerAuth: {type: http, scheme: bearer, description: Opaque random bearer session token; access tokens are not JWTs.}

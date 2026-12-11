@@ -227,3 +227,54 @@ func TestOpenAPIEnrollmentAndRefundContractsAreTyped(t *testing.T) {
 		t.Fatal("PurchaseRefund schema is missing")
 	}
 }
+
+func TestOpenAPIDocumentsObservedAuthenticationAndValidationFailures(t *testing.T) {
+	response := httptest.NewRecorder()
+	NewHandler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/openapi.yaml", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("serve OpenAPI: %d", response.Code)
+	}
+	var document struct {
+		Security []map[string][]string `yaml:"security"`
+		Paths    map[string]map[string]struct {
+			Security  *([]map[string][]string) `yaml:"security"`
+			Responses map[string]struct {
+				Content map[string]struct {
+					Schema struct {
+						Ref string `yaml:"$ref"`
+					} `yaml:"schema"`
+				} `yaml:"content"`
+			} `yaml:"responses"`
+		} `yaml:"paths"`
+	}
+	if err := yaml.Unmarshal(response.Body.Bytes(), &document); err != nil {
+		t.Fatalf("parse OpenAPI: %v", err)
+	}
+	for path, operations := range document.Paths {
+		for method, operation := range operations {
+			protected := document.Security != nil
+			if operation.Security != nil {
+				protected = len(*operation.Security) > 0
+			}
+			if protected {
+				unauthorized, ok := operation.Responses["401"]
+				if !ok {
+					t.Errorf("%s %s is bearer-protected but does not document 401", method, path)
+					continue
+				}
+				if got := unauthorized.Content["application/json"].Schema.Ref; got != "#/components/schemas/APIError" {
+					t.Errorf("%s %s 401 schema = %q, want APIError", method, path, got)
+				}
+			}
+		}
+	}
+	for _, route := range []struct{ method, path string }{
+		{http.MethodPost, "/v1/auth/refresh"},
+		{http.MethodPost, "/v1/auth/phone/login/verify"},
+		{http.MethodPost, "/v1/auth/accept-invitation"},
+	} {
+		if _, ok := document.Paths[route.path][strings.ToLower(route.method)].Responses["400"]; !ok {
+			t.Errorf("%s %s must document observed validation response 400", route.method, route.path)
+		}
+	}
+}
