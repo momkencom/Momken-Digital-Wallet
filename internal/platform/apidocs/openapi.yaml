@@ -1250,7 +1250,7 @@ paths:
       tags: [Administration]
       summary: List currency policies
       responses:
-        '200': {description: Policy list}
+        '200': {description: Policy list, content: {application/json: {schema: {$ref: '#/components/schemas/CurrencyPolicyListResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1272,7 +1272,7 @@ paths:
                 currency: {type: string, enum: [YER, SAR, USD]}
                 policy: {type: object, additionalProperties: true}
       responses:
-        '201': {description: Draft created}
+        '201': {description: Draft created, content: {application/json: {schema: {$ref: '#/components/schemas/CurrencyPolicyResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1288,7 +1288,7 @@ paths:
         - {in: path, name: currency, required: true, schema: {type: string, enum: [YER, SAR, USD]}}
         - {in: path, name: version, required: true, schema: {type: string}}
       responses:
-        '200': {description: Policy approved}
+        '200': {description: Policy approved, content: {application/json: {schema: {$ref: '#/components/schemas/CurrencyPolicyResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1304,7 +1304,7 @@ paths:
       parameters:
         - {in: query, name: currency, schema: {type: string, enum: [YER, SAR, USD]}}
       responses:
-        '200': {description: Fee policy versions}
+        '200': {description: Fee policy versions, content: {application/json: {schema: {$ref: '#/components/schemas/MerchantFeePolicyListResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1334,7 +1334,7 @@ paths:
                 rounding_mode: {type: string, enum: [floor]}
                 platform_balance_id: {type: string}
       responses:
-        '201': {description: Fee policy draft created}
+        '201': {description: Fee policy draft created, content: {application/json: {schema: {$ref: '#/components/schemas/MerchantFeePolicyResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1351,7 +1351,7 @@ paths:
         - {in: path, name: currency, required: true, schema: {type: string, enum: [YER, SAR, USD]}}
         - {in: path, name: version, required: true, schema: {type: integer, minimum: 1}}
       responses:
-        '200': {description: Fee policy approved}
+        '200': {description: Fee policy approved, content: {application/json: {schema: {$ref: '#/components/schemas/MerchantFeePolicyResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1369,7 +1369,7 @@ paths:
         - {in: query, name: actor_role, schema: {type: string, enum: [customer, merchant]}}
         - {in: query, name: operation_type, schema: {type: string, enum: [wallet_transfer, merchant_purchase, merchant_refund]}}
       responses:
-        '200': {description: Immutable policy versions}
+        '200': {description: Immutable policy versions, content: {application/json: {schema: {$ref: '#/components/schemas/TransactionLimitPolicyListResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1400,7 +1400,7 @@ paths:
                 monthly_amount_limit: {type: string, minLength: 1, maxLength: 78}
                 monthly_transaction_limit: {type: integer, minimum: 1}
       responses:
-        '201': {description: Transaction limit policy draft created}
+        '201': {description: Transaction limit policy draft created, content: {application/json: {schema: {$ref: '#/components/schemas/TransactionLimitPolicyResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1419,7 +1419,7 @@ paths:
         - {in: path, name: operation_type, required: true, schema: {type: string, enum: [wallet_transfer, merchant_purchase, merchant_refund]}}
         - {in: path, name: version, required: true, schema: {type: integer, minimum: 1}}
       responses:
-        '200': {description: Policy approved}
+        '200': {description: Policy approved, content: {application/json: {schema: {$ref: '#/components/schemas/TransactionLimitPolicyResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1439,7 +1439,7 @@ paths:
         - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100, default: 25}}
         - {in: query, name: offset, schema: {type: integer, minimum: 0, maximum: 10000, default: 0}}
       responses:
-        '200': {description: Settlement batch page}
+        '200': {description: Settlement batch page, content: {application/json: {schema: {$ref: '#/components/schemas/MerchantSettlementListResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1465,7 +1465,7 @@ paths:
                 currency: {type: string, enum: [YER, SAR, USD]}
                 cutoff_at: {type: string, format: date-time}
       responses:
-        "201": {description: Settlement draft created}
+        "201": {description: Settlement draft created, content: {application/json: {schema: {$ref: '#/components/schemas/MerchantSettlementResponse'}}}}
         "409": {description: No eligible postings, non-positive payable, precision mismatch, or idempotency conflict}
         "413": {description: Settlement source window exceeds the 10,000 item limit}
         '401':
@@ -1482,7 +1482,7 @@ paths:
       description: Requires admin.merchant_settlements.read.
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses:
-        '200': {description: Settlement batch and source items}
+        '200': {description: Settlement batch and source items, content: {application/json: {schema: {$ref: '#/components/schemas/MerchantSettlementDetailResponse'}}}}
         '404': {description: Not found}
         '401':
           description: Authentication required or session invalid
@@ -1498,7 +1498,7 @@ paths:
       description: Requires admin.merchant_settlements.approve. A different active administrator must approve the maker's draft. Approval records the calculation only and does not send funds.
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses:
-        '200': {description: Settlement batch approved}
+        '200': {description: Settlement batch approved, content: {application/json: {schema: {$ref: '#/components/schemas/MerchantSettlementResponse'}}}}
         '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
         '409': {description: Batch is not a draft}
         '401':
@@ -1514,7 +1514,7 @@ paths:
       description: Requires admin.merchant_settlements.manage. Only draft batches can be cancelled.
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses:
-        '200': {description: Settlement draft cancelled}
+        '200': {description: Settlement draft cancelled, content: {application/json: {schema: {$ref: '#/components/schemas/MerchantSettlementResponse'}}}}
         '409': {description: Batch is not a draft}
         '401':
           description: Authentication required or session invalid
@@ -1598,7 +1598,7 @@ paths:
         - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100, default: 25}}
         - {in: query, name: offset, schema: {type: integer, minimum: 0, maximum: 10000, default: 0}}
       responses:
-        '200': {description: Beneficiary reference page}
+        '200': {description: Beneficiary reference page, content: {application/json: {schema: {$ref: '#/components/schemas/MerchantBeneficiaryListResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1624,7 +1624,7 @@ paths:
                 provider_key: {type: string, pattern: '^[a-z][a-z0-9_-]{1,31}$'}
                 provider_reference: {type: string, minLength: 8, maxLength: 160, description: Opaque provider token; raw financial account identifiers are rejected}
       responses:
-        '201': {description: Pending beneficiary created}
+        '201': {description: Pending beneficiary created, content: {application/json: {schema: {$ref: '#/components/schemas/MerchantBeneficiaryResponse'}}}}
         '409': {description: Idempotency or provider reference conflict}
         '401':
           description: Authentication required or session invalid
@@ -1640,7 +1640,7 @@ paths:
       description: Requires admin.merchant_beneficiaries.read.
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses:
-        '200': {description: Beneficiary reference and verification state}
+        '200': {description: Beneficiary reference and verification state, content: {application/json: {schema: {$ref: '#/components/schemas/MerchantBeneficiaryResponse'}}}}
         '404': {description: Not found}
         '401':
           description: Authentication required or session invalid
@@ -1658,7 +1658,7 @@ paths:
         - {$ref: "#/components/parameters/GenericID"}
         - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
       responses:
-        '200': {description: Beneficiary lifecycle events}
+        '200': {description: Beneficiary lifecycle events, content: {application/json: {schema: {$ref: '#/components/schemas/MerchantBeneficiaryEventsResponse'}}}}
         '404': {description: Not found}
         '401':
           description: Authentication required or session invalid
@@ -1685,7 +1685,7 @@ paths:
                 verification_method: {type: string, enum: [provider_confirmation, document_review, test_payout]}
                 verification_reference: {type: string, minLength: 1, maxLength: 160, description: Opaque evidence or provider case reference; not bank account details}
       responses:
-        '200': {description: Beneficiary verified}
+        '200': {description: Beneficiary verified, content: {application/json: {schema: {$ref: '#/components/schemas/MerchantBeneficiaryResponse'}}}}
         '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
         '409': {description: Beneficiary is not pending}
         '401':
@@ -1701,7 +1701,7 @@ paths:
       description: Requires admin.merchant_beneficiaries.manage. The reference cannot be reactivated or edited; submit a new reference for changes.
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses:
-        '200': {description: Beneficiary disabled}
+        '200': {description: Beneficiary disabled, content: {application/json: {schema: {$ref: '#/components/schemas/MerchantBeneficiaryResponse'}}}}
         '409': {description: Beneficiary is not verified}
         '401':
           description: Authentication required or session invalid
@@ -1720,7 +1720,7 @@ paths:
         - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100, default: 25}}
         - {in: query, name: offset, schema: {type: integer, minimum: 0, maximum: 10000, default: 0}}
       responses:
-        '200': {description: Payout request page and execution_enabled=false}
+        '200': {description: Payout request page and execution_enabled=false, content: {application/json: {schema: {$ref: '#/components/schemas/MerchantPayoutListResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1745,7 +1745,7 @@ paths:
                 batch_id: {type: string, minLength: 1}
                 beneficiary_reference: {type: string, minLength: 8, maxLength: 160, description: Opaque verified beneficiary ID; never raw bank details}
       responses:
-        "201": {description: Payout request created pending independent approval; execution disabled}
+        "201": {description: Payout request created pending independent approval; execution disabled, content: {application/json: {schema: {$ref: '#/components/schemas/MerchantPayoutResult'}}}}
         "409": {description: Settlement not approved, latest reconciliation not matched, beneficiary not verified, or idempotency conflict}
         '401':
           description: Authentication required or session invalid
@@ -1761,7 +1761,7 @@ paths:
       description: Requires admin.merchant_payouts.read.
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses:
-        '200': {description: Payout request; execution_enabled=false}
+        '200': {description: Payout request; execution_enabled=false, content: {application/json: {schema: {$ref: '#/components/schemas/MerchantPayoutResult'}}}}
         '404': {description: Not found}
         '401':
           description: Authentication required or session invalid
@@ -1777,7 +1777,7 @@ paths:
       description: Requires admin.merchant_payouts.approve. An independent active administrator must approve. Queued means approved for future provider execution; no transfer is initiated in this release.
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses:
-        '200': {description: Payout request queued; execution_enabled=false}
+        '200': {description: Payout request queued; execution_enabled=false, content: {application/json: {schema: {$ref: '#/components/schemas/MerchantPayoutResult'}}}}
         '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
         '409': {description: Request is not pending approval}
         '401':
@@ -2695,6 +2695,173 @@ components:
         point_id: {type: string}
         status: {type: string, enum: [active, suspended]}
         changed: {type: boolean}
+
+    CurrencyPolicy:
+      type: object
+      required: [currency, version, precision, min_amount, max_amount, rounding_mode, status, created_at]
+      properties:
+        currency: {type: string, enum: [YER, SAR, USD]}
+        version: {type: integer, minimum: 1}
+        precision: {type: integer, minimum: 1}
+        min_amount: {type: string, pattern: '^[0-9]+$'}
+        max_amount: {type: string, pattern: '^[0-9]+$'}
+        rounding_mode: {type: string, const: reject}
+        status: {type: string, enum: [draft, approved, retired]}
+        created_by: {type: string}
+        approved_by: {type: string}
+        created_at: {type: string, format: date-time}
+        approved_at: {type: string, format: date-time}
+        effective_from: {type: string, format: date-time}
+        effective_to: {type: string, format: date-time}
+    CurrencyPolicyListResponse:
+      type: object
+      required: [policies]
+      properties:
+        policies: {type: array, items: {$ref: '#/components/schemas/CurrencyPolicy'}}
+    CurrencyPolicyResponse:
+      type: object
+      required: [policy]
+      properties:
+        policy: {$ref: '#/components/schemas/CurrencyPolicy'}
+    MerchantFeePolicy:
+      type: object
+      required: [currency, version, enabled, rate_bps, fixed_amount, min_amount, max_amount, rounding_mode, status, created_at]
+      properties:
+        currency: {type: string, enum: [YER, SAR, USD]}
+        version: {type: integer, minimum: 1}
+        enabled: {type: boolean}
+        rate_bps: {type: integer, minimum: 0, maximum: 10000}
+        fixed_amount: {type: string, pattern: '^[0-9]+$'}
+        min_amount: {type: string, pattern: '^[0-9]+$'}
+        max_amount: {type: string, pattern: '^[0-9]+$'}
+        rounding_mode: {type: string, const: floor}
+        platform_balance_id: {type: string}
+        status: {type: string, enum: [draft, approved, retired]}
+        created_by: {type: string}
+        approved_by: {type: string}
+        created_at: {type: string, format: date-time}
+        approved_at: {type: string, format: date-time}
+        effective_from: {type: string, format: date-time}
+        effective_to: {type: string, format: date-time}
+    MerchantFeePolicyListResponse:
+      type: object
+      required: [policies]
+      properties:
+        policies: {type: array, items: {$ref: '#/components/schemas/MerchantFeePolicy'}}
+    MerchantFeePolicyResponse:
+      type: object
+      required: [policy]
+      properties:
+        policy: {$ref: '#/components/schemas/MerchantFeePolicy'}
+    TransactionLimitPolicy:
+      type: object
+      required: [currency, actor_role, operation_type, version, enabled, max_transaction_amount, daily_amount_limit, daily_transaction_limit, monthly_amount_limit, monthly_transaction_limit, status, created_at]
+      properties:
+        currency: {type: string, enum: [YER, SAR, USD]}
+        actor_role: {type: string, enum: [customer, merchant]}
+        operation_type: {type: string, enum: [wallet_transfer, merchant_purchase, merchant_refund]}
+        version: {type: integer, minimum: 1}
+        enabled: {type: boolean}
+        max_transaction_amount: {type: string, pattern: '^[0-9]+$'}
+        daily_amount_limit: {type: string, pattern: '^[0-9]+$'}
+        daily_transaction_limit: {type: integer, minimum: 1}
+        monthly_amount_limit: {type: string, pattern: '^[0-9]+$'}
+        monthly_transaction_limit: {type: integer, minimum: 1}
+        status: {type: string, enum: [draft, approved, retired]}
+        created_by: {type: string}
+        approved_by: {type: string}
+        created_at: {type: string, format: date-time}
+        approved_at: {type: string, format: date-time}
+        effective_from: {type: string, format: date-time}
+        effective_to: {type: string, format: date-time}
+    TransactionLimitPolicyListResponse:
+      type: object
+      required: [policies]
+      properties:
+        policies: {type: array, items: {$ref: '#/components/schemas/TransactionLimitPolicy'}}
+    TransactionLimitPolicyResponse:
+      type: object
+      required: [policy]
+      properties:
+        policy: {$ref: '#/components/schemas/TransactionLimitPolicy'}
+    MerchantSettlement:
+      type: object
+      required: [id, merchant_user_id, currency, cutoff_at, amount_precision, gross_purchase_amount, purchase_fee_amount, merchant_net_purchase_amount, gross_refund_amount, refund_fee_amount, merchant_net_refund_amount, net_amount, status, created_by, created_at, updated_at]
+      properties:
+        id: {type: string}
+        merchant_user_id: {type: string}
+        currency: {type: string, enum: [YER, SAR, USD]}
+        cutoff_at: {type: string, format: date-time}
+        amount_precision: {type: integer, minimum: 1}
+        gross_purchase_amount: {type: string, pattern: '^[0-9]+$'}
+        purchase_fee_amount: {type: string, pattern: '^[0-9]+$'}
+        merchant_net_purchase_amount: {type: string, pattern: '^[0-9]+$'}
+        gross_refund_amount: {type: string, pattern: '^[0-9]+$'}
+        refund_fee_amount: {type: string, pattern: '^[0-9]+$'}
+        merchant_net_refund_amount: {type: string, pattern: '^[0-9]+$'}
+        net_amount: {type: string, pattern: '^[0-9]+$'}
+        status: {type: string, enum: [draft, approved, cancelled]}
+        created_by: {type: string}
+        approved_by: {type: string}
+        approved_at: {type: string, format: date-time}
+        cancelled_at: {type: string, format: date-time}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    MerchantSettlementItem:
+      type: object
+      required: [id, batch_id, source_type, source_id, source_reference, gross_amount, fee_amount, merchant_net_amount, signed_net_amount, amount_precision, currency, source_created_at, allocation_status, created_at]
+      properties:
+        id: {type: string}
+        batch_id: {type: string}
+        source_type: {type: string, enum: [purchase, refund]}
+        source_id: {type: string}
+        source_reference: {type: string}
+        gross_amount: {type: string, pattern: '^[0-9]+$'}
+        fee_amount: {type: string, pattern: '^[0-9]+$'}
+        merchant_net_amount: {type: string, pattern: '^[0-9]+$'}
+        signed_net_amount: {type: string}
+        amount_precision: {type: integer}
+        currency: {type: string, enum: [YER, SAR, USD]}
+        source_created_at: {type: string, format: date-time}
+        allocation_status: {type: string}
+        created_at: {type: string, format: date-time}
+    MerchantSettlementListResponse:
+      type: object
+      required: [settlements]
+      properties:
+        settlements: {type: array, items: {$ref: '#/components/schemas/MerchantSettlement'}}
+    MerchantSettlementResponse:
+      type: object
+      required: [settlement]
+      properties:
+        settlement: {$ref: '#/components/schemas/MerchantSettlement'}
+    MerchantSettlementDetailResponse:
+      type: object
+      required: [settlement, items]
+      properties:
+        settlement: {$ref: '#/components/schemas/MerchantSettlement'}
+        items: {type: array, items: {$ref: '#/components/schemas/MerchantSettlementItem'}}
+    MerchantBeneficiaryResponse:
+      type: object
+      required: [beneficiary]
+      properties:
+        beneficiary: {$ref: '#/components/schemas/MerchantBeneficiary'}
+    MerchantBeneficiaryListResponse:
+      type: object
+      required: [beneficiaries]
+      properties:
+        beneficiaries: {type: array, items: {$ref: '#/components/schemas/MerchantBeneficiary'}}
+    MerchantBeneficiaryEventsResponse:
+      type: object
+      required: [events]
+      properties:
+        events: {type: array, items: {$ref: '#/components/schemas/MerchantBeneficiaryEvent'}}
+    MerchantPayoutListResponse:
+      type: object
+      required: [payouts, execution_enabled]
+      properties:
+        payouts: {type: array, items: {$ref: '#/components/schemas/MerchantPayout'}}
+        execution_enabled: {type: boolean, const: false}
 
     MerchantBeneficiary:
       type: object

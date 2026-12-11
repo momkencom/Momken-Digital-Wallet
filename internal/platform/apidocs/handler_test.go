@@ -469,3 +469,63 @@ func TestOpenAPICoreSDKOperationsHaveTypedSuccessResponses(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenAPIAdminPolicyAndSettlementResponsesAreTyped(t *testing.T) {
+	response := httptest.NewRecorder()
+	NewHandler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/openapi.yaml", nil))
+	var document struct {
+		Paths map[string]map[string]struct {
+			Responses map[string]struct {
+				Content map[string]struct {
+					Schema struct {
+						Ref string `yaml:"$ref"`
+					} `yaml:"schema"`
+				} `yaml:"content"`
+			} `yaml:"responses"`
+		} `yaml:"paths"`
+	}
+	if err := yaml.Unmarshal(response.Body.Bytes(), &document); err != nil {
+		t.Fatal(err)
+	}
+	expected := map[string]map[string]map[string]string{
+		"/v1/admin/currency-policies":                                                                     {"get": {"200": "CurrencyPolicyListResponse"}, "post": {"201": "CurrencyPolicyResponse"}},
+		"/v1/admin/currency-policies/{currency}/{version}/approve":                                        {"post": {"200": "CurrencyPolicyResponse"}},
+		"/v1/admin/merchant-fee-policies":                                                                 {"get": {"200": "MerchantFeePolicyListResponse"}, "post": {"201": "MerchantFeePolicyResponse"}},
+		"/v1/admin/merchant-fee-policies/{currency}/{version}/approve":                                    {"post": {"200": "MerchantFeePolicyResponse"}},
+		"/v1/admin/transaction-limit-policies":                                                            {"get": {"200": "TransactionLimitPolicyListResponse"}, "post": {"201": "TransactionLimitPolicyResponse"}},
+		"/v1/admin/transaction-limit-policies/{currency}/{actor_role}/{operation_type}/{version}/approve": {"post": {"200": "TransactionLimitPolicyResponse"}},
+		"/v1/admin/merchant-settlements":                                                                  {"get": {"200": "MerchantSettlementListResponse"}, "post": {"201": "MerchantSettlementResponse"}},
+		"/v1/admin/merchant-settlements/{id}":                                                             {"get": {"200": "MerchantSettlementDetailResponse"}},
+		"/v1/admin/merchant-settlements/{id}/approve":                                                     {"post": {"200": "MerchantSettlementResponse"}},
+		"/v1/admin/merchant-settlements/{id}/cancel":                                                      {"post": {"200": "MerchantSettlementResponse"}},
+		"/v1/admin/merchant-settlements/{id}/reconciliations/{runID}":                                     {"get": {"200": "MerchantSettlementReconciliationResult"}},
+		"/v1/admin/merchant-beneficiaries":                                                                {"get": {"200": "MerchantBeneficiaryListResponse"}, "post": {"201": "MerchantBeneficiaryResponse"}},
+		"/v1/admin/merchant-beneficiaries/{id}":                                                           {"get": {"200": "MerchantBeneficiaryResponse"}},
+		"/v1/admin/merchant-beneficiaries/{id}/events":                                                    {"get": {"200": "MerchantBeneficiaryEventsResponse"}},
+		"/v1/admin/merchant-beneficiaries/{id}/verify":                                                    {"post": {"200": "MerchantBeneficiaryResponse"}},
+		"/v1/admin/merchant-beneficiaries/{id}/disable":                                                   {"post": {"200": "MerchantBeneficiaryResponse"}},
+		"/v1/admin/merchant-payouts":                                                                      {"get": {"200": "MerchantPayoutListResponse"}, "post": {"201": "MerchantPayoutResult"}},
+		"/v1/admin/merchant-payouts/{id}":                                                                 {"get": {"200": "MerchantPayoutResult"}},
+		"/v1/admin/merchant-payouts/{id}/approve":                                                         {"post": {"200": "MerchantPayoutResult"}},
+	}
+	for path, methods := range expected {
+		for method, statuses := range methods {
+			for status, schema := range statuses {
+				operation, ok := document.Paths[path][method]
+				if !ok {
+					t.Errorf("missing %s %s", method, path)
+					continue
+				}
+				content, ok := operation.Responses[status].Content["application/json"]
+				if !ok {
+					t.Errorf("%s %s %s missing JSON response", method, path, status)
+					continue
+				}
+				want := "#/components/schemas/" + schema
+				if content.Schema.Ref != want {
+					t.Errorf("%s %s %s schema = %q, want %q", method, path, status, content.Schema.Ref, want)
+				}
+			}
+		}
+	}
+}
