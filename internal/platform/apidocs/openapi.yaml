@@ -887,9 +887,20 @@ paths:
         - {$ref: "#/components/parameters/StatementTo"}
         - {$ref: "#/components/parameters/StatementFormat"}
       responses:
-        '200': {description: Blnk posted balance plus APPLIED wallet-filtered Blnk movements when
-    configured; otherwise explicitly sourced application posting history. Internal
-    Blnk IDs are omitted., content: {application/json: {schema: {$ref: '#/components/schemas/WalletStatementResponse'}}, text/csv: {schema: {type: string, format: binary, description: CSV export with spreadsheet formula injection protection}}}}
+        '200':
+          description: >-
+            Blnk posted balance plus APPLIED wallet-filtered Blnk movements when
+            configured; otherwise explicitly sourced application posting history.
+            Internal Blnk IDs are omitted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WalletStatementResponse'
+            text/csv:
+              schema:
+                type: string
+                format: binary
+                description: CSV export with spreadsheet formula injection protection
         '403': {description: Wallet not owned}
         '401':
           description: Authentication required or session invalid
