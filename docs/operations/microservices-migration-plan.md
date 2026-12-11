@@ -1,0 +1,96 @@
+# Microservices Migration Plan
+
+## Objective
+
+Move the existing Go modular monolith to independently deployable domain services without breaking public API contracts, losing workflow history, duplicating financial truth, or enabling real-money movement.
+
+## Phase 0 — Architecture and safety baseline
+
+- [x] Inventory current domain packages and deployment wiring.
+- [x] Define target bounded contexts and ownership.
+- [x] Preserve Blnk as the only ledger and balance authority.
+- [x] Define strangler migration and financial guardrails.
+- [ ] Approve service naming, repository strategy, runtime topology, and event broker.
+- [ ] Add architecture decision and service ownership review to engineering workflow.
+
+Exit criteria: approved service boundaries, explicit owners, API compatibility policy, and no unresolved cross-service table ownership.
+
+## Phase 1 — Modular monolith hardening
+
+- [ ] Add module dependency rules and architecture tests.
+- [ ] Remove cross-module database access; each module exposes application ports.
+- [ ] Define repository interfaces and transaction boundaries per bounded context.
+- [ ] Add an outbox abstraction and event envelope without changing external behavior.
+- [ ] Add correlation/causation IDs and OpenTelemetry propagation.
+- [ ] Add contract tests for current public OpenAPI endpoints.
+- [ ] Inventory every table, migration, trigger, foreign key, and SQL query by future owning context.
+- [ ] Add baseline metrics for request latency, error rate, queue age, Blnk operation states, and reconciliation backlog.
+
+Exit criteria: module boundaries are test-enforced, table ownership is complete, public contract snapshots pass.
+
+## Phase 2 — Shared platform foundations
+
+- [ ] Establish workload identity and service-to-service authorization.
+- [ ] Select and deploy an event broker appropriate to measured throughput and operations capacity.
+- [ ] Implement producer outbox and consumer inbox libraries with idempotency tests.
+- [ ] Establish schema registry/versioning policy for events.
+- [ ] Establish per-service database provisioning, migrations, backup, restore, and secret delivery.
+- [ ] Establish service templates, health/readiness, graceful shutdown, telemetry, and release automation.
+- [ ] Build gateway routing with legacy fallback and endpoint-level feature flags.
+
+Exit criteria: a sample non-financial event can be published, consumed once logically, retried, replayed, traced, and recovered after broker/database interruption.
+
+## Phase 3 — Extract low-risk services
+
+Recommended order:
+1. Notifications: extract provider delivery and delivery status; notification failure never reverses a business operation.
+2. Compliance & Policy read APIs: extract versioned currency policies and read-only KYC/limit decisions before moving writes.
+3. Identity & Access: extract only after token/session compatibility, MFA, phone verification, and gateway trust boundaries are contract-tested.
+4. Customer & Wallet queries: move profile and recipient read models before wallet provisioning writes.
+
+Exit criteria: traffic parity, auth/security tests, PII controls, operational dashboards, and rollback tested.
+
+## Phase 4 — Extract financial workflow services
+
+1. Payment Orchestration: move transfer and purchase workflow state, idempotency, and Blnk adapter behind a dedicated service API.
+2. Merchant: extract merchant/partner ownership, paylinks, purchase acceptance, and fee-policy management.
+3. Settlement & Payout: extract maker-checker workflows, beneficiaries, payout events, immutable reconciliation evidence, and settlement batches.
+4. Statements & Reporting: move read projections only after source completeness and Blnk snapshot semantics are verified.
+
+Financial cutover gates:
+- No dual writes.
+- Same idempotency key/reference semantics before and after cutover.
+- Blnk transaction-state parity for APPLIED, REJECTED/VOID, INFLIGHT, QUEUED, and unknown cases.
+- Reconciliation can detect missing, duplicated, delayed, and mismatched workflow records.
+- Ledger-side and application-side audit evidence is retained.
+- Failure injection proves no false success and no duplicate posting.
+- Rollback cannot replay a completed financial command under a new reference.
+
+Exit criteria: independently deployed service passes contract, integration, reconciliation, security, load, and rollback tests in synthetic-money environments.
+
+## Phase 5 — Data ownership and legacy retirement
+
+- [ ] Create per-service schema/database roles and isolated migrations.
+- [ ] Backfill with checksums and deterministic reconciliation.
+- [ ] Route reads to the new owner and compare results.
+- [ ] Route writes only after outbox/cutover controls are proven.
+- [ ] Observe for an agreed stability window.
+- [ ] Remove old code paths and tables only after explicit approval and verified backups.
+
+Exit criteria: no legacy code accesses extracted tables, no shared-schema writes remain, restore/rollback rehearsals pass.
+
+## Current repository findings
+
+- Current implementation: one Go API process in `cmd/api/main.go`.
+- Current persistence: shared application PostgreSQL pool; separate Blnk PostgreSQL is already documented.
+- Existing domain packages: auth, currency policies, fees, KYC, ledger adapter, limits, partners, paylinks, phone verification, purchases, reconciliation, settlements, statements, synthetic funding, transfers, wallets, recipients, and platform infrastructure.
+- Existing migration history: 45 SQL migration files through 0045. Do not replay all migrations in every service; create per-context baselines and preserve immutable audit/financial records.
+- Existing ADR 0001 chose a modular monolith for the initial stage. ADR 0002 defines microservices as the target while keeping incremental extraction as the migration strategy.
+
+## Explicit non-goals in this plan
+
+- No CI workflow execution.
+- No production deployment or infrastructure changes.
+- No live-money activation or real payment rails.
+- No automatic deletion of legacy tables or old service code.
+- No Blnk ledger replacement or second balance engine.
