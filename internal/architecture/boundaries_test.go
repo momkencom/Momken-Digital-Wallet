@@ -55,6 +55,48 @@ func importsFor(t *testing.T, path string) []string {
 	return imports
 }
 
+
+var packageOwners = map[string]string{
+	"auth": "identity-access",
+	"phoneverification": "identity-access",
+	"wallets": "customer-wallet",
+	"recipients": "customer-wallet",
+	"transfers": "payment-orchestration",
+	"purchases": "merchant",
+	"paylinks": "merchant",
+	"partners": "merchant",
+	"fees": "merchant",
+	"kyc": "compliance-policy",
+	"limits": "compliance-policy",
+	"currencypolicies": "compliance-policy",
+	"settlements": "settlement-payout",
+	"reconciliation": "settlement-payout",
+	"statements": "statements-reporting",
+	"ledger": "payment-orchestration",
+	"syntheticfunding": "payment-orchestration",
+}
+
+func TestEveryDomainPackageHasOneBoundedContextOwner(t *testing.T) {
+	for _, domain := range domainPackages {
+		owner, ok := packageOwners[domain]
+		if !ok || owner == "" {
+			t.Errorf("domain package %q has no bounded-context owner", domain)
+		}
+	}
+	for domain := range packageOwners {
+		found := false
+		for _, known := range domainPackages {
+			if domain == known {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("ownership catalog contains unknown domain package %q", domain)
+		}
+	}
+}
+
 func TestPlatformDoesNotDependOnDomainPackages(t *testing.T) {
 	platformRoot := filepath.Join("..", "platform")
 	for _, file := range goFiles(t, platformRoot) {
