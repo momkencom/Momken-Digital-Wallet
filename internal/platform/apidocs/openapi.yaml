@@ -257,6 +257,67 @@ paths:
                 decision: {type: string, enum: [approved, rejected]}
                 reason: {type: string, enum: [business_verified, not_verified, duplicate_application, other]}
       responses: {"200": {description: Application reviewed}, "404": {description: Pending application not found}}
+  /v1/individual/register:
+    post:
+      operationId: postIndividualRegister
+      security: []
+      tags: [Authentication]
+      summary: Register an individual wallet customer
+      description: Same verified-phone, restricted-session enrollment flow as /v1/auth/register.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone, password]
+              additionalProperties: false
+              properties:
+                phone: {type: string, pattern: "^[0-9]{9}$"}
+                password: {type: string, minLength: 12, maxLength: 128, format: password}
+                display_name: {type: string, maxLength: 320}
+      responses: {"201": {description: Account created; phone verification required}, "400": {description: Invalid input}, "409": {description: Account exists}}
+  /v1/merchant/register:
+    post:
+      operationId: postMerchantRegister
+      tags: [Merchants]
+      summary: Submit a merchant enrollment application
+      description: Requires an authenticated phone-verified individual. This does not grant merchant privileges; approval requires KYC and administrative review.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [business_name]
+              properties:
+                business_name: {type: string, minLength: 2, maxLength: 120}
+      responses: {"201": {description: Application submitted}, "401": {description: Authentication and phone verification required}, "409": {description: Pending application exists}}
+  /v1/partner/register:
+    post:
+      operationId: postPartnerRegister
+      tags: [Partners]
+      summary: Submit a partner enrollment application
+      description: Requires an authenticated phone-verified individual. Approval and partner permissions are separate controlled workflows.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [organization_name, partner_type, contact_name]
+              additionalProperties: false
+              properties:
+                organization_name: {type: string, minLength: 2, maxLength: 120}
+                partner_type: {type: string, minLength: 2, maxLength: 40}
+                contact_name: {type: string, minLength: 2, maxLength: 120}
+      responses: {"201": {description: Application submitted for review}, "400": {description: Invalid application}, "401": {description: Authentication and phone verification required}, "409": {description: Pending application exists}}
+  /v1/partner/application:
+    get:
+      operationId: getPartnerApplication
+      tags: [Partners]
+      summary: Get own partner application status
+      responses: {"200": {description: Application status}, "401": {description: Authentication required}, "404": {description: Application not found}}
   /v1/auth/register:
     post:
       operationId: postAuthRegister

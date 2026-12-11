@@ -13,4 +13,5 @@ import (
 func registerAuthRoutes(mux *http.ServeMux, authService *auth.Service, phoneService *phoneverification.Service) {
 	mux.Handle("/v1/auth/phone/", phoneverification.NewHandler(authService, phoneService))
 	mux.Handle("/v1/auth/", auth.NewHandler(authService))
+	mux.Handle("/v1/individual/", auth.NewHandler(authService))
 }

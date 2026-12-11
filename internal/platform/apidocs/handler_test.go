@@ -118,6 +118,7 @@ func TestOpenAPIAuthenticationSecurityMatchesAuthEndpointPolicy(t *testing.T) {
 		"/pay/{id}":                           {"get"},
 		"/v1/paylinks/{id}":                   {"get"},
 		"/v1/auth/register":                   {"post"},
+		"/v1/individual/register":             {"post"},
 		"/v1/auth/login":                      {"post"},
 		"/v1/auth/refresh":                    {"post"},
 		"/v1/auth/password/recovery/request":  {"post"},

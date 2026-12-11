@@ -21,6 +21,7 @@ import (
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/kyc"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/ledger"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/limits"
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/partners"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/paylinks"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/phoneverification"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/platform/apidocs"
@@ -184,6 +185,7 @@ func main() {
 	mux.Handle("/openapi.yaml", docsHandler)
 	mux.Handle("/health/", httpserver.NewHealthHandler(db, cache))
 	merchantHandler := wallets.NewMerchantHandler(authService, wallets.NewPostgresMerchantStore(db))
+	mux.Handle("/v1/partner/", partners.NewHandler(authService, partners.NewPostgresStore(db)))
 	kycService := kyc.NewService(kyc.NewPostgresStore(db), cfg.KYCDataEncryptionKey, cfg.KYCIdentityHMACSecret)
 	mux.Handle("/v1/kyc/", kyc.NewHandler(authService, kycService, walletStore))
 	mux.Handle("/v1/admin/kyc/", kyc.NewHandler(authService, kycService, walletStore))

@@ -60,6 +60,7 @@ func NewMerchantHandler(a *auth.Service, s MerchantStore) http.Handler {
 	h := &MerchantHandler{a, s}
 	m := http.NewServeMux()
 	m.HandleFunc("POST /v1/merchant/application", h.apply)
+	m.HandleFunc("POST /v1/merchant/register", h.apply)
 	m.HandleFunc("GET /v1/merchant/application", h.application)
 	m.HandleFunc("GET /v1/merchant/points", h.listPoints)
 	m.HandleFunc("POST /v1/merchant/points", h.createPoint)
