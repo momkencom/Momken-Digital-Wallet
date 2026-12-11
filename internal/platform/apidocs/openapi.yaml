@@ -169,14 +169,24 @@ paths:
                 amount: {type: string, pattern: "^[1-9][0-9]{0,77}$", description: Positive integer in currency minor units}
                 currency: {type: string, enum: [YER, SAR, USD]}
       responses:
-        "201": {description: Refund applied}
-        "202": {description: Outcome ambiguous; reconciliation required}
-        "400": {description: Invalid request or currency policy}
-        "401": {description: Authentication or phone verification required}
-        "403": {description: Merchant does not own the purchase or source wallet}
-        "409": {description: Idempotency key reused with different request}
-        "422": {description: Refund exceeds remaining purchase amount or ledger rejected it}
-        "503": {description: Refund ledger is not configured}
+        "201":
+          description: Refund applied. Amounts are integer minor-unit strings; fee and merchant-net amounts are reported separately.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PurchaseRefundResponse"}
+        "202":
+          description: Ledger outcome is ambiguous. The refund remains reserved and must be reconciled before another refund is attempted.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PurchaseRefundResponse"}
+        "400": {description: Invalid request, missing idempotency key, or unavailable currency policy, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
+        "401": {description: Authentication or phone verification required, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
+        "403": {description: Merchant does not own the purchase or source wallet, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
+        "409": {description: Idempotency conflict, changed currency precision, or limit reservation conflict, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
+        "422": {description: Refund exceeds remaining refundable amount, refund policy disabled, or ledger rejected it, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
+        "429": {description: Approved refund velocity limit exceeded, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
+        "500": {description: Refund could not be completed, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
+        "503": {description: Refund ledger or approved limit policy unavailable, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
   /v1/merchant/application:
     post:
       operationId: postMerchantApplication
@@ -268,24 +278,20 @@ paths:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [phone, password, first_name, last_name, gender]
-              additionalProperties: false
-              properties:
-                phone: {type: string, minLength: 9, maxLength: 32, description: Yemen mobile number; ASCII, Arabic-Indic, and Eastern Arabic-Indic digits are normalized}
-                password: {type: string, minLength: 12, maxLength: 128, format: password}
-                password_confirmation: {type: string, minLength: 12, maxLength: 128, format: password, description: Optional confirmation; when supplied it must match password}
-                first_name: {type: string, minLength: 1, maxLength: 80}
-                second_name: {type: string, maxLength: 80}
-                third_name: {type: string, maxLength: 80}
-                last_name: {type: string, minLength: 1, maxLength: 80}
-                gender: {type: string, enum: [male, female]}
-                display_name: {type: string, maxLength: 320, deprecated: true, description: Legacy field accepted by /v1/auth/register; use the four name fields on /v1/individual/register}
+            schema: {$ref: "#/components/schemas/IndividualRegistrationRequest"}
       responses:
-        "201": {description: Account created with first_name, optional second_name and third_name, last_name, gender (male or female), restricted session, next_step verify_phone, verification endpoints, and wallet_access_enabled false}
-        "400": {description: Invalid input or mismatched password confirmation}
-        "409": {description: Account exists}
+        "201":
+          description: Account created. The returned session is restricted until phone OTP verification succeeds; wallet access remains disabled.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RegistrationSessionResponse"}
+              example:
+                next_step: verify_phone
+                wallet_access_enabled: false
+                verification: {request_otp: "POST /v1/auth/phone/otp", verify_otp: "POST /v1/auth/phone/verify"}
+        "400": {description: Invalid input, invalid Yemen mobile number, or mismatched password confirmation, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
+        "409": {description: Account already exists, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
+        "429": {description: Registration or verification rate limit exceeded, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
   /v1/merchant/register:
     post:
       operationId: postMerchantRegister
@@ -296,12 +302,17 @@ paths:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [business_name]
-              properties:
-                business_name: {type: string, minLength: 2, maxLength: 120}
-      responses: {"201": {description: Application submitted}, "401": {description: Authentication and phone verification required}, "409": {description: Pending application exists}}
+            schema: {$ref: "#/components/schemas/MerchantRegistrationRequest"}
+      responses:
+        "201":
+          description: Merchant application created; merchant privileges are not granted until the required review and activation steps complete.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/MerchantApplicationResponse"}
+        "400": {description: Invalid business name or account role, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
+        "401": {description: Bearer authentication or verified phone required, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
+        "409": {description: Existing merchant application, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
+        "500": {description: Application could not be created, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
   /v1/partner/register:
     post:
       operationId: postPartnerRegister
@@ -312,15 +323,19 @@ paths:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [organization_name, partner_type, contact_name]
-              additionalProperties: false
-              properties:
-                organization_name: {type: string, minLength: 2, maxLength: 120}
-                partner_type: {type: string, minLength: 2, maxLength: 40}
-                contact_name: {type: string, minLength: 2, maxLength: 120}
-      responses: {"201": {description: Application submitted for review}, "400": {description: Invalid application}, "401": {description: Authentication and phone verification required}, "409": {description: Pending application exists}}
+            schema: {$ref: "#/components/schemas/PartnerRegistrationRequest"}
+      responses:
+        "201":
+          description: Partner application submitted for review; partner permissions are not granted by registration.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PartnerApplicationResponse"}
+        "400": {description: Invalid application fields or request body, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
+        "401": {description: Bearer authentication or verified phone required, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
+        "403": {description: Account is not eligible to submit a partner application, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
+        "409": {description: Partner application already exists, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
+        "500": {description: Application could not be created, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
+        "503": {description: Partner enrollment service unavailable, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
   /v1/partner/application:
     get:
       operationId: getPartnerApplication
@@ -1515,6 +1530,109 @@ components:
     StatementFormat: {in: query, name: format, schema: {type: string, enum: [json, csv], default: json}}
 
   schemas:
+    APIError:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error: {type: string, description: Stable human-readable error message; clients should branch on HTTP status and documented operation semantics.}
+    IndividualRegistrationRequest:
+      type: object
+      additionalProperties: false
+      required: [phone, password, first_name, last_name, gender]
+      properties:
+        phone: {type: string, minLength: 9, maxLength: 32, description: Yemen mobile number. ASCII, Arabic-Indic, and Eastern Arabic-Indic digits are normalized.}
+        password: {type: string, minLength: 12, maxLength: 128, format: password, writeOnly: true}
+        password_confirmation: {type: string, minLength: 12, maxLength: 128, format: password, writeOnly: true, description: Optional; if supplied, must exactly match password.}
+        first_name: {type: string, minLength: 1, maxLength: 80}
+        second_name: {type: string, maxLength: 80}
+        third_name: {type: string, maxLength: 80}
+        last_name: {type: string, minLength: 1, maxLength: 80}
+        gender: {type: string, enum: [male, female]}
+    RegistrationSessionResponse:
+      type: object
+      required: [user, access_token, token_type, expires_at, refresh_token, refresh_expires_at, next_step, wallet_access_enabled, verification]
+      properties:
+        user: {type: object, description: Created customer profile.}
+        access_token: {type: string, writeOnly: true}
+        token_type: {type: string, const: Bearer}
+        expires_at: {type: string, format: date-time}
+        refresh_token: {type: string, writeOnly: true}
+        refresh_expires_at: {type: string, format: date-time}
+        next_step: {type: string, const: verify_phone}
+        wallet_access_enabled: {type: boolean, const: false}
+        verification:
+          type: object
+          required: [request_otp, verify_otp]
+          properties:
+            request_otp: {type: string, const: "POST /v1/auth/phone/otp"}
+            verify_otp: {type: string, const: "POST /v1/auth/phone/verify"}
+    MerchantRegistrationRequest:
+      type: object
+      additionalProperties: false
+      required: [business_name]
+      properties:
+        business_name: {type: string, minLength: 2, maxLength: 120}
+    MerchantApplication:
+      type: object
+      required: [id, business_name, status, created_at]
+      properties:
+        id: {type: string}
+        user_id: {type: string}
+        business_name: {type: string}
+        status: {type: string, description: Application review state.}
+        review_reason: {type: string}
+        created_at: {type: string, format: date-time}
+        reviewed_at: {type: string, format: date-time}
+    MerchantApplicationResponse:
+      type: object
+      required: [application]
+      properties:
+        application: {$ref: "#/components/schemas/MerchantApplication"}
+    PartnerRegistrationRequest:
+      type: object
+      additionalProperties: false
+      required: [organization_name, partner_type, contact_name]
+      properties:
+        organization_name: {type: string, minLength: 2, maxLength: 120}
+        partner_type: {type: string, minLength: 2, maxLength: 40}
+        contact_name: {type: string, minLength: 2, maxLength: 120}
+    PartnerApplication:
+      type: object
+      required: [id, organization_name, partner_type, contact_name, status, created_at]
+      properties:
+        id: {type: string}
+        user_id: {type: string}
+        organization_name: {type: string}
+        partner_type: {type: string}
+        contact_name: {type: string}
+        status: {type: string}
+        created_at: {type: string, format: date-time}
+    PartnerApplicationResponse:
+      type: object
+      required: [application]
+      properties:
+        application: {$ref: "#/components/schemas/PartnerApplication"}
+    PurchaseRefund:
+      type: object
+      additionalProperties: false
+      required: [id, purchase_id, amount, gross_amount, fee_amount, merchant_net_amount, currency, status, created_at]
+      properties:
+        id: {type: string}
+        purchase_id: {type: string}
+        amount: {type: string, pattern: '^[1-9][0-9]*$', description: Gross refund amount in currency minor units.}
+        gross_amount: {type: string, pattern: '^[1-9][0-9]*$', description: Gross refund amount in currency minor units.}
+        fee_amount: {type: string, pattern: '^[0-9]+$', description: Platform fee portion reversed by the refund.}
+        merchant_net_amount: {type: string, pattern: '^[0-9]+$', description: Merchant proceeds portion reversed by the refund.}
+        currency: {type: string, enum: [YER, SAR, USD]}
+        status: {type: string, enum: [initiating, pending, applied, rejected, unknown]}
+        created_at: {type: string, format: date-time}
+    PurchaseRefundResponse:
+      type: object
+      additionalProperties: false
+      required: [refund]
+      properties:
+        refund: {$ref: "#/components/schemas/PurchaseRefund"}
     KYCSubmitRequest:
       type: object
       additionalProperties: false

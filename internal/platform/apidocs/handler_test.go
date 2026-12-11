@@ -153,3 +153,77 @@ func TestOpenAPIAuthenticationSecurityMatchesAuthEndpointPolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenAPIEnrollmentAndRefundContractsAreTyped(t *testing.T) {
+	response := httptest.NewRecorder()
+	NewHandler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/openapi.yaml", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("serve OpenAPI: %d", response.Code)
+	}
+	var document struct {
+		Paths map[string]map[string]struct {
+			RequestBody struct {
+				Content map[string]struct {
+					Schema struct {
+						Ref string `yaml:"$ref"`
+					} `yaml:"schema"`
+				} `yaml:"content"`
+			} `yaml:"requestBody"`
+			Responses map[string]struct {
+				Content map[string]struct {
+					Schema struct {
+						Ref string `yaml:"$ref"`
+					} `yaml:"schema"`
+				} `yaml:"content"`
+			} `yaml:"responses"`
+		} `yaml:"paths"`
+		Components struct {
+			Schemas map[string]struct {
+				Required   []string       `yaml:"required"`
+				Properties map[string]any `yaml:"properties"`
+			} `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(response.Body.Bytes(), &document); err != nil {
+		t.Fatalf("parse OpenAPI: %v", err)
+	}
+	requestRefs := map[string]string{
+		"/v1/individual/register": "#/components/schemas/IndividualRegistrationRequest",
+		"/v1/merchant/register":   "#/components/schemas/MerchantRegistrationRequest",
+		"/v1/partner/register":    "#/components/schemas/PartnerRegistrationRequest",
+	}
+	for path, want := range requestRefs {
+		operation, ok := document.Paths[path]["post"]
+		if !ok {
+			t.Errorf("missing POST %s", path)
+			continue
+		}
+		got := operation.RequestBody.Content["application/json"].Schema.Ref
+		if got != want {
+			t.Errorf("POST %s request schema = %q, want %q", path, got, want)
+		}
+	}
+	individual := document.Components.Schemas["IndividualRegistrationRequest"]
+	for _, field := range []string{"phone", "password", "first_name", "last_name", "gender"} {
+		if _, ok := individual.Properties[field]; !ok {
+			t.Errorf("individual registration schema missing %q", field)
+		}
+	}
+	refund, ok := document.Paths["/v1/merchant/purchases/{id}/refund"]["post"]
+	if !ok {
+		t.Fatal("missing merchant purchase refund operation")
+	}
+	for _, status := range []string{"201", "202"} {
+		if got := refund.Responses[status].Content["application/json"].Schema.Ref; got != "#/components/schemas/PurchaseRefundResponse" {
+			t.Errorf("refund response %s schema = %q", status, got)
+		}
+	}
+	for _, status := range []string{"400", "401", "403", "409", "422", "429", "500", "503"} {
+		if got := refund.Responses[status].Content["application/json"].Schema.Ref; got != "#/components/schemas/APIError" {
+			t.Errorf("refund error response %s schema = %q", status, got)
+		}
+	}
+	if _, ok := document.Components.Schemas["PurchaseRefund"]; !ok {
+		t.Fatal("PurchaseRefund schema is missing")
+	}
+}
