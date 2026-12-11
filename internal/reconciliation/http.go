@@ -82,14 +82,14 @@ func (h *Handler) createRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.runs == nil {
-		http.Error(w, `{"error":"run history unavailable"}`, http.StatusServiceUnavailable)
+		writeReconciliationError(w, http.StatusServiceUnavailable, "run history unavailable")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 35*time.Second)
 	defer cancel()
 	run, err := h.runs.Create(ctx, u.ID)
 	if err != nil {
-		http.Error(w, `{"error":"reconciliation run unavailable"}`, http.StatusBadGateway)
+		writeReconciliationError(w, http.StatusBadGateway, "reconciliation run unavailable")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -102,14 +102,14 @@ func (h *Handler) listRuns(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.runs == nil {
-		http.Error(w, `{"error":"run history unavailable"}`, http.StatusServiceUnavailable)
+		writeReconciliationError(w, http.StatusServiceUnavailable, "run history unavailable")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	runs, err := h.runs.List(ctx, 50)
 	if err != nil {
-		http.Error(w, `{"error":"reconciliation history unavailable"}`, http.StatusBadGateway)
+		writeReconciliationError(w, http.StatusBadGateway, "reconciliation history unavailable")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -121,14 +121,14 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.preview == nil {
-		http.Error(w, `{"error":"ledger-backed reconciliation preview unavailable"}`, http.StatusServiceUnavailable)
+		writeReconciliationError(w, http.StatusServiceUnavailable, "ledger-backed reconciliation preview unavailable")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 35*time.Second)
 	defer cancel()
 	result, err := h.preview.Preview(ctx)
 	if err != nil {
-		http.Error(w, `{"error":"reconciliation preview unavailable"}`, http.StatusBadGateway)
+		writeReconciliationError(w, http.StatusBadGateway, "reconciliation preview unavailable")
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -149,19 +149,19 @@ func (h *Handler) dailyReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.runs == nil {
-		http.Error(w, `{"error":"run history unavailable"}`, http.StatusServiceUnavailable)
+		writeReconciliationError(w, http.StatusServiceUnavailable, "run history unavailable")
 		return
 	}
 	date, err := time.Parse("2006-01-02", r.URL.Query().Get("date"))
 	if err != nil {
-		http.Error(w, `{"error":"date must use YYYY-MM-DD"}`, http.StatusBadRequest)
+		writeReconciliationError(w, http.StatusBadRequest, "date must use YYYY-MM-DD")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	runs, err := h.runs.List(ctx, 100)
 	if err != nil {
-		http.Error(w, `{"error":"reconciliation history unavailable"}`, http.StatusBadGateway)
+		writeReconciliationError(w, http.StatusBadGateway, "reconciliation history unavailable")
 		return
 	}
 	report := BuildDailyReport(runs, date)
@@ -180,14 +180,14 @@ func (h *Handler) compareRuns(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.runs == nil {
-		http.Error(w, `{"error":"run history unavailable"}`, http.StatusServiceUnavailable)
+		writeReconciliationError(w, http.StatusServiceUnavailable, "run history unavailable")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	runs, err := h.runs.List(ctx, 100)
 	if err != nil {
-		http.Error(w, `{"error":"reconciliation history unavailable"}`, http.StatusBadGateway)
+		writeReconciliationError(w, http.StatusBadGateway, "reconciliation history unavailable")
 		return
 	}
 	byID := make(map[string]SavedRun, len(runs))
@@ -197,7 +197,7 @@ func (h *Handler) compareRuns(w http.ResponseWriter, r *http.Request) {
 	before, ok1 := byID[r.URL.Query().Get("from_run_id")]
 	after, ok2 := byID[r.URL.Query().Get("to_run_id")]
 	if !ok1 || !ok2 {
-		http.Error(w, `{"error":"both run IDs must identify retained runs"}`, http.StatusNotFound)
+		writeReconciliationError(w, http.StatusNotFound, "both run IDs must identify retained runs")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -210,14 +210,14 @@ func (h *Handler) listScheduleRuns(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.scheduleHistory == nil {
-		http.Error(w, `{"error":"scheduler history unavailable"}`, http.StatusServiceUnavailable)
+		writeReconciliationError(w, http.StatusServiceUnavailable, "scheduler history unavailable")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	items, err := h.scheduleHistory.List(ctx, 50)
 	if err != nil {
-		http.Error(w, `{"error":"scheduler history unavailable"}`, http.StatusBadGateway)
+		writeReconciliationError(w, http.StatusBadGateway, "scheduler history unavailable")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -230,19 +230,19 @@ func (h *Handler) listAlerts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.alerts == nil {
-		http.Error(w, `{"error":"alert store unavailable"}`, http.StatusServiceUnavailable)
+		writeReconciliationError(w, http.StatusServiceUnavailable, "alert store unavailable")
 		return
 	}
 	filter, err := NormalizeAlertFilter(r.URL.Query().Get("severity"), r.URL.Query().Get("state"))
 	if err != nil {
-		http.Error(w, `{"error":"invalid alert filter"}`, http.StatusBadRequest)
+		writeReconciliationError(w, http.StatusBadRequest, "invalid alert filter")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	items, err := h.alerts.ListAlerts(ctx, filter, 100)
 	if err != nil {
-		http.Error(w, `{"error":"alert history unavailable"}`, http.StatusBadGateway)
+		writeReconciliationError(w, http.StatusBadGateway, "alert history unavailable")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -263,18 +263,18 @@ func (h *Handler) acknowledgeAlert(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.alerts == nil {
-		http.Error(w, `{"error":"alert store unavailable"}`, http.StatusServiceUnavailable)
+		writeReconciliationError(w, http.StatusServiceUnavailable, "alert store unavailable")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	alert, err := h.alerts.AcknowledgeAlert(ctx, r.PathValue("id"), u.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		http.Error(w, `{"error":"alert not found"}`, http.StatusNotFound)
+		writeReconciliationError(w, http.StatusNotFound, "alert not found")
 		return
 	}
 	if err != nil {
-		http.Error(w, `{"error":"alert acknowledgement unavailable"}`, http.StatusBadGateway)
+		writeReconciliationError(w, http.StatusBadGateway, "alert acknowledgement unavailable")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -287,14 +287,14 @@ func (h *Handler) listNotificationRecipients(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if h.notifications == nil {
-		http.Error(w, `{"error":"notification store unavailable"}`, http.StatusServiceUnavailable)
+		writeReconciliationError(w, http.StatusServiceUnavailable, "notification store unavailable")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	items, err := h.notifications.ListRecipients(ctx)
 	if err != nil {
-		http.Error(w, `{"error":"recipient list unavailable"}`, http.StatusBadGateway)
+		writeReconciliationError(w, http.StatusBadGateway, "recipient list unavailable")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -307,7 +307,7 @@ func (h *Handler) createNotificationRecipient(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if h.notifications == nil {
-		http.Error(w, `{"error":"notification store unavailable"}`, http.StatusServiceUnavailable)
+		writeReconciliationError(w, http.StatusServiceUnavailable, "notification store unavailable")
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
@@ -319,20 +319,20 @@ func (h *Handler) createNotificationRecipient(w http.ResponseWriter, r *http.Req
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&input); err != nil {
-		http.Error(w, `{"error":"invalid request"}`, http.StatusBadRequest)
+		writeReconciliationError(w, http.StatusBadRequest, "invalid request")
 		return
 	}
 	if err := ValidateNotificationRecipient(string(input.Channel), input.Address); err != nil {
-		http.Error(w, `{"error":"invalid recipient"}`, http.StatusBadRequest)
+		writeReconciliationError(w, http.StatusBadRequest, "invalid recipient")
 		return
 	}
 	if !severityMeetsMinimum(input.MinimumSeverity, input.MinimumSeverity) {
-		http.Error(w, `{"error":"invalid minimum severity"}`, http.StatusBadRequest)
+		writeReconciliationError(w, http.StatusBadRequest, "invalid minimum severity")
 		return
 	}
 	var raw [16]byte
 	if _, err := rand.Read(raw[:]); err != nil {
-		http.Error(w, `{"error":"request unavailable"}`, http.StatusInternalServerError)
+		writeReconciliationError(w, http.StatusInternalServerError, "request unavailable")
 		return
 	}
 	recipient := NotificationRecipient{ID: hex.EncodeToString(raw[:]), Channel: input.Channel, Address: input.Address, MinimumSeverity: input.MinimumSeverity}
@@ -340,7 +340,7 @@ func (h *Handler) createNotificationRecipient(w http.ResponseWriter, r *http.Req
 	defer cancel()
 	created, err := h.notifications.CreateRecipient(ctx, recipient, u.ID)
 	if err != nil {
-		http.Error(w, `{"error":"recipient could not be created"}`, http.StatusConflict)
+		writeReconciliationError(w, http.StatusConflict, "recipient could not be created")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -354,18 +354,18 @@ func (h *Handler) disableNotificationRecipient(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if h.notifications == nil {
-		http.Error(w, `{"error":"notification store unavailable"}`, http.StatusServiceUnavailable)
+		writeReconciliationError(w, http.StatusServiceUnavailable, "notification store unavailable")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	err := h.notifications.DisableRecipient(ctx, r.PathValue("id"), u.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		http.Error(w, `{"error":"recipient not found or already disabled"}`, http.StatusNotFound)
+		writeReconciliationError(w, http.StatusNotFound, "recipient not found or already disabled")
 		return
 	}
 	if err != nil {
-		http.Error(w, `{"error":"recipient could not be disabled"}`, http.StatusBadGateway)
+		writeReconciliationError(w, http.StatusBadGateway, "recipient could not be disabled")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -375,26 +375,26 @@ func (h *Handler) listNotificationDeliveries(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if h.notifications == nil {
-		http.Error(w, `{"error":"notification store unavailable"}`, http.StatusServiceUnavailable)
+		writeReconciliationError(w, http.StatusServiceUnavailable, "notification store unavailable")
 		return
 	}
 	status := strings.TrimSpace(r.URL.Query().Get("status"))
 	channel := strings.TrimSpace(r.URL.Query().Get("channel"))
 	if channel != "" && channel != "whatsapp" && channel != "email" && channel != "webhook" {
-		http.Error(w, `{"error":"invalid delivery channel"}`, http.StatusBadRequest)
+		writeReconciliationError(w, http.StatusBadRequest, "invalid delivery channel")
 		return
 	}
 	switch status {
 	case "", "pending", "processing", "sent", "failed", "dead_letter":
 	default:
-		http.Error(w, `{"error":"invalid delivery status"}`, http.StatusBadRequest)
+		writeReconciliationError(w, http.StatusBadRequest, "invalid delivery status")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	items, err := h.notifications.ListDeliveries(ctx, status, channel, 100)
 	if err != nil {
-		http.Error(w, `{"error":"delivery history unavailable"}`, http.StatusBadGateway)
+		writeReconciliationError(w, http.StatusBadGateway, "delivery history unavailable")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -408,18 +408,18 @@ func (h *Handler) enableNotificationRecipient(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if h.notifications == nil {
-		http.Error(w, `{"error":"notification store unavailable"}`, http.StatusServiceUnavailable)
+		writeReconciliationError(w, http.StatusServiceUnavailable, "notification store unavailable")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	err := h.notifications.EnableRecipient(ctx, r.PathValue("id"), u.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		http.Error(w, `{"error":"recipient not found or already enabled"}`, http.StatusNotFound)
+		writeReconciliationError(w, http.StatusNotFound, "recipient not found or already enabled")
 		return
 	}
 	if err != nil {
-		http.Error(w, `{"error":"recipient could not be enabled"}`, http.StatusBadGateway)
+		writeReconciliationError(w, http.StatusBadGateway, "recipient could not be enabled")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -430,14 +430,14 @@ func (h *Handler) notificationDeliveryStats(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if h.notifications == nil {
-		http.Error(w, `{"error":"notification store unavailable"}`, http.StatusServiceUnavailable)
+		writeReconciliationError(w, http.StatusServiceUnavailable, "notification store unavailable")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	stats, err := h.notifications.DeliveryStats(ctx)
 	if err != nil {
-		http.Error(w, `{"error":"delivery statistics unavailable"}`, http.StatusBadGateway)
+		writeReconciliationError(w, http.StatusBadGateway, "delivery statistics unavailable")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -449,14 +449,14 @@ func (h *Handler) listNotificationAttempts(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if h.notifications == nil {
-		http.Error(w, `{"error":"notification store unavailable"}`, http.StatusServiceUnavailable)
+		writeReconciliationError(w, http.StatusServiceUnavailable, "notification store unavailable")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	items, err := h.notifications.ListAttempts(ctx, r.PathValue("id"), 100)
 	if err != nil {
-		http.Error(w, `{"error":"delivery attempts unavailable"}`, http.StatusBadGateway)
+		writeReconciliationError(w, http.StatusBadGateway, "delivery attempts unavailable")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -469,19 +469,26 @@ func (h *Handler) retryNotificationDelivery(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if h.notifications == nil {
-		http.Error(w, `{"error":"notification store unavailable"}`, http.StatusServiceUnavailable)
+		writeReconciliationError(w, http.StatusServiceUnavailable, "notification store unavailable")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	err := h.notifications.RetryDelivery(ctx, r.PathValue("id"), u.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		http.Error(w, `{"error":"only failed deliveries can be manually retried"}`, http.StatusConflict)
+		writeReconciliationError(w, http.StatusConflict, "only failed deliveries can be manually retried")
 		return
 	}
 	if err != nil {
-		http.Error(w, `{"error":"delivery could not be retried"}`, http.StatusBadGateway)
+		writeReconciliationError(w, http.StatusBadGateway, "delivery could not be retried")
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
+}
+
+func writeReconciliationError(w http.ResponseWriter, status int, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
 }

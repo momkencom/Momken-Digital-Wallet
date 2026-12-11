@@ -36,21 +36,21 @@ func (h *ReconciliationHandler) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.service == nil {
-		http.Error(w, `{"error":"reconciliation unavailable"}`, http.StatusServiceUnavailable)
+		writeTransferReconciliationError(w, http.StatusServiceUnavailable, "reconciliation unavailable")
 		return
 	}
 	limit := 50
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 1 || n > 100 {
-			http.Error(w, `{"error":"invalid limit"}`, http.StatusBadRequest)
+			writeTransferReconciliationError(w, http.StatusBadRequest, "invalid limit")
 			return
 		}
 		limit = n
 	}
 	items, err := h.service.List(r.Context(), limit)
 	if err != nil {
-		http.Error(w, `{"error":"reconciliation unavailable"}`, http.StatusInternalServerError)
+		writeTransferReconciliationError(w, http.StatusInternalServerError, "reconciliation unavailable")
 		return
 	}
 	type row struct {
@@ -70,16 +70,16 @@ func (h *ReconciliationHandler) reconcile(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if h.service == nil {
-		http.Error(w, `{"error":"reconciliation unavailable"}`, http.StatusServiceUnavailable)
+		writeTransferReconciliationError(w, http.StatusServiceUnavailable, "reconciliation unavailable")
 		return
 	}
 	item, err := h.service.Reconcile(r.Context(), r.PathValue("id"))
 	if errors.Is(err, ErrReconciliationNotFound) {
-		http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
+		writeTransferReconciliationError(w, http.StatusNotFound, "not found")
 		return
 	}
 	if err != nil {
-		http.Error(w, `{"error":"reconciliation failed"}`, http.StatusBadGateway)
+		writeTransferReconciliationError(w, http.StatusBadGateway, "reconciliation failed")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -92,4 +92,8 @@ func NewReconciliationHandlerAtPath(a *auth.Service, s *ReconciliationService, c
 	mux.HandleFunc("GET "+basePath, h.list)
 	mux.HandleFunc("POST "+basePath+"/{id}", h.reconcile)
 	return mux
+}
+
+func writeTransferReconciliationError(w http.ResponseWriter, status int, message string) {
+	writeTransferJSON(w, status, map[string]string{"error": message})
 }

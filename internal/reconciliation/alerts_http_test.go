@@ -5,6 +5,7 @@ import (
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/auth"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -110,5 +111,35 @@ func TestReconciliationReadAndManageRoutesRequireDistinctExplicitGrants(t *testi
 		if res.Code != http.StatusForbidden {
 			t.Fatalf("%s %s: missing permission must deny admin, got %d: %s", tc.method, tc.path, res.Code, res.Body.String())
 		}
+	}
+}
+
+type allowReconciliationPermission struct{}
+
+func (allowReconciliationPermission) HasAdminPermission(context.Context, string, string) (bool, error) {
+	return true, nil
+}
+
+func TestReconciliationServiceErrorsUseJSONAPIError(t *testing.T) {
+	store := &reconciliationAuthStore{}
+	a := auth.NewService(store, nil)
+	login, err := a.Register(context.Background(), "reconciliation-json@example.test", "long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.user.Role = "admin"
+	h := NewHandlerWithNotificationsAndAuthorization(a, nil, nil, nil, nil, nil, allowReconciliationPermission{})
+	req := httptest.NewRequest(http.MethodGet, "/v1/admin/reconciliation/preview", nil)
+	req.Header.Set("Authorization", "Bearer "+login.Token)
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503, got %d", res.Code)
+	}
+	if !strings.Contains(res.Header().Get("Content-Type"), "application/json") {
+		t.Fatalf("503 must use application/json, got %q", res.Header().Get("Content-Type"))
+	}
+	if !strings.Contains(res.Body.String(), `"error"`) {
+		t.Fatalf("503 must return APIError JSON, got %q", res.Body.String())
 	}
 }

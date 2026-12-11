@@ -42,6 +42,9 @@ func TestReconciliationRoutesAuthenticateBeforeCheckingUnavailableService(t *tes
 			if res.Code != http.StatusServiceUnavailable {
 				t.Fatalf("authenticated request with disabled reconciliation service must return 503, got %d", res.Code)
 			}
+			if !strings.Contains(res.Header().Get("Content-Type"), "application/json") {
+				t.Fatalf("503 must be JSON APIError, got content type %q and body %q", res.Header().Get("Content-Type"), res.Body.String())
+			}
 		})
 	}
 }

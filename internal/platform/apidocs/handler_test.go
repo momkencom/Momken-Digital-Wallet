@@ -529,3 +529,147 @@ func TestOpenAPIAdminPolicyAndSettlementResponsesAreTyped(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenAPIAdminDirectoryAndStatementResponsesAreTyped(t *testing.T) {
+	response := httptest.NewRecorder()
+	NewHandler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/openapi.yaml", nil))
+	var document struct {
+		Paths map[string]map[string]struct {
+			Responses map[string]struct {
+				Content map[string]struct {
+					Schema struct {
+						Ref string `yaml:"$ref"`
+					} `yaml:"schema"`
+				} `yaml:"content"`
+			} `yaml:"responses"`
+		} `yaml:"paths"`
+	}
+	if err := yaml.Unmarshal(response.Body.Bytes(), &document); err != nil {
+		t.Fatal(err)
+	}
+	expected := map[string]map[string]map[string]string{
+		"/v1/admin/merchant-applications":             {"get": {"200": "MerchantApplicationsResponse"}},
+		"/v1/admin/merchant-applications/{id}/review": {"post": {"200": "MerchantApplicationReviewResponse"}},
+		"/v1/admin/wallets":                           {"get": {"200": "AdminWalletListResponse"}},
+		"/v1/admin/customers":                         {"get": {"200": "AdminCustomerListResponse"}},
+		"/v1/admin/customers/{id}":                    {"get": {"200": "AdminCustomerDetailResponse"}},
+		"/v1/admin/staff":                             {"get": {"200": "AdminStaffListResponse"}},
+		"/v1/admin/staff/invitations":                 {"get": {"200": "AdminStaffInvitationListResponse"}, "post": {"201": "AdminStaffInvitationCreatedResponse"}},
+		"/v1/admin/staff/{id}/role":                   {"patch": {"200": "AdminStaffRoleChangedResponse"}},
+		"/v1/admin/staff/{id}/status":                 {"patch": {"200": "AdminStaffStatusChangedResponse"}},
+		"/v1/auth/accept-invitation":                  {"post": {"201": "AdminStaffAcceptedResponse"}},
+		"/v1/admin/roles":                             {"get": {"200": "AdminRolesResponse"}},
+		"/v1/admin/roles/{role}/permissions":          {"post": {"200": "AdminRolePermissionChangedResponse"}},
+		"/v1/admin/permissions":                       {"get": {"200": "AdminPermissionsResponse"}},
+		"/v1/admin/audit-events":                      {"get": {"200": "AdminAuditEventsResponse"}},
+		"/v1/admin/synthetic-fundings":                {"post": {"201": "SyntheticFundingResponse"}},
+		"/v1/admin/transfers":                         {"get": {"200": "AdminTransferListResponse"}},
+		"/v1/wallets/balances":                        {"get": {"200": "WalletBalancesResponse"}},
+		"/v1/wallets/{id}/statement":                  {"get": {"200": "WalletStatementResponse"}},
+		"/v1/admin/wallets/{id}/statement":            {"get": {"200": "WalletStatementResponse"}},
+	}
+	for path, methods := range expected {
+		for method, statuses := range methods {
+			for status, schema := range statuses {
+				operation, ok := document.Paths[path][method]
+				if !ok {
+					t.Errorf("missing %s %s", method, path)
+					continue
+				}
+				content, ok := operation.Responses[status].Content["application/json"]
+				if !ok {
+					t.Errorf("%s %s %s missing JSON response", method, path, status)
+					continue
+				}
+				if got, want := content.Schema.Ref, "#/components/schemas/"+schema; got != want {
+					t.Errorf("%s %s %s schema = %q, want %q", method, path, status, got, want)
+				}
+			}
+		}
+	}
+}
+
+func TestOpenAPIReconciliationResponsesMatchActualHandlerShapes(t *testing.T) {
+	response := httptest.NewRecorder()
+	NewHandler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/openapi.yaml", nil))
+	var document struct {
+		Paths map[string]map[string]struct {
+			RequestBody *struct{} `yaml:"requestBody"`
+			Parameters  []struct {
+				Name     string `yaml:"name"`
+				Required bool   `yaml:"required"`
+			} `yaml:"parameters"`
+			Responses map[string]struct {
+				Content map[string]struct {
+					Schema struct {
+						Ref  string `yaml:"$ref"`
+						Type string `yaml:"type"`
+					} `yaml:"schema"`
+				} `yaml:"content"`
+			} `yaml:"responses"`
+		} `yaml:"paths"`
+	}
+	if err := yaml.Unmarshal(response.Body.Bytes(), &document); err != nil {
+		t.Fatal(err)
+	}
+	expected := map[string]map[string]map[string]string{
+		"/v1/admin/transfers/reconciliation":                              {"get": {"200": "TransferReconciliationListResponse"}},
+		"/v1/admin/transfers/reconciliation/{id}":                         {"post": {"200": "ReconciliationItemResult"}},
+		"/v1/admin/purchases/reconciliation":                              {"get": {"200": "TransferReconciliationListResponse"}},
+		"/v1/admin/purchases/reconciliation/{id}":                         {"post": {"200": "ReconciliationItemResult"}},
+		"/v1/admin/purchase-refunds/reconciliation":                       {"get": {"200": "TransferReconciliationListResponse"}},
+		"/v1/admin/purchase-refunds/reconciliation/{id}":                  {"post": {"200": "ReconciliationItemResult"}},
+		"/v1/admin/reconciliation/preview":                                {"get": {"200": "ReconciliationPreview"}},
+		"/v1/admin/reconciliation/runs":                                   {"get": {"200": "ReconciliationRunsResponse"}, "post": {"201": "SavedReconciliationRun"}},
+		"/v1/admin/reconciliation/alerts":                                 {"get": {"200": "ReconciliationAlertsResponse"}},
+		"/v1/admin/reconciliation/alerts/policies":                        {"get": {"200": "ReconciliationAlertPoliciesResponse"}},
+		"/v1/admin/reconciliation/alerts/{id}/acknowledge":                {"post": {"200": "ReconciliationAlert"}},
+		"/v1/admin/reconciliation/reports/daily":                          {"get": {"200": "ReconciliationDailyReport"}},
+		"/v1/admin/reconciliation/reports/compare":                        {"get": {"200": "ReconciliationRunComparison"}},
+		"/v1/admin/reconciliation/schedule/runs":                          {"get": {"200": "ReconciliationScheduleRunsResponse"}},
+		"/v1/admin/reconciliation/notifications/recipients":               {"get": {"200": "NotificationRecipientsResponse"}, "post": {"201": "NotificationRecipient"}},
+		"/v1/admin/reconciliation/notifications/deliveries":               {"get": {"200": "NotificationDeliveriesResponse"}},
+		"/v1/admin/reconciliation/notifications/deliveries/stats":         {"get": {"200": "NotificationDeliveryStats"}},
+		"/v1/admin/reconciliation/notifications/deliveries/{id}/attempts": {"get": {"200": "NotificationAttemptsResponse"}},
+		"/v1/admin/kyc/cases/{id}/review":                                 {"post": {"200": "KYCCaseResponse"}},
+		"/v1/admin/kyc/cases/{id}/approve":                                {"post": {"200": "KYCCaseResponse"}},
+	}
+	for path, methods := range expected {
+		for method, statuses := range methods {
+			for status, schema := range statuses {
+				operation, ok := document.Paths[path][method]
+				if !ok {
+					t.Errorf("missing %s %s", method, path)
+					continue
+				}
+				content, ok := operation.Responses[status].Content["application/json"]
+				if !ok {
+					t.Errorf("%s %s %s missing JSON content", method, path, status)
+					continue
+				}
+				if got, want := content.Schema.Ref, "#/components/schemas/"+schema; got != want {
+					t.Errorf("%s %s %s schema = %q, want %q", method, path, status, got, want)
+				}
+			}
+		}
+	}
+	preview := document.Paths["/v1/admin/reconciliation/preview"]["get"].Responses["200"].Content
+	daily := document.Paths["/v1/admin/reconciliation/reports/daily"]["get"].Responses["200"].Content
+	if _, ok := preview["text/csv"]; !ok {
+		t.Error("reconciliation preview must document its CSV representation")
+	}
+	if _, ok := daily["text/csv"]; !ok {
+		t.Error("daily reconciliation report must document its CSV representation")
+	}
+	if document.Paths["/v1/admin/reconciliation/runs"]["post"].RequestBody != nil {
+		t.Error("reconciliation run creation does not consume a request body")
+	}
+	for _, path := range []string{"/v1/admin/reconciliation/notifications/recipients/{id}/disable", "/v1/admin/reconciliation/notifications/recipients/{id}/enable"} {
+		if _, ok := document.Paths[path]["post"].Responses["204"]; !ok {
+			t.Errorf("%s must document the actual 204 no-content response", path)
+		}
+	}
+	if _, ok := document.Paths["/v1/admin/reconciliation/notifications/deliveries/{id}/retry"]["post"].Responses["202"]; !ok {
+		t.Error("delivery retry must document its 202 accepted response")
+	}
+}

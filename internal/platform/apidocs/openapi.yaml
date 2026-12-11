@@ -317,7 +317,7 @@ paths:
       summary: List merchant applications
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
       responses:
-        '200': {description: Merchant application list}
+        '200': {description: Merchant application list, content: {application/json: {schema: {$ref: '#/components/schemas/MerchantApplicationsResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -341,7 +341,7 @@ paths:
                 decision: {type: string, enum: [approved, rejected]}
                 reason: {type: string, enum: [business_verified, not_verified, duplicate_application, other]}
       responses:
-        '200': {description: Application reviewed}
+        '200': {description: Application reviewed, content: {application/json: {schema: {$ref: '#/components/schemas/MerchantApplicationReviewResponse'}}}}
         '404': {description: Pending application not found}
         '401':
           description: Authentication required or session invalid
@@ -867,7 +867,7 @@ paths:
       tags: [Wallets]
       summary: Read posted wallet balances
       responses:
-        '200': {description: Exact balances by currency}
+        '200': {description: Exact balances by currency, content: {application/json: {schema: {$ref: '#/components/schemas/WalletBalancesResponse'}}}}
         '503': {description: Balance provider unavailable}
         '401':
           description: Authentication required or session invalid
@@ -889,7 +889,7 @@ paths:
       responses:
         '200': {description: Blnk posted balance plus APPLIED wallet-filtered Blnk movements when
     configured; otherwise explicitly sourced application posting history. Internal
-    Blnk IDs are omitted.}
+    Blnk IDs are omitted., content: {application/json: {schema: {$ref: '#/components/schemas/WalletStatementResponse'}}, text/csv: {schema: {type: string, format: binary, description: CSV export with spreadsheet formula injection protection}}}}
         '403': {description: Wallet not owned}
         '401':
           description: Authentication required or session invalid
@@ -984,7 +984,7 @@ paths:
       summary: List wallets
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
       responses:
-        '200': {description: Wallet list}
+        '200': {description: Wallet list, content: {application/json: {schema: {$ref: '#/components/schemas/AdminWalletListResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1005,7 +1005,7 @@ paths:
         - {$ref: "#/components/parameters/StatementFormat"}
       responses:
         '200': {description: Authoritative Blnk posted balance plus Blnk-filtered APPLIED movements
-    or explicitly sourced application history. Internal Blnk IDs are omitted.}
+    or explicitly sourced application history. Internal Blnk IDs are omitted., content: {application/json: {schema: {$ref: '#/components/schemas/WalletStatementResponse'}}, text/csv: {schema: {type: string, format: binary, description: CSV export with spreadsheet formula injection protection}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1019,7 +1019,7 @@ paths:
       summary: List customers
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
       responses:
-        '200': {description: Customer page}
+        '200': {description: Customer page, content: {application/json: {schema: {$ref: '#/components/schemas/AdminCustomerListResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1033,7 +1033,7 @@ paths:
       summary: Read customer
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses:
-        '200': {description: Customer details}
+        '200': {description: Customer details, content: {application/json: {schema: {$ref: '#/components/schemas/AdminCustomerDetailResponse'}}}}
         '404': {description: Not found}
         '401':
           description: Authentication required or session invalid
@@ -1048,7 +1048,7 @@ paths:
       summary: List staff
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
       responses:
-        '200': {description: Staff page}
+        '200': {description: Staff page, content: {application/json: {schema: {$ref: '#/components/schemas/AdminStaffListResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1062,7 +1062,7 @@ paths:
       summary: List pending staff invitations
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
       responses:
-        '200': {description: Invitation list}
+        '200': {description: Invitation list, content: {application/json: {schema: {$ref: '#/components/schemas/AdminStaffInvitationListResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1084,7 +1084,7 @@ paths:
                 email: {type: string, format: email}
                 role: {type: string, enum: [merchant, agent, operations, admin]}
       responses:
-        '201': {description: Invitation created; one-time token returned}
+        '201': {description: Invitation created; one-time token returned, content: {application/json: {schema: {$ref: '#/components/schemas/AdminStaffInvitationCreatedResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1122,7 +1122,7 @@ paths:
                 role: {type: string, enum: [merchant, agent, operations, admin]}
                 reason: {type: string, enum: [role_change, access_review, staff_onboarding, staff_offboarding, security_incident]}
       responses:
-        '200': {description: Role changed}
+        '200': {description: Role changed, content: {application/json: {schema: {$ref: '#/components/schemas/AdminStaffRoleChangedResponse'}}}}
         '409': {description: Conflict}
         '401':
           description: Authentication required or session invalid
@@ -1147,7 +1147,7 @@ paths:
                 status: {type: string, enum: [active, suspended]}
                 reason: {type: string}
       responses:
-        '200': {description: Status changed}
+        '200': {description: Status changed, content: {application/json: {schema: {$ref: '#/components/schemas/AdminStaffStatusChangedResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1173,7 +1173,7 @@ paths:
                 phone: {type: string, pattern: "^[0-9]{9}$", description: Yemen mobile number used for authentication and mandatory OTP enrollment}
                 password: {type: string, minLength: 12, maxLength: 128, format: password}
       responses:
-        '201': {description: Staff account created}
+        '201': {description: Staff account created, content: {application/json: {schema: {$ref: '#/components/schemas/AdminStaffAcceptedResponse'}}}}
         '410': {description: Invitation expired or revoked}
         '400':
           description: Invalid request body or required fields
@@ -1186,7 +1186,7 @@ paths:
       tags: [Administration]
       summary: List roles
       responses:
-        '200': {description: Role catalog}
+        '200': {description: Role catalog, content: {application/json: {schema: {$ref: '#/components/schemas/AdminRolesResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1210,7 +1210,7 @@ paths:
                 permissions: {type: array, items: {type: string}}
                 reason: {type: string}
       responses:
-        '200': {description: Permissions updated}
+        '200': {description: Permissions updated, content: {application/json: {schema: {$ref: '#/components/schemas/AdminRolePermissionChangedResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1223,7 +1223,7 @@ paths:
       tags: [Administration]
       summary: List permissions
       responses:
-        '200': {description: Permission catalog}
+        '200': {description: Permission catalog, content: {application/json: {schema: {$ref: '#/components/schemas/AdminPermissionsResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1237,7 +1237,7 @@ paths:
       summary: List audit events
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
       responses:
-        '200': {description: Audit event page}
+        '200': {description: Audit event page, content: {application/json: {schema: {$ref: '#/components/schemas/AdminAuditEventsResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1804,7 +1804,7 @@ paths:
                 currency: {type: string, enum: [YER, SAR, USD]}
                 reason: {type: string}
       responses:
-        '201': {description: Funding entry recorded}
+        '201': {description: Funding entry recorded, content: {application/json: {schema: {$ref: '#/components/schemas/SyntheticFundingResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1818,7 +1818,7 @@ paths:
       summary: List transfers for operations
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
       responses:
-        '200': {description: Transfer page}
+        '200': {description: Transfer page, content: {application/json: {schema: {$ref: '#/components/schemas/AdminTransferListResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1832,7 +1832,7 @@ paths:
       summary: List transfer reconciliation records
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
       responses:
-        '200': {description: Reconciliation page}
+        '200': {description: Reconciliation page, content: {application/json: {schema: {$ref: '#/components/schemas/TransferReconciliationListResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1846,7 +1846,7 @@ paths:
       summary: Reconcile transfer
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses:
-        '200': {description: Reconciliation result}
+        '200': {description: Reconciliation result, content: {application/json: {schema: {$ref: '#/components/schemas/ReconciliationItemResult'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1860,7 +1860,7 @@ paths:
       summary: List pending merchant purchase reconciliation records
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
       responses:
-        '200': {description: Purchase reconciliation page}
+        '200': {description: Purchase reconciliation page, content: {application/json: {schema: {$ref: '#/components/schemas/TransferReconciliationListResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1874,7 +1874,7 @@ paths:
       summary: Reconcile a merchant purchase against the ledger
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses:
-        '200': {description: Purchase reconciliation result}
+        '200': {description: Purchase reconciliation result, content: {application/json: {schema: {$ref: '#/components/schemas/ReconciliationItemResult'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1888,7 +1888,7 @@ paths:
       summary: List pending merchant purchase refund reconciliation records
       parameters: [{$ref: "#/components/parameters/PageLimit"}]
       responses:
-        '200': {description: Purchase refund reconciliation page}
+        '200': {description: Purchase refund reconciliation page, content: {application/json: {schema: {$ref: '#/components/schemas/TransferReconciliationListResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1902,7 +1902,7 @@ paths:
       summary: Reconcile a merchant purchase refund against the ledger
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses:
-        '200': {description: Purchase refund reconciliation result}
+        '200': {description: Purchase refund reconciliation result, content: {application/json: {schema: {$ref: '#/components/schemas/ReconciliationItemResult'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1915,10 +1915,9 @@ paths:
       tags: [Reconciliation]
       summary: Preview reconciliation differences
       parameters:
-        - {in: query, name: from, schema: {type: string, format: date}}
-        - {in: query, name: to, schema: {type: string, format: date}}
+        - {in: query, name: format, schema: {type: string, enum: [json, csv], default: json}}
       responses:
-        '200': {description: Preview result}
+        '200': {description: Ledger-backed reconciliation preview in JSON or CSV, content: {application/json: {schema: {$ref: '#/components/schemas/ReconciliationPreview'}}, text/csv: {schema: {type: string, format: binary}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1930,9 +1929,8 @@ paths:
       operationId: getAdminReconciliationRuns
       tags: [Reconciliation]
       summary: List reconciliation runs
-      parameters: [{$ref: "#/components/parameters/PageLimit"}]
       responses:
-        '200': {description: Run page}
+        '200': {description: Retained reconciliation run snapshots, content: {application/json: {schema: {$ref: '#/components/schemas/ReconciliationRunsResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1943,17 +1941,8 @@ paths:
       operationId: postAdminReconciliationRuns
       tags: [Reconciliation]
       summary: Start reconciliation run
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                from: {type: string, format: date}
-                to: {type: string, format: date}
       responses:
-        '202': {description: Run accepted}
+        '201': {description: Reconciliation run snapshot created, content: {application/json: {schema: {$ref: '#/components/schemas/SavedReconciliationRun'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1965,9 +1954,11 @@ paths:
       operationId: getAdminReconciliationAlerts
       tags: [Reconciliation]
       summary: List reconciliation alerts
-      parameters: [{$ref: "#/components/parameters/PageLimit"}]
+      parameters:
+        - {in: query, name: severity, schema: {type: string, enum: [critical, high, medium]}}
+        - {in: query, name: state, schema: {type: string, enum: [open, acknowledged]}}
       responses:
-        '200': {description: Alert page}
+        '200': {description: Reconciliation alerts matching the requested filters, content: {application/json: {schema: {$ref: '#/components/schemas/ReconciliationAlertsResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1980,7 +1971,7 @@ paths:
       tags: [Reconciliation]
       summary: List alert policies
       responses:
-        '200': {description: Alert policies}
+        '200': {description: Alert policies, content: {application/json: {schema: {$ref: '#/components/schemas/ReconciliationAlertPoliciesResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -1994,7 +1985,7 @@ paths:
       summary: Acknowledge alert
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses:
-        '200': {description: Alert acknowledged}
+        '200': {description: Alert acknowledged, content: {application/json: {schema: {$ref: '#/components/schemas/ReconciliationAlert'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -2006,9 +1997,9 @@ paths:
       operationId: getAdminReconciliationReportsDaily
       tags: [Reconciliation]
       summary: Daily reconciliation report
-      parameters: [{in: query, name: date, schema: {type: string, format: date}}]
+      parameters: [{in: query, name: date, required: true, schema: {type: string, format: date}}, {in: query, name: format, schema: {type: string, enum: [json, csv], default: json}}]
       responses:
-        '200': {description: Daily report}
+        '200': {description: Daily report, content: {application/json: {schema: {$ref: '#/components/schemas/ReconciliationDailyReport'}}, text/csv: {schema: {type: string, format: binary}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -2021,10 +2012,10 @@ paths:
       tags: [Reconciliation]
       summary: Compare reconciliation reports
       parameters:
-        - {in: query, name: from, required: true, schema: {type: string, format: date}}
-        - {in: query, name: to, required: true, schema: {type: string, format: date}}
+        - {in: query, name: from_run_id, required: true, schema: {type: string}}
+        - {in: query, name: to_run_id, required: true, schema: {type: string}}
       responses:
-        '200': {description: Comparison report}
+        '200': {description: Comparison report, content: {application/json: {schema: {$ref: '#/components/schemas/ReconciliationRunComparison'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -2036,9 +2027,8 @@ paths:
       operationId: getAdminReconciliationScheduleRuns
       tags: [Reconciliation]
       summary: List scheduled runs
-      parameters: [{$ref: "#/components/parameters/PageLimit"}]
       responses:
-        '200': {description: Scheduled run history}
+        '200': {description: Scheduled reconciliation run history, content: {application/json: {schema: {$ref: '#/components/schemas/ReconciliationScheduleRunsResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -2051,7 +2041,7 @@ paths:
       tags: [Reconciliation]
       summary: List notification recipients
       responses:
-        '200': {description: Recipient list}
+        '200': {description: Recipient list, content: {application/json: {schema: {$ref: '#/components/schemas/NotificationRecipientsResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -2073,7 +2063,7 @@ paths:
                 channel: {type: string, enum: [email, whatsapp, webhook]}
                 destination: {type: string}
       responses:
-        '201': {description: Recipient added}
+        '201': {description: Recipient added, content: {application/json: {schema: {$ref: '#/components/schemas/NotificationRecipient'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -2087,7 +2077,7 @@ paths:
       summary: Disable notification recipient
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses:
-        '200': {description: Recipient disabled}
+        '204': {description: Recipient disabled; no response body}
         '401':
           description: Authentication required or session invalid
           content:
@@ -2101,7 +2091,7 @@ paths:
       summary: Enable notification recipient
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses:
-        '200': {description: Recipient enabled}
+        '204': {description: Recipient enabled; no response body}
         '401':
           description: Authentication required or session invalid
           content:
@@ -2113,9 +2103,11 @@ paths:
       operationId: getAdminReconciliationNotificationsDeliveries
       tags: [Reconciliation]
       summary: List notification deliveries
-      parameters: [{$ref: "#/components/parameters/PageLimit"}]
+      parameters:
+        - {in: query, name: status, schema: {type: string, enum: [pending, processing, sent, failed, dead_letter]}}
+        - {in: query, name: channel, schema: {type: string, enum: [whatsapp, email, webhook]}}
       responses:
-        '200': {description: Delivery page}
+        '200': {description: Notification delivery records matching the requested filters, content: {application/json: {schema: {$ref: '#/components/schemas/NotificationDeliveriesResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -2128,7 +2120,7 @@ paths:
       tags: [Reconciliation]
       summary: Notification delivery statistics
       responses:
-        '200': {description: Delivery statistics}
+        '200': {description: Delivery statistics, content: {application/json: {schema: {$ref: '#/components/schemas/NotificationDeliveryStats'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -2142,7 +2134,7 @@ paths:
       summary: Read delivery attempts
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses:
-        '200': {description: Attempt list}
+        '200': {description: Attempt list, content: {application/json: {schema: {$ref: '#/components/schemas/NotificationAttemptsResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -2248,7 +2240,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/KYCReviewRequest' }
       responses:
-        '200': { description: Review recorded }
+        '200': { description: Review recorded , content: {application/json: {schema: {$ref: '#/components/schemas/KYCCaseResponse'}}}}
         '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
         '409': { description: Case state conflict }
         '401':
@@ -2265,7 +2257,7 @@ paths:
       parameters:
         - { in: path, name: id, required: true, schema: { type: string } }
       responses:
-        '200': { description: KYC case verified }
+        '200': { description: KYC case verified , content: {application/json: {schema: {$ref: '#/components/schemas/KYCCaseResponse'}}}}
         '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
         '409': { description: Case state conflict }
 
@@ -2862,6 +2854,441 @@ components:
       properties:
         payouts: {type: array, items: {$ref: '#/components/schemas/MerchantPayout'}}
         execution_enabled: {type: boolean, const: false}
+
+    AdminWallet:
+      type: object
+      required: [id, user_id, currency, status, provisioning_state, created_at, updated_at]
+      properties:
+        id: {type: string}
+        user_id: {type: string}
+        currency: {type: string, enum: [YER, SAR, USD]}
+        status: {type: string}
+        provisioning_state: {type: string}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    AdminWalletListResponse:
+      type: object
+      required: [wallets]
+      properties:
+        wallets: {type: array, items: {$ref: '#/components/schemas/AdminWallet'}}
+    AdminCustomer:
+      type: object
+      required: [id, email, role, status, account_number, created_at]
+      properties:
+        id: {type: string}
+        email: {type: string, format: email}
+        role: {type: string}
+        status: {type: string}
+        account_number: {type: string}
+        phone_e164: {type: string}
+        phone_verified_at: {type: string, format: date-time}
+        wallet_count: {type: integer, minimum: 0}
+        created_at: {type: string, format: date-time}
+    AdminCustomerListResponse:
+      type: object
+      required: [customers]
+      properties:
+        customers: {type: array, items: {$ref: '#/components/schemas/AdminCustomer'}}
+    AdminCustomerDetailResponse:
+      allOf:
+        - {$ref: '#/components/schemas/AdminCustomer'}
+        - type: object
+          required: [wallets]
+          properties:
+            wallets: {type: array, items: {$ref: '#/components/schemas/AdminWallet'}}
+    AdminStaff:
+      type: object
+      required: [id, email, role, status, created_at]
+      properties:
+        id: {type: string}
+        email: {type: string, format: email}
+        role: {type: string, enum: [merchant, agent, operations, admin]}
+        status: {type: string}
+        created_at: {type: string, format: date-time}
+    AdminStaffListResponse:
+      type: object
+      required: [staff]
+      properties:
+        staff: {type: array, items: {$ref: '#/components/schemas/AdminStaff'}}
+    AdminStaffInvitation:
+      type: object
+      required: [id, email, role, expires_at, created_at]
+      properties:
+        id: {type: string}
+        email: {type: string, format: email}
+        role: {type: string, enum: [merchant, agent, operations, admin]}
+        expires_at: {type: string, format: date-time}
+        created_at: {type: string, format: date-time}
+    AdminStaffInvitationListResponse:
+      type: object
+      required: [invitations]
+      properties:
+        invitations: {type: array, items: {$ref: '#/components/schemas/AdminStaffInvitation'}}
+    AdminStaffInvitationCreatedResponse:
+      type: object
+      required: [invitation_id, email, role, token, expires_at]
+      properties:
+        invitation_id: {type: string}
+        email: {type: string, format: email}
+        role: {type: string}
+        token: {type: string, writeOnly: true, description: One-time invitation token; store securely and do not log.}
+        expires_at: {type: string, format: date-time}
+    AdminStaffInvitationRevokedResponse:
+      type: object
+      required: [invitation_id, revoked]
+      properties:
+        invitation_id: {type: string}
+        revoked: {type: boolean}
+    AdminStaffRoleChangedResponse:
+      type: object
+      required: [staff_id, role, changed]
+      properties:
+        staff_id: {type: string}
+        role: {type: string}
+        changed: {type: boolean}
+    AdminStaffStatusChangedResponse:
+      type: object
+      required: [staff_id, status, changed, sessions_revoked]
+      properties:
+        staff_id: {type: string}
+        status: {type: string}
+        changed: {type: boolean}
+        sessions_revoked: {type: boolean}
+    AdminStaffAcceptedResponse:
+      type: object
+      required: [staff_id, status]
+      properties:
+        staff_id: {type: string}
+        status: {type: string, const: pending_verification}
+    AdminRolesResponse:
+      type: object
+      required: [roles]
+      properties:
+        roles:
+          type: array
+          items:
+            type: object
+            required: [key, description, permission_keys]
+            properties:
+              key: {type: string}
+              description: {type: string}
+              permission_keys: {type: array, items: {type: string}}
+    AdminPermissionsResponse:
+      type: object
+      required: [permissions]
+      properties:
+        permissions:
+          type: array
+          items:
+            type: object
+            required: [key, resource, action, description]
+            properties:
+              key: {type: string}
+              resource: {type: string}
+              action: {type: string}
+              description: {type: string}
+    AdminRolePermissionChangedResponse:
+      type: object
+      required: [role, permission_key, granted, changed]
+      properties:
+        role: {type: string}
+        permission_key: {type: string}
+        granted: {type: boolean}
+        changed: {type: boolean}
+    AdminAuditEvent:
+      type: object
+      required: [id, actor_user_id, actor_email, action, target_type, target_id, correlation_id, occurred_at]
+      properties:
+        id: {type: integer, format: int64}
+        actor_user_id: {type: string}
+        actor_email: {type: string}
+        action: {type: string}
+        target_type: {type: string}
+        target_id: {type: string}
+        correlation_id: {type: string}
+        occurred_at: {type: string, format: date-time}
+        details: {type: object, additionalProperties: true}
+    AdminAuditEventsResponse:
+      type: object
+      required: [events]
+      properties:
+        events: {type: array, items: {$ref: '#/components/schemas/AdminAuditEvent'}}
+    MerchantApplicationsResponse:
+      type: object
+      required: [applications]
+      properties:
+        applications: {type: array, items: {$ref: '#/components/schemas/MerchantApplication'}}
+    MerchantApplicationReviewResponse:
+      type: object
+      required: [application_id, decision, changed]
+      properties:
+        application_id: {type: string}
+        decision: {type: string, enum: [approved, rejected]}
+        changed: {type: boolean}
+    AdminTransfer:
+      type: object
+      required: [id, actor_id, reference, source_wallet_id, destination_wallet_id, amount, amount_precision, currency, description, status, created_at]
+      properties:
+        id: {type: string}
+        actor_id: {type: string}
+        reference: {type: string}
+        source_wallet_id: {type: string}
+        destination_wallet_id: {type: string}
+        amount: {type: string, pattern: '^[0-9]+$'}
+        amount_precision: {type: integer}
+        currency: {type: string, enum: [YER, SAR, USD]}
+        description: {type: string}
+        status: {type: string}
+        created_at: {type: string, format: date-time}
+    AdminTransferListResponse:
+      type: object
+      required: [transfers]
+      properties:
+        transfers: {type: array, items: {$ref: '#/components/schemas/AdminTransfer'}}
+    SyntheticFundingResponse:
+      type: object
+      required: [funding]
+      properties:
+        funding:
+          type: object
+          required: [id, wallet_id, currency, amount, status, blnk_transaction_id]
+          properties:
+            id: {type: string}
+            wallet_id: {type: string}
+            currency: {type: string, enum: [YER, SAR, USD]}
+            amount: {type: string, pattern: '^[0-9]+$'}
+            status: {type: string, enum: [initiating, pending, applied, rejected, unknown]}
+            blnk_transaction_id: {type: string}
+    StatementBalance:
+      type: object
+      required: [precise_amount, precision, currency]
+      properties:
+        precise_amount: {type: string, pattern: '^-?[0-9]+$'}
+        precision: {type: integer, minimum: 0}
+        currency: {type: string, enum: [YER, SAR, USD]}
+    StatementEntry:
+      type: object
+      required: [id, direction, precise_amount, precision, currency, description, status, created_at]
+      properties:
+        id: {type: string}
+        direction: {type: string}
+        precise_amount: {type: string, pattern: '^-?[0-9]+$'}
+        gross_amount: {type: string}
+        fee_amount: {type: string}
+        precision: {type: integer}
+        currency: {type: string, enum: [YER, SAR, USD]}
+        description: {type: string}
+        counterparty_display_name: {type: string}
+        counterparty_account_number_masked: {type: string}
+        status: {type: string}
+        created_at: {type: string, format: date-time}
+    WalletStatementResponse:
+      type: object
+      required: [wallet_id, currency, balance, entries, limit, offset, entries_source]
+      properties:
+        wallet_id: {type: string}
+        currency: {type: string, enum: [YER, SAR, USD]}
+        balance: {$ref: '#/components/schemas/StatementBalance'}
+        entries: {type: array, items: {$ref: '#/components/schemas/StatementEntry'}}
+        limit: {type: integer}
+        offset: {type: integer}
+        entries_source: {type: string}
+        total_entries: {type: integer, format: int64}
+    WalletBalancesResponse:
+      type: object
+      required: [wallets, source]
+      properties:
+        wallets:
+          type: array
+          items:
+            type: object
+            required: [wallet_id, currency, balance]
+            properties:
+              wallet_id: {type: string}
+              currency: {type: string, enum: [YER, SAR, USD]}
+              balance: {$ref: '#/components/schemas/StatementBalance'}
+        source: {type: string, const: blnk_posted_balance}
+
+    ReconciliationFinding:
+      type: object
+      required: [reference, finding]
+      properties:
+        reference: {type: string}
+        finding: {type: string}
+        currency: {type: string, enum: [YER, SAR, USD]}
+        status: {type: string}
+    ReconciliationPreview:
+      type: object
+      required: [complete, application_record_count, ledger_record_count, findings, scope, completeness_note]
+      properties:
+        complete: {type: boolean}
+        application_record_count: {type: integer, minimum: 0}
+        ledger_record_count: {type: integer, minimum: 0}
+        findings: {type: array, items: {$ref: '#/components/schemas/ReconciliationFinding'}}
+        scope: {type: string}
+        completeness_note: {type: string}
+    SavedReconciliationRun:
+      type: object
+      required: [id, created_by, created_at, complete, application_record_count, ledger_record_count, scope, completeness_note, findings]
+      properties:
+        id: {type: string}
+        created_by: {type: string}
+        created_at: {type: string, format: date-time}
+        complete: {type: boolean}
+        application_record_count: {type: integer, minimum: 0}
+        ledger_record_count: {type: integer, minimum: 0}
+        scope: {type: string}
+        completeness_note: {type: string}
+        findings: {type: array, items: {$ref: '#/components/schemas/ReconciliationFinding'}}
+    ReconciliationRunsResponse:
+      type: array
+      items: {$ref: '#/components/schemas/SavedReconciliationRun'}
+    ReconciliationAlert:
+      type: object
+      required: [id, run_id, reference, finding, severity, state, delivery_status, created_at]
+      properties:
+        id: {type: string}
+        run_id: {type: string}
+        reference: {type: string}
+        finding: {type: string}
+        currency: {type: string, enum: [YER, SAR, USD]}
+        status: {type: string}
+        severity: {type: string, enum: [critical, high, medium]}
+        state: {type: string, enum: [open, acknowledged]}
+        delivery_status: {type: string}
+        created_at: {type: string, format: date-time}
+        acknowledged_by: {type: string}
+        acknowledged_at: {type: string, format: date-time}
+    ReconciliationAlertsResponse:
+      type: array
+      items: {$ref: '#/components/schemas/ReconciliationAlert'}
+    ReconciliationAlertPolicy:
+      type: object
+      required: [finding, severity, enabled, description]
+      properties:
+        finding: {type: string}
+        severity: {type: string, enum: [critical, high, medium]}
+        enabled: {type: boolean}
+        description: {type: string}
+    ReconciliationAlertPoliciesResponse:
+      type: array
+      items: {$ref: '#/components/schemas/ReconciliationAlertPolicy'}
+    ReconciliationDailyGroup:
+      type: object
+      required: [currency, finding, status, count]
+      properties:
+        currency: {type: string, enum: [YER, SAR, USD]}
+        finding: {type: string}
+        status: {type: string}
+        count: {type: integer, minimum: 0}
+    ReconciliationDailyReport:
+      type: object
+      required: [date, run_count, finding_count, complete, groups, note]
+      properties:
+        date: {type: string, format: date}
+        run_count: {type: integer, minimum: 0}
+        finding_count: {type: integer, minimum: 0}
+        complete: {type: boolean}
+        groups: {type: array, items: {$ref: '#/components/schemas/ReconciliationDailyGroup'}}
+        note: {type: string}
+    ReconciliationRunComparison:
+      type: object
+      required: [from_run_id, to_run_id, added_count, resolved_count, unchanged_count, added, resolved, note]
+      properties:
+        from_run_id: {type: string}
+        to_run_id: {type: string}
+        added_count: {type: integer, minimum: 0}
+        resolved_count: {type: integer, minimum: 0}
+        unchanged_count: {type: integer, minimum: 0}
+        added: {type: array, items: {$ref: '#/components/schemas/ReconciliationFinding'}}
+        resolved: {type: array, items: {$ref: '#/components/schemas/ReconciliationFinding'}}
+        note: {type: string}
+    ReconciliationScheduleRun:
+      type: object
+      required: [report_date, status, attempts, created_at, updated_at]
+      properties:
+        report_date: {type: string, format: date}
+        status: {type: string}
+        attempts: {type: integer, minimum: 0}
+        lease_until: {type: string, format: date-time}
+        run_id: {type: string}
+        last_error: {type: string}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    ReconciliationScheduleRunsResponse:
+      type: array
+      items: {$ref: '#/components/schemas/ReconciliationScheduleRun'}
+    NotificationRecipient:
+      type: object
+      required: [id, channel, address, minimum_severity, enabled, created_at]
+      properties:
+        id: {type: string}
+        channel: {type: string, enum: [whatsapp, email, webhook]}
+        address: {type: string}
+        minimum_severity: {type: string, enum: [critical, high, medium]}
+        enabled: {type: boolean}
+        created_at: {type: string, format: date-time}
+    NotificationRecipientsResponse:
+      type: array
+      items: {$ref: '#/components/schemas/NotificationRecipient'}
+    NotificationDelivery:
+      type: object
+      required: [id, alert_id, recipient_id, channel, status, attempts, created_at]
+      properties:
+        id: {type: string}
+        alert_id: {type: string}
+        recipient_id: {type: string}
+        channel: {type: string, enum: [whatsapp, email, webhook]}
+        status: {type: string}
+        attempts: {type: integer, minimum: 0}
+        next_attempt_at: {type: string, format: date-time}
+        last_error: {type: string}
+        created_at: {type: string, format: date-time}
+    NotificationDeliveriesResponse:
+      type: array
+      items: {$ref: '#/components/schemas/NotificationDelivery'}
+    NotificationAttempt:
+      type: object
+      required: [id, delivery_id, attempt_number, outcome, occurred_at]
+      properties:
+        id: {type: integer, format: int64}
+        delivery_id: {type: string}
+        attempt_number: {type: integer, minimum: 1}
+        outcome: {type: string}
+        provider_message_id: {type: string}
+        error_code: {type: string}
+        occurred_at: {type: string, format: date-time}
+    NotificationAttemptsResponse:
+      type: array
+      items: {$ref: '#/components/schemas/NotificationAttempt'}
+    NotificationDeliveryStats:
+      type: object
+      required: [pending, processing, sent, failed, dead_letter, total]
+      properties:
+        pending: {type: integer, format: int64, minimum: 0}
+        processing: {type: integer, format: int64, minimum: 0}
+        sent: {type: integer, format: int64, minimum: 0}
+        failed: {type: integer, format: int64, minimum: 0}
+        dead_letter: {type: integer, format: int64, minimum: 0}
+        total: {type: integer, format: int64, minimum: 0}
+    TransferReconciliationItem:
+      type: object
+      required: [id, status, created_at]
+      properties:
+        id: {type: string}
+        status: {type: string}
+        created_at: {type: string, format: date-time}
+    TransferReconciliationListResponse:
+      type: object
+      required: [transfers]
+      properties:
+        transfers: {type: array, items: {$ref: '#/components/schemas/TransferReconciliationItem'}}
+    ReconciliationItemResult:
+      type: object
+      required: [id, status]
+      properties:
+        id: {type: string}
+        status: {type: string}
 
     MerchantBeneficiary:
       type: object
