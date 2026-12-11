@@ -353,3 +353,37 @@ func TestOpenAPIRateLimitedOperationsDocumentTyped429And503(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenAPIAdminOperationsDocumentTypedForbiddenResponses(t *testing.T) {
+	response := httptest.NewRecorder()
+	NewHandler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/openapi.yaml", nil))
+	var document struct {
+		Paths map[string]map[string]struct {
+			Responses map[string]struct {
+				Content map[string]struct {
+					Schema struct {
+						Ref string `yaml:"$ref"`
+					} `yaml:"schema"`
+				} `yaml:"content"`
+			} `yaml:"responses"`
+		} `yaml:"paths"`
+	}
+	if err := yaml.Unmarshal(response.Body.Bytes(), &document); err != nil {
+		t.Fatal(err)
+	}
+	for path, operations := range document.Paths {
+		if !strings.HasPrefix(path, "/v1/admin/") {
+			continue
+		}
+		for method, operation := range operations {
+			forbidden, ok := operation.Responses["403"]
+			if !ok {
+				t.Errorf("%s %s must document permission-denied 403", method, path)
+				continue
+			}
+			if got := forbidden.Content["application/json"].Schema.Ref; got != "#/components/schemas/APIError" {
+				t.Errorf("%s %s 403 schema = %q, want APIError", method, path, got)
+			}
+		}
+	}
+}

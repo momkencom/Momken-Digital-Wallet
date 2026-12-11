@@ -323,6 +323,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/merchant-applications/{id}/review:
     post:
       operationId: postAdminMerchantApplicationsByIdReview
@@ -347,6 +348,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/individual/register:
     post:
       operationId: postIndividualRegister
@@ -967,6 +969,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/wallets/{id}/statement:
     get:
       operationId: getAdminWalletsByIdStatement
@@ -987,6 +990,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/customers:
     get:
       operationId: getAdminCustomers
@@ -1000,6 +1004,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/customers/{id}:
     get:
       operationId: getAdminCustomersById
@@ -1014,6 +1019,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/staff:
     get:
       operationId: getAdminStaff
@@ -1027,6 +1033,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/staff/invitations:
     get:
       operationId: getAdminStaffInvitations
@@ -1040,6 +1047,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
     post:
       operationId: postAdminStaffInvitations
       tags: [Administration]
@@ -1061,6 +1069,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/staff/invitations/{id}/revoke:
     post:
       operationId: postAdminStaffInvitationsByIdRevoke
@@ -1074,6 +1083,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/staff/{id}/role:
     patch:
       operationId: patchAdminStaffByIdRole
@@ -1098,6 +1108,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/staff/{id}/status:
     patch:
       operationId: patchAdminStaffByIdStatus
@@ -1121,6 +1132,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/auth/accept-invitation:
     post:
       operationId: postAuthAcceptInvitation
@@ -1159,6 +1171,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/roles/{role}/permissions:
     post:
       operationId: postAdminRolesByRolePermissions
@@ -1182,6 +1195,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/permissions:
     get:
       operationId: getAdminPermissions
@@ -1194,6 +1208,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/audit-events:
     get:
       operationId: getAdminAuditEvents
@@ -1207,6 +1222,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/currency-policies:
     get:
       operationId: getAdminCurrencyPolicies
@@ -1219,6 +1235,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
     post:
       operationId: postAdminCurrencyPolicies
       tags: [Administration]
@@ -1240,6 +1257,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/currency-policies/{currency}/{version}/approve:
     post:
       operationId: postAdminCurrencyPoliciesByCurrencyByVersionApprove
@@ -1255,6 +1273,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/merchant-fee-policies:
     get:
       operationId: getAdminMerchantFeePolicies
@@ -1270,6 +1289,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
     post:
       operationId: postAdminMerchantFeePolicies
       tags: [Merchant Fees]
@@ -1299,6 +1319,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/merchant-fee-policies/{currency}/{version}/approve:
     post:
       operationId: postAdminMerchantFeePoliciesByCurrencyByVersionApprove
@@ -1315,6 +1336,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/transaction-limit-policies:
     get:
       operationId: getAdminTransactionLimitPolicies
@@ -1332,6 +1354,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
     post:
       operationId: postAdminTransactionLimitPolicies
       tags: [Transaction Limits]
@@ -1362,6 +1385,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/transaction-limit-policies/{currency}/{actor_role}/{operation_type}/{version}/approve:
     post:
       operationId: postAdminTransactionLimitPoliciesByCurrencyByActorRoleByOperationTypeByVersionApprove
@@ -1380,6 +1404,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/merchant-settlements:
     get:
       operationId: getAdminMerchantSettlements
@@ -1399,6 +1424,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
     post:
       operationId: postAdminMerchantSettlements
       tags: [Merchant Settlements]
@@ -1426,6 +1452,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/merchant-settlements/{id}:
     get:
       operationId: getAdminMerchantSettlementsById
@@ -1441,6 +1468,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/merchant-settlements/{id}/approve:
     post:
       operationId: postAdminMerchantSettlementsByIdApprove
@@ -1450,7 +1478,7 @@ paths:
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses:
         '200': {description: Settlement batch approved}
-        '403': {description: Maker-checker violation}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
         '409': {description: Batch is not a draft}
         '401':
           description: Authentication required or session invalid
@@ -1472,6 +1500,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/merchant-settlements/{id}/reconcile:
     post:
       operationId: postAdminMerchantSettlementsByIdReconcile
@@ -1485,7 +1514,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/MerchantSettlementReconciliationResult"}
-        "403": {description: Reconciliation permission required}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
         "409": {description: Batch must be approved before reconciliation}
         "503": {description: Blnk ledger reconciliation is not configured or available}
         '401':
@@ -1513,6 +1542,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/merchant-settlements/{id}/reconciliations/{runID}:
     get:
       operationId: getAdminMerchantSettlementsByIdReconciliationsByRunID
@@ -1534,6 +1564,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/merchant-beneficiaries:
     get:
       operationId: getAdminMerchantBeneficiaries
@@ -1552,6 +1583,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
     post:
       operationId: postAdminMerchantBeneficiaries
       tags: [Merchant Beneficiaries]
@@ -1578,6 +1610,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/merchant-beneficiaries/{id}:
     get:
       operationId: getAdminMerchantBeneficiariesById
@@ -1593,6 +1626,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/merchant-beneficiaries/{id}/events:
     get:
       operationId: getAdminMerchantBeneficiariesByIdEvents
@@ -1610,6 +1644,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/merchant-beneficiaries/{id}/verify:
     post:
       operationId: postAdminMerchantBeneficiariesByIdVerify
@@ -1630,7 +1665,7 @@ paths:
                 verification_reference: {type: string, minLength: 1, maxLength: 160, description: Opaque evidence or provider case reference; not bank account details}
       responses:
         '200': {description: Beneficiary verified}
-        '403': {description: Maker-checker violation}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
         '409': {description: Beneficiary is not pending}
         '401':
           description: Authentication required or session invalid
@@ -1652,6 +1687,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/merchant-payouts:
     get:
       operationId: getAdminMerchantPayouts
@@ -1669,6 +1705,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
     post:
       operationId: postAdminMerchantPayouts
       tags: [Merchant Payouts]
@@ -1694,6 +1731,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/merchant-payouts/{id}:
     get:
       operationId: getAdminMerchantPayoutsById
@@ -1709,6 +1747,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/merchant-payouts/{id}/approve:
     post:
       operationId: postAdminMerchantPayoutsByIdApprove
@@ -1718,7 +1757,7 @@ paths:
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses:
         '200': {description: Payout request queued; execution_enabled=false}
-        '403': {description: Maker-checker violation}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
         '409': {description: Request is not pending approval}
         '401':
           description: Authentication required or session invalid
@@ -1750,6 +1789,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/transfers:
     get:
       operationId: getAdminTransfers
@@ -1763,6 +1803,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/transfers/reconciliation:
     get:
       operationId: getAdminTransfersReconciliation
@@ -1776,6 +1817,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/transfers/reconciliation/{id}:
     post:
       operationId: postAdminTransfersReconciliationById
@@ -1789,6 +1831,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/purchases/reconciliation:
     get:
       operationId: getAdminPurchasesReconciliation
@@ -1802,6 +1845,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/purchases/reconciliation/{id}:
     post:
       operationId: postAdminPurchasesReconciliationById
@@ -1815,6 +1859,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/purchase-refunds/reconciliation:
     get:
       operationId: getAdminPurchaseRefundsReconciliation
@@ -1828,6 +1873,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/purchase-refunds/reconciliation/{id}:
     post:
       operationId: postAdminPurchaseRefundsReconciliationById
@@ -1841,6 +1887,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/reconciliation/preview:
     get:
       operationId: getAdminReconciliationPreview
@@ -1856,6 +1903,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/reconciliation/runs:
     get:
       operationId: getAdminReconciliationRuns
@@ -1869,6 +1917,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
     post:
       operationId: postAdminReconciliationRuns
       tags: [Reconciliation]
@@ -1889,6 +1938,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/reconciliation/alerts:
     get:
       operationId: getAdminReconciliationAlerts
@@ -1902,6 +1952,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/reconciliation/alerts/policies:
     get:
       operationId: getAdminReconciliationAlertsPolicies
@@ -1914,6 +1965,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/reconciliation/alerts/{id}/acknowledge:
     post:
       operationId: postAdminReconciliationAlertsByIdAcknowledge
@@ -1927,6 +1979,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/reconciliation/reports/daily:
     get:
       operationId: getAdminReconciliationReportsDaily
@@ -1940,6 +1993,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/reconciliation/reports/compare:
     get:
       operationId: getAdminReconciliationReportsCompare
@@ -1955,6 +2009,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/reconciliation/schedule/runs:
     get:
       operationId: getAdminReconciliationScheduleRuns
@@ -1968,6 +2023,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/reconciliation/notifications/recipients:
     get:
       operationId: getAdminReconciliationNotificationsRecipients
@@ -1980,6 +2036,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
     post:
       operationId: postAdminReconciliationNotificationsRecipients
       tags: [Reconciliation]
@@ -2001,6 +2058,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/reconciliation/notifications/recipients/{id}/disable:
     post:
       operationId: postAdminReconciliationNotificationsRecipientsByIdDisable
@@ -2014,6 +2072,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/reconciliation/notifications/recipients/{id}/enable:
     post:
       operationId: postAdminReconciliationNotificationsRecipientsByIdEnable
@@ -2027,6 +2086,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/reconciliation/notifications/deliveries:
     get:
       operationId: getAdminReconciliationNotificationsDeliveries
@@ -2040,6 +2100,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/reconciliation/notifications/deliveries/stats:
     get:
       operationId: getAdminReconciliationNotificationsDeliveriesStats
@@ -2052,6 +2113,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/reconciliation/notifications/deliveries/{id}/attempts:
     get:
       operationId: getAdminReconciliationNotificationsDeliveriesByIdAttempts
@@ -2065,6 +2127,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/reconciliation/notifications/deliveries/{id}/retry:
     post:
       operationId: postAdminReconciliationNotificationsDeliveriesByIdRetry
@@ -2078,6 +2141,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/kyc/cases:
     post:
       operationId: postKycCases
@@ -2126,7 +2190,7 @@ paths:
         - { in: query, name: offset, schema: { type: integer, minimum: 0, maximum: 10000, default: 0 } }
       responses:
         '200': { description: KYC case queue }
-        '403': { description: Permission denied }
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -2148,6 +2212,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
   /v1/admin/kyc/cases/{id}/review:
     post:
       operationId: postAdminKycCasesByIdReview
@@ -2163,7 +2228,7 @@ paths:
             schema: { $ref: '#/components/schemas/KYCReviewRequest' }
       responses:
         '200': { description: Review recorded }
-        '403': { description: Permission denied }
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
         '409': { description: Case state conflict }
         '401':
           description: Authentication required or session invalid
@@ -2180,7 +2245,7 @@ paths:
         - { in: path, name: id, required: true, schema: { type: string } }
       responses:
         '200': { description: KYC case verified }
-        '403': { description: Checker must differ from reviewer }
+        '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
         '409': { description: Case state conflict }
 
         '401':
