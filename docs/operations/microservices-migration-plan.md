@@ -94,3 +94,11 @@ Exit criteria: no legacy code accesses extracted tables, no shared-schema writes
 - No live-money activation or real payment rails.
 - No automatic deletion of legacy tables or old service code.
 - No Blnk ledger replacement or second balance engine.
+
+
+## Phase 1 implementation progress
+
+- Added `internal/architecture/boundaries_test.go` with static checks that platform infrastructure does not import domain packages and internal packages do not import the `cmd` composition root.
+- Added `docs/architecture/boundary-tests.md` documenting the guard and its current scope.
+- Verification status: the focused Go test has not been executed in this GitHub-only step. Treat the guard as implemented but unverified until `go test ./internal/architecture` runs in a Go 1.25.3 environment.
+- Domain-to-domain import inventory, SQL/table ownership inventory, and the broader Phase 1 controls remain open. No runtime behavior or database schema was changed.
