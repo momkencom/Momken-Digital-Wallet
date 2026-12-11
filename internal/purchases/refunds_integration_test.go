@@ -330,7 +330,7 @@ func TestPostgresRefundReservationsSerializeAndNeverExceedPurchaseAmount(t *test
 	}
 	var count int
 	var total string
-	if err := pool.QueryRow(ctx, "SELECT count(*),sum(precise_amount)::text FROM wallet_purchase_refunds").Scan(&count, &total); err != nil {
+	if err := pool.QueryRow(ctx, "SELECT count(*),sum(precise_amount)::text FROM wallet_purchase_refunds WHERE purchase_id='purchase-fee-1'").Scan(&count, &total); err != nil {
 		t.Fatal(err)
 	}
 	if count != 2 || total != "10000" {
