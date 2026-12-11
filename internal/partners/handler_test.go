@@ -39,7 +39,9 @@ func (s *testPartnerStore) Create(_ context.Context, user, org, kind, contact st
 	s.app = Application{ID: "p1", UserID: user, OrganizationName: org, PartnerType: kind, ContactName: contact, Status: "pending"}
 	return s.app, nil
 }
-func (s *testPartnerStore) Get(context.Context, string) (Application, error) { return s.app, nil }
+func (s *testPartnerStore) Get(context.Context, string) (Application, error) {
+	return s.app, nil
+}
 func TestPartnerRegisterCreatesPendingApplication(t *testing.T) {
 	as := &testAuthStore{}
 	svc := auth.NewService(as, nil)
@@ -77,5 +79,29 @@ func TestPartnerAuthenticationErrorsUseJSONContentType(t *testing.T) {
 		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || body["error"] == "" {
 			t.Errorf("%s %s: invalid APIError body %q", route.method, route.path, response.Body.String())
 		}
+	}
+}
+
+func TestPartnerApplicationReadReturnsOnlyAuthenticatedOwnersApplication(t *testing.T) {
+	as := &testAuthStore{}
+	svc := auth.NewService(as, nil)
+	login, err := svc.Register(context.Background(), "partner-read@example.test", "a-long-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &testPartnerStore{app: Application{ID: "partner-app-1", UserID: login.User.ID, OrganizationName: "Regional Network", PartnerType: "distribution", ContactName: "Partner Contact", Status: "pending"}}
+	h := NewHandler(svc, store)
+	request := httptest.NewRequest(http.MethodGet, "/v1/partner/application", nil)
+	request.Header.Set("Authorization", "Bearer "+login.Token)
+	response := httptest.NewRecorder()
+	h.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"id":"partner-app-1"`) {
+		t.Fatalf("owner should read own partner application: %d %s", response.Code, response.Body.String())
+	}
+	store.app.UserID = "another-customer"
+	response = httptest.NewRecorder()
+	h.ServeHTTP(response, request)
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("partner application belonging to another user must not be returned: %d %s", response.Code, response.Body.String())
 	}
 }

@@ -149,6 +149,10 @@ func (h *MerchantHandler) application(w http.ResponseWriter, r *http.Request) {
 		writeWalletJSON(w, 500, map[string]string{"error": "merchant application could not be loaded"})
 		return
 	}
+	if a.UserID != u.ID {
+		writeWalletJSON(w, 404, map[string]string{"error": "merchant application not found"})
+		return
+	}
 	writeWalletJSON(w, 200, map[string]any{"application": a})
 }
 func (h *MerchantHandler) requireMerchant(w http.ResponseWriter, r *http.Request) (auth.User, bool) {

@@ -22,10 +22,7 @@ func (s *merchantStoreFake) ApplyMerchant(_ context.Context, userID, name string
 	s.application = MerchantApplication{ID: "app_1", UserID: userID, BusinessName: name, Status: "pending"}
 	return s.application, nil
 }
-func (s *merchantStoreFake) GetMerchantApplication(_ context.Context, userID string) (MerchantApplication, error) {
-	if s.application.UserID != userID {
-		return MerchantApplication{}, ErrMerchantApplicationNotFound
-	}
+func (s *merchantStoreFake) GetMerchantApplication(context.Context, string) (MerchantApplication, error) {
 	return s.application, nil
 }
 func (s *merchantStoreFake) ListMerchantApplications(context.Context, int) ([]MerchantApplication, error) {
@@ -171,5 +168,38 @@ func TestMerchantApplicationLimitParser(t *testing.T) {
 		if _, err := strconvAtoi(raw); err == nil {
 			t.Fatalf("accepted invalid limit %q", raw)
 		}
+	}
+}
+
+func TestMerchantApplicationReadAndPointListReturnOwnerScopedSuccessResponses(t *testing.T) {
+	service, token := adminWalletAuth(t, "merchant")
+	user, err := service.Authenticate(context.Background(), token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &merchantStoreFake{
+		application: MerchantApplication{ID: "merchant-app-1", UserID: user.ID, BusinessName: "Market One", Status: "approved"},
+		points:      []MerchantPoint{{ID: "point-1", Number: "123456", Name: "Main Counter", Status: "active"}},
+	}
+	h := NewMerchantHandler(service, store)
+	for _, tc := range []struct{ path, key, expected string }{
+		{path: "/v1/merchant/application", key: "application", expected: `"business_name":"Market One"`},
+		{path: "/v1/merchant/points", key: "points", expected: `"point_number":"123456"`},
+	} {
+		request := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		request.Header.Set("Authorization", "Bearer "+token)
+		response := httptest.NewRecorder()
+		h.ServeHTTP(response, request)
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), tc.expected) {
+			t.Errorf("%s should return owner-scoped %s response: %d %s", tc.path, tc.key, response.Code, response.Body.String())
+		}
+	}
+	store.application.UserID = "another-merchant"
+	request := httptest.NewRequest(http.MethodGet, "/v1/merchant/application", nil)
+	request.Header.Set("Authorization", "Bearer "+token)
+	response := httptest.NewRecorder()
+	h.ServeHTTP(response, request)
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("application belonging to another user must not be returned: %d %s", response.Code, response.Body.String())
 	}
 }

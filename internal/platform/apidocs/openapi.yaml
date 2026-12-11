@@ -10,21 +10,21 @@ paths:
       security: []
       tags: [Administration]
       summary: Liveness probe
-      responses: {"200": {description: Process is alive}}
+      responses: {"200": {description: Process is alive, content: {application/json: {schema: {type: object, required: [status], properties: {status: {type: string, const: ok}}}}}}}
   /health/ready:
     get:
       operationId: getHealthReady
       security: []
       tags: [Administration]
       summary: Dependency readiness
-      responses: {"200": {description: Database and cache ready}, "503": {description: Dependency unavailable}}
+      responses: {"200": {description: Database and cache ready, content: {application/json: {schema: {$ref: '#/components/schemas/HealthReadyResponse'}}}}, "503": {description: Dependency unavailable}}
   /v1/paylinks:
     get:
       operationId: getPaylinks
       tags: [Paylinks]
       summary: List payment requests created by the authenticated customer
       responses:
-        "200": {description: Customer payment request list}
+        "200": {description: Customer payment request list, content: {application/json: {schema: {$ref: '#/components/schemas/PaylinkListResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -49,7 +49,7 @@ paths:
                 currency: {type: string, enum: [YER, SAR, USD]}
                 description: {type: string, maxLength: 500}
       responses:
-        "201": {description: Demo payment request created}
+        "201": {description: Demo payment request created, content: {application/json: {schema: {$ref: '#/components/schemas/Paylink'}}}}
         "400": {description: Invalid request}
         '401':
           description: Authentication required or session invalid
@@ -64,7 +64,7 @@ paths:
       summary: Open a browser-friendly demo payment request landing page
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses:
-        "200": {description: HTML page with request summary and app deep link}
+        "200": {description: HTML page with request summary and app deep link, content: {text/html: {schema: {type: string, description: HTML landing page}}}}
         "404": {description: Payment request not found}
   /v1/paylinks/{id}:
     get:
@@ -75,7 +75,7 @@ paths:
       description: Returns current status including paid, cancelled, and automatically expired. No payment is initiated.
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses:
-        "200": {description: Public payment request details; no payment is initiated}
+        "200": {description: Public payment request details; no payment is initiated, content: {application/json: {schema: {$ref: '#/components/schemas/Paylink'}}}}
         "404": {description: Payment request not found}
   /v1/paylinks/{id}/events:
     get:
@@ -85,7 +85,7 @@ paths:
       description: Owner-only audit history. Events include creation, confirmed share-sheet selection, sandbox settlement, cancellation, and expiry.
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses:
-        "200": {description: Ordered event history}
+        "200": {description: Ordered event history, content: {application/json: {schema: {$ref: '#/components/schemas/PaylinkEventsResponse'}}}}
         "404": {description: Request not found or not owned by caller}
         '401':
           description: Authentication required or session invalid
@@ -99,7 +99,7 @@ paths:
       summary: Record a successful share action for an owned request
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses:
-        "201": {description: Share event recorded}
+        "201": {description: Share event recorded, content: {application/json: {schema: {$ref: '#/components/schemas/ShareRecordedResponse'}}}}
         "404": {description: Request not found or not owned by caller}
         '401':
           description: Authentication required or session invalid
@@ -114,7 +114,7 @@ paths:
       description: Requires an authenticated, phone-verified customer acting as the payer; the payer need not own the link. This endpoint never debits a wallet, contacts a payment provider, creates a ledger entry, or transfers money. Only unpaid and unexpired demo links can transition to paid.
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses:
-        "200": {description: Demo request marked paid; no funds moved}
+        "200": {description: Demo request marked paid; no funds moved, content: {application/json: {schema: {$ref: '#/components/schemas/Paylink'}}}}
         "404": {description: Request not found or not owned by caller}
         "409": {description: Request is already terminal or expired}
         '401':
@@ -130,7 +130,7 @@ paths:
       description: Owner-authenticated cancellation. Terminal requests cannot be reopened.
       parameters: [{$ref: "#/components/parameters/GenericID"}]
       responses:
-        "200": {description: Request cancelled}
+        "200": {description: Request cancelled, content: {application/json: {schema: {$ref: '#/components/schemas/Paylink'}}}}
         "404": {description: Request not found or not owned by caller}
         "409": {description: Request is already terminal or expired}
         '401':
@@ -162,8 +162,8 @@ paths:
                 currency: {type: string, enum: [YER, SAR, USD]}
                 description: {type: string, maxLength: 240}
       responses:
-        "201": {description: Purchase applied}
-        "202": {description: Outcome pending reconciliation}
+        "201": {description: Purchase applied, content: {application/json: {schema: {$ref: '#/components/schemas/PurchaseResponse'}}}}
+        "202": {description: Outcome pending reconciliation, content: {application/json: {schema: {$ref: '#/components/schemas/PurchaseResponse'}}}}
         "400": {description: Invalid request or no approved currency policy}
         "403": {description: Wallet or merchant point unavailable}
         "409": {description: Idempotency key conflict or original purchase precision mismatch}
@@ -235,7 +235,7 @@ paths:
               properties:
                 business_name: {type: string, minLength: 2, maxLength: 120}
       responses:
-        '201': {description: Application submitted for review}
+        '201': {description: Application submitted for review, content: {application/json: {schema: {$ref: '#/components/schemas/MerchantApplicationResponse'}}}}
         '409': {description: Pending application already exists}
         '401':
           description: Authentication required or session invalid
@@ -247,7 +247,7 @@ paths:
       tags: [Merchants]
       summary: Read own merchant application status
       responses:
-        '200': {description: Application status}
+        '200': {description: Application status, content: {application/json: {schema: {$ref: '#/components/schemas/MerchantApplicationResponse'}}}}
         '404': {description: No application}
         '401':
           description: Authentication required or session invalid
@@ -260,7 +260,7 @@ paths:
       tags: [Merchants]
       summary: List own merchant points
       responses:
-        '200': {description: Merchant point list}
+        '200': {description: Merchant point list, content: {application/json: {schema: {$ref: '#/components/schemas/MerchantPointsResponse'}}}}
         '403': {description: Active merchant account required}
         '401':
           description: Authentication required or session invalid
@@ -282,7 +282,7 @@ paths:
                 name: {type: string, minLength: 2, maxLength: 80}
                 description: {type: string, maxLength: 240}
       responses:
-        '201': {description: Point created with unique 6–12 digit number}
+        '201': {description: Point created with unique 6–12 digit number, content: {application/json: {schema: {$ref: '#/components/schemas/MerchantPointResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -303,7 +303,7 @@ paths:
               required: [status]
               properties: {status: {type: string, enum: [active, suspended]}}
       responses:
-        '200': {description: Point status updated}
+        '200': {description: Point status updated, content: {application/json: {schema: {$ref: '#/components/schemas/MerchantPointStatusResponse'}}}}
         '404': {description: Point not found}
         '401':
           description: Authentication required or session invalid
@@ -432,7 +432,7 @@ paths:
       tags: [Partners]
       summary: Get own partner application status
       responses:
-        '200': {description: Application status}
+        '200': {description: Application status, content: {application/json: {schema: {$ref: '#/components/schemas/PartnerApplicationResponse'}}}}
         '404': {description: Application not found}
         '401':
           description: Authentication required or session invalid
@@ -465,7 +465,7 @@ paths:
                 gender: {type: string, enum: [male, female]}
                 display_name: {type: string, maxLength: 320}
       responses:
-        "201": {description: Account created with restricted session; response includes next_step verify_phone, verification endpoints, and wallet_access_enabled false}
+        "201": {description: Account created with restricted session; response includes next_step verify_phone, verification endpoints, and wallet_access_enabled false, content: {application/json: {schema: {$ref: '#/components/schemas/RegistrationSessionResponse'}}}}
         "400": {description: Invalid input, mismatched password confirmation, or email identifier rejected, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}
         "409": {description: Account exists}
         '429': {description: Request rate limit exceeded; retry after the Retry-After interval, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
@@ -488,7 +488,7 @@ paths:
               properties:
                 phone: {type: string, pattern: "^[0-9]{9}$", description: Yemen mobile number}
                 password: {type: string, minLength: 1, maxLength: 128, format: password}
-      responses: {"202": {description: Login OTP challenge or restricted staff phone-enrollment token; no operational session issued}, "400": {description: Email login or invalid input rejected, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}, "401": {description: Invalid credentials}, '429': {description: Request rate limit exceeded; retry after the Retry-After interval, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}, '503': {description: Request protection service unavailable, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}}
+      responses: {"200": {description: Authenticated session after the mandatory phone second factor, content: {application/json: {schema: {$ref: '#/components/schemas/AuthResult'}}}}, "202": {description: Login OTP challenge or restricted staff phone-enrollment token; no operational session issued, content: {application/json: {schema: {$ref: '#/components/schemas/AuthLoginAcceptedResponse'}}}}, "400": {description: Email login or invalid input rejected, content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}}, "401": {description: Invalid credentials, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}, '429': {description: Request rate limit exceeded; retry after the Retry-After interval, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}, '503': {description: Request protection service unavailable, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}}
   /v1/auth/refresh:
     post:
       operationId: postAuthRefresh
@@ -505,7 +505,7 @@ paths:
               required: [refresh_token]
               properties: {refresh_token: {type: string}}
       responses:
-        '200': {description: New token pair}
+        '200': {description: New token pair, content: {application/json: {schema: {$ref: '#/components/schemas/AuthResult'}}}}
         '401': {description: Invalid token}
         '400':
           description: Invalid request body or required fields
@@ -524,6 +524,9 @@ paths:
       responses:
         '200':
           description: Active sessions with current marker, user agent, IP address, creation and expiry times
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AuthSessionsResponse'}
         '401':
           description: Authentication required or session invalid
           content:
@@ -576,6 +579,9 @@ paths:
       responses:
         '200':
           description: Number of sessions revoked
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RevokedSessionsResponse'}
         '401':
           description: Authentication required or session invalid
           content:
@@ -630,7 +636,7 @@ paths:
       tags: [Profile]
       summary: Get customer profile
       responses:
-        '200': {description: Customer profile}
+        '200': {description: Customer profile, content: {application/json: {schema: {$ref: '#/components/schemas/AuthUserResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -651,7 +657,7 @@ paths:
               required: [display_name]
               properties: {display_name: {type: string, minLength: 1, maxLength: 320}}
       responses:
-        '200': {description: Updated profile}
+        '200': {description: Updated profile, content: {application/json: {schema: {$ref: '#/components/schemas/AuthUserResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -674,7 +680,7 @@ paths:
               required: [alternate_number]
               properties: {alternate_number: {type: string, pattern: "^[0-9]{10}$", example: "1234567890"}}
       responses:
-        '200': {description: Assigned}
+        '200': {description: Assigned, content: {application/json: {schema: {$ref: '#/components/schemas/AuthUserResponse'}}}}
         '409': {description: Already assigned or in use}
         '401':
           description: Authentication required or session invalid
@@ -698,7 +704,7 @@ paths:
               type: object
               required: [phone]
               properties: {phone: {type: string, pattern: "^[0-9]{9}$", description: Yemen mobile number}}
-      responses: {"202": {description: Generic recovery acknowledgement with opaque challenge ID}, "400": {description: Invalid phone}, '429': {description: Request rate limit exceeded; retry after the Retry-After interval, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}, '503': {description: Request protection service unavailable, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}}
+      responses: {"202": {description: Generic recovery acknowledgement with opaque challenge ID, content: {application/json: {schema: {$ref: '#/components/schemas/RecoveryChallengeResponse'}}}}, "400": {description: Invalid phone}, '429': {description: Request rate limit exceeded; retry after the Retry-After interval, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}, '503': {description: Request protection service unavailable, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}}
   /v1/auth/password/recovery/complete:
     post:
       operationId: postAuthPasswordRecoveryComplete
@@ -717,7 +723,7 @@ paths:
                 challenge_id: {type: string}
                 code: {type: string, pattern: "^[0-9]{6}$"}
                 new_password: {type: string, minLength: 12, maxLength: 128, format: password}
-      responses: {"200": {description: Password reset; all sessions revoked}, "400": {description: Invalid request}, "401": {description: Invalid, expired, consumed, or wrong-purpose OTP}, '429': {description: Request rate limit exceeded; retry after the Retry-After interval, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}, '503': {description: Request protection service unavailable, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}}
+      responses: {"200": {description: Password reset; all sessions revoked, content: {application/json: {schema: {$ref: '#/components/schemas/PasswordResetResponse'}}}}, "400": {description: Invalid request}, "401": {description: Invalid, expired, consumed, or wrong-purpose OTP}, '429': {description: Request rate limit exceeded; retry after the Retry-After interval, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}, '503': {description: Request protection service unavailable, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}}
   /v1/auth/phone/otp:
     post:
       operationId: postAuthPhoneOtp
@@ -734,7 +740,7 @@ paths:
               required: [phone]
               properties: {phone: {type: string, pattern: "^[0-9]{9}$", description: Yemen mobile number}}
       responses:
-        '202': {description: OTP accepted}
+        '202': {description: OTP accepted, content: {application/json: {schema: {$ref: '#/components/schemas/PhoneOTPRequestResponse'}}}}
         '429': {description: Request rate limit exceeded; retry after the Retry-After interval, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
         '401':
           description: Authentication required or session invalid
@@ -758,7 +764,7 @@ paths:
               required: [challenge_id, phone, code]
               properties: {challenge_id: {type: string}, phone: {type: string}, code: {type: string, pattern: "^[0-9]{6}$"}}
       responses:
-        '200': {description: Phone verified}
+        '200': {description: Phone verified, content: {application/json: {schema: {$ref: '#/components/schemas/PhoneVerifiedResponse'}}}}
         '400': {description: Invalid code}
         '401':
           description: Authentication required or session invalid
@@ -795,23 +801,38 @@ paths:
                 phone: {type: string, pattern: "^[0-9]{9}$"}
                 code: {type: string, pattern: "^[0-9]{6}$"}
       responses:
-        '200': {description: Authenticated session with standard access and refresh tokens and optional
-    new_device_login security notice}
-        '401': {description: Invalid, expired: null, consumed: null, or wrong-purpose OTP: null}
-        '503': {description: Request protection service unavailable, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
+        '200':
+          description: Authenticated session with standard access and refresh tokens and optional new-device security notice
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AuthResult'}
         '400':
           description: Invalid request body or required fields
           content:
             application/json:
               schema: {$ref: '#/components/schemas/APIError'}
-        '429': {description: Request rate limit exceeded; retry after the Retry-After interval, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
+        '401':
+          description: Invalid, expired, consumed, or wrong-purpose OTP
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
+        '429':
+          description: Request rate limit exceeded; retry after the Retry-After interval
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
+        '503':
+          description: Request protection service unavailable
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
   /v1/wallets:
     get:
       operationId: getWallets
       tags: [Wallets]
       summary: List customer or approved merchant wallets
       responses:
-        '200': {description: Wallet list}
+        '200': {description: Wallet list, content: {application/json: {schema: {$ref: '#/components/schemas/WalletListResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -832,7 +853,7 @@ paths:
               required: [currency]
               properties: {currency: {type: string, enum: [YER, SAR, USD]}}
       responses:
-        '201': {description: Wallet provisioned}
+        '201': {description: Wallet provisioned, content: {application/json: {schema: {$ref: '#/components/schemas/WalletListResponse'}}}}
         '503': {description: Request protection service unavailable, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
         '429': {description: Request rate limit exceeded; retry after the Retry-After interval, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
         '401':
@@ -892,7 +913,7 @@ paths:
                 identifier: {type: string, description: Mobile, Momken account or alternate number}
                 currency: {type: string, enum: [YER, SAR, USD]}
       responses:
-        '200': {description: Masked recipient details}
+        '200': {description: Masked recipient details, content: {application/json: {schema: {$ref: '#/components/schemas/RecipientLookupResponse'}}}}
         '404': {description: Not found or ineligible}
         '401':
           description: Authentication required or session invalid
@@ -908,7 +929,7 @@ paths:
       summary: List incoming and outgoing transfers
       parameters: [{$ref: "#/components/parameters/PageLimit"}, {$ref: "#/components/parameters/PageCursor"}]
       responses:
-        '200': {description: Transfer history page}
+        '200': {description: Transfer history page, content: {application/json: {schema: {$ref: '#/components/schemas/TransferListResponse'}}}}
         '401':
           description: Authentication required or session invalid
           content:
@@ -933,7 +954,7 @@ paths:
                 currency: {type: string, enum: [YER, SAR, USD]}
                 description: {type: string, maxLength: 280, description: Optional note}
       responses:
-        '201': {description: Transfer accepted}
+        '201': {description: Transfer accepted, content: {application/json: {schema: {$ref: '#/components/schemas/TransferResponse'}}}}
         '409': {description: Conflict}
         '503': {description: Request protection service unavailable, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
         '401':
@@ -949,7 +970,7 @@ paths:
       summary: Read transfer details
       parameters: [{$ref: "#/components/parameters/TransferID"}]
       responses:
-        '200': {description: Transfer details}
+        '200': {description: Transfer details, content: {application/json: {schema: {$ref: '#/components/schemas/TransferResponse'}}}}
         '404': {description: Not found}
         '401':
           description: Authentication required or session invalid
@@ -2155,7 +2176,7 @@ paths:
             schema:
               $ref: '#/components/schemas/KYCSubmitRequest'
       responses:
-        '201': { description: KYC case submitted }
+        '201': { description: KYC case submitted , content: {application/json: {schema: {$ref: '#/components/schemas/KYCCaseResponse'}}}}
         '409': { description: Active case or document conflict }
         '422': { description: Invalid submission or missing consent }
         '503': { description: KYC unavailable until dedicated secrets are configured }
@@ -2171,7 +2192,7 @@ paths:
       summary: Get current user's KYC case
       security: [{ bearerAuth: [] }]
       responses:
-        '200': { description: Current KYC case }
+        '200': { description: Current KYC case , content: {application/json: {schema: {$ref: '#/components/schemas/KYCCaseResponse'}}}}
         '404': { description: No KYC case found }
         '401':
           description: Authentication required or session invalid
@@ -2189,7 +2210,7 @@ paths:
         - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
         - { in: query, name: offset, schema: { type: integer, minimum: 0, maximum: 10000, default: 0 } }
       responses:
-        '200': { description: KYC case queue }
+        '200': { description: KYC case queue , content: {application/json: {schema: {$ref: '#/components/schemas/KYCCaseListResponse'}}}}
         '403': {description: Authenticated caller lacks the required administrative permission, content: {application/json: {schema: {$ref: '#/components/schemas/APIError'}}}}
         '401':
           description: Authentication required or session invalid
@@ -2205,7 +2226,7 @@ paths:
       parameters:
         - { in: path, name: id, required: true, schema: { type: string } }
       responses:
-        '200': { description: KYC case including decrypted profile fields }
+        '200': { description: KYC case including decrypted profile fields , content: {application/json: {schema: {$ref: '#/components/schemas/KYCCaseResponse'}}}}
         '404': { description: KYC case not found }
         '401':
           description: Authentication required or session invalid
@@ -2399,6 +2420,282 @@ components:
         document_expiry_date: { type: string, format: date }
         consent_version: { type: string, enum: [kyc-cdd-v1] }
         consented: { type: boolean, const: true }
+    AuthUser:
+      type: object
+      required: [id, display_name, email, role, status, created_at]
+      properties:
+        id: {type: string}
+        first_name: {type: string}
+        second_name: {type: string}
+        third_name: {type: string}
+        last_name: {type: string}
+        gender: {type: string, enum: [male, female]}
+        display_name: {type: string}
+        email: {type: string, format: email}
+        role: {type: string}
+        status: {type: string}
+        account_number: {type: string}
+        alternate_number: {type: string}
+        phone_e164: {type: string}
+        phone_verified_at: {type: string, format: date-time}
+        created_at: {type: string, format: date-time}
+    AuthResult:
+      type: object
+      properties:
+        user: {$ref: '#/components/schemas/AuthUser'}
+        access_token: {type: string, writeOnly: true}
+        token_type: {type: string, const: Bearer}
+        expires_at: {type: string, format: date-time}
+        refresh_token: {type: string, writeOnly: true}
+        refresh_expires_at: {type: string, format: date-time}
+        mfa_required: {type: boolean}
+        mfa_enrollment_required: {type: boolean}
+        challenge_id: {type: string}
+        delivery_status: {type: string}
+        otp_expires_at: {type: string, format: date-time}
+        resend_after: {type: string, format: date-time}
+        new_device_login: {type: boolean}
+    AuthLoginAcceptedResponse:
+      oneOf:
+        - type: object
+          required: [mfa_enrollment_required, access_token, token_type, expires_at, user]
+          properties:
+            mfa_enrollment_required: {type: boolean, const: true}
+            access_token: {type: string, writeOnly: true}
+            token_type: {type: string, const: Bearer}
+            expires_at: {type: string, format: date-time}
+            user: {$ref: '#/components/schemas/AuthUser'}
+        - type: object
+          required: [mfa_required, challenge_id, delivery_status, otp_expires_at, resend_after]
+          properties:
+            mfa_required: {type: boolean, const: true}
+            challenge_id: {type: string}
+            delivery_status: {type: string}
+            otp_expires_at: {type: string, format: date-time}
+            resend_after: {type: string, format: date-time}
+    AuthUserResponse:
+      type: object
+      required: [user]
+      properties:
+        user: {$ref: '#/components/schemas/AuthUser'}
+    AuthSession:
+      type: object
+      required: [session_id, expires_at, created_at, current]
+      properties:
+        session_id: {type: string}
+        expires_at: {type: string, format: date-time}
+        created_at: {type: string, format: date-time}
+        current: {type: boolean}
+        user_agent: {type: string}
+        ip_address: {type: string}
+    AuthSessionsResponse:
+      type: object
+      required: [sessions]
+      properties:
+        sessions: {type: array, items: {$ref: '#/components/schemas/AuthSession'}}
+    RevokedSessionsResponse:
+      type: object
+      required: [revoked_count]
+      properties:
+        revoked_count: {type: integer, format: int64, minimum: 0}
+    Paylink:
+      type: object
+      required: [id, title, amount_minor, currency, status, demo, created_at, expires_at, can_cancel]
+      properties:
+        id: {type: string}
+        title: {type: string}
+        amount_minor: {type: integer, format: int64, minimum: 1}
+        currency: {type: string, enum: [YER, SAR, USD]}
+        description: {type: string}
+        status: {type: string, enum: [unpaid, paid, cancelled, expired]}
+        demo: {type: boolean, const: true}
+        created_at: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
+        can_cancel: {type: boolean}
+    PaylinkListResponse:
+      type: object
+      required: [paylinks]
+      properties:
+        paylinks: {type: array, items: {$ref: '#/components/schemas/Paylink'}}
+    PaylinkEvent:
+      type: object
+      required: [type, created_at]
+      properties:
+        type: {type: string}
+        created_at: {type: string, format: date-time}
+    PaylinkEventsResponse:
+      type: object
+      required: [events]
+      properties:
+        events: {type: array, items: {$ref: '#/components/schemas/PaylinkEvent'}}
+    ShareRecordedResponse:
+      type: object
+      required: [recorded]
+      properties:
+        recorded: {type: boolean, const: true}
+    Wallet:
+      type: object
+      required: [id, currency, status]
+      properties:
+        id: {type: string}
+        currency: {type: string, enum: [YER, SAR, USD]}
+        status: {type: string}
+        provisioning_state: {type: string}
+    WalletListResponse:
+      type: object
+      required: [wallets]
+      properties:
+        wallets: {type: array, items: {$ref: '#/components/schemas/Wallet'}}
+    MerchantPoint:
+      type: object
+      required: [id, point_number, name, status, created_at]
+      properties:
+        id: {type: string}
+        point_number: {type: string, pattern: '^[0-9]{6,12}$'}
+        name: {type: string}
+        description: {type: string}
+        status: {type: string}
+        created_at: {type: string, format: date-time}
+    MerchantPointResponse:
+      type: object
+      required: [point]
+      properties:
+        point: {$ref: '#/components/schemas/MerchantPoint'}
+    MerchantPointsResponse:
+      type: object
+      required: [points]
+      properties:
+        points: {type: array, items: {$ref: '#/components/schemas/MerchantPoint'}}
+    RecipientLookupResponse:
+      type: object
+      required: [recipient]
+      properties:
+        recipient:
+          type: object
+          required: [display_name, account_number_masked, currency]
+          properties:
+            display_name: {type: string}
+            account_number_masked: {type: string}
+            currency: {type: string, enum: [YER, SAR, USD]}
+    TransferResponse:
+      type: object
+      required: [id, amount, currency, status]
+      properties:
+        id: {type: string}
+        amount: {type: string, pattern: '^[0-9]+$'}
+        currency: {type: string, enum: [YER, SAR, USD]}
+        status: {type: string}
+        direction: {type: string}
+        counterparty:
+          type: object
+          properties:
+            display_name: {type: string}
+            account_number_masked: {type: string}
+        description: {type: string}
+        created_at: {type: string, format: date-time}
+    TransferListResponse:
+      type: object
+      required: [transfers, next_cursor]
+      properties:
+        transfers: {type: array, items: {$ref: '#/components/schemas/TransferResponse'}}
+        next_cursor: {type: string}
+    PurchaseResponse:
+      type: object
+      required: [purchase]
+      properties:
+        purchase:
+          type: object
+          required: [id, point_number, amount, gross_amount, fee_amount, merchant_net_amount, currency, status, created_at]
+          properties:
+            id: {type: string}
+            point_number: {type: string}
+            amount: {type: string, pattern: '^[0-9]+$'}
+            gross_amount: {type: string, pattern: '^[0-9]+$'}
+            fee_amount: {type: string, pattern: '^[0-9]+$'}
+            merchant_net_amount: {type: string, pattern: '^[0-9]+$'}
+            currency: {type: string, enum: [YER, SAR, USD]}
+            status: {type: string}
+            description: {type: string}
+            created_at: {type: string, format: date-time}
+    KYCCase:
+      type: object
+      required: [id, user_id, document_type, issuing_country, document_last4, status, submitted_at, created_at, updated_at]
+      properties:
+        id: {type: string}
+        user_id: {type: string}
+        document_type: {type: string, enum: [national_id, passport, residence_permit]}
+        issuing_country: {type: string, pattern: '^[A-Z]{2}$'}
+        document_expiry_date: {type: string, format: date-time}
+        document_last4: {type: string}
+        legal_name: {type: string}
+        date_of_birth: {type: string, format: date}
+        status: {type: string, enum: [submitted, approved_pending_checker, verified, rejected, needs_update]}
+        evidence_reference: {type: string}
+        evidence_sha256: {type: string}
+        reason_code: {type: string}
+        risk_tier: {type: string}
+        reviewed_by: {type: string}
+        reviewed_at: {type: string, format: date-time}
+        approved_by: {type: string}
+        approved_at: {type: string, format: date-time}
+        submitted_at: {type: string, format: date-time}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    KYCCaseResponse:
+      type: object
+      required: [case]
+      properties:
+        case: {$ref: '#/components/schemas/KYCCase'}
+    KYCCaseListResponse:
+      type: object
+      required: [cases]
+      properties:
+        cases: {type: array, items: {$ref: '#/components/schemas/KYCCase'}}
+    HealthReadyResponse:
+      type: object
+      required: [status, checks]
+      properties:
+        status: {type: string, const: ok}
+        checks:
+          type: object
+          required: [database, redis]
+          properties:
+            database: {type: string, const: ok}
+            redis: {type: string, const: ok}
+    RecoveryChallengeResponse:
+      type: object
+      required: [challenge_id, expires_at, message]
+      properties:
+        challenge_id: {type: string}
+        expires_at: {type: string, format: date-time}
+        message: {type: string}
+    PasswordResetResponse:
+      type: object
+      required: [status]
+      properties:
+        status: {type: string, const: password_reset}
+    PhoneOTPRequestResponse:
+      type: object
+      required: [challenge_id, delivery_status, expires_at, resend_after]
+      properties:
+        challenge_id: {type: string}
+        delivery_status: {type: string}
+        expires_at: {type: string, format: date-time}
+        resend_after: {type: string, format: date-time}
+    PhoneVerifiedResponse:
+      type: object
+      required: [status, phone_e164]
+      properties:
+        status: {type: string, const: verified}
+        phone_e164: {type: string, pattern: '^\\+967[0-9]{9}$'}
+    MerchantPointStatusResponse:
+      type: object
+      required: [point_id, status, changed]
+      properties:
+        point_id: {type: string}
+        status: {type: string, enum: [active, suspended]}
+        changed: {type: boolean}
+
     MerchantBeneficiary:
       type: object
       additionalProperties: false

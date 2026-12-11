@@ -387,3 +387,85 @@ func TestOpenAPIAdminOperationsDocumentTypedForbiddenResponses(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenAPICoreSDKOperationsHaveTypedSuccessResponses(t *testing.T) {
+	response := httptest.NewRecorder()
+	NewHandler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/openapi.yaml", nil))
+	var document struct {
+		Paths map[string]map[string]struct {
+			Responses map[string]struct {
+				Content map[string]struct {
+					Schema struct {
+						Ref  string `yaml:"$ref"`
+						Type string `yaml:"type"`
+					} `yaml:"schema"`
+				} `yaml:"content"`
+			} `yaml:"responses"`
+		} `yaml:"paths"`
+	}
+	if err := yaml.Unmarshal(response.Body.Bytes(), &document); err != nil {
+		t.Fatal(err)
+	}
+	expected := []struct{ method, path, status, mediaType, schema string }{
+		{"get", "/health/live", "200", "application/json", ""},
+		{"get", "/health/ready", "200", "application/json", "#/components/schemas/HealthReadyResponse"},
+		{"get", "/v1/paylinks", "200", "application/json", "#/components/schemas/PaylinkListResponse"},
+		{"post", "/v1/paylinks", "201", "application/json", "#/components/schemas/Paylink"},
+		{"get", "/pay/{id}", "200", "text/html", ""},
+		{"get", "/v1/paylinks/{id}", "200", "application/json", "#/components/schemas/Paylink"},
+		{"get", "/v1/paylinks/{id}/events", "200", "application/json", "#/components/schemas/PaylinkEventsResponse"},
+		{"post", "/v1/paylinks/{id}/events/shared", "201", "application/json", "#/components/schemas/ShareRecordedResponse"},
+		{"post", "/v1/paylinks/{id}/sandbox/pay", "200", "application/json", "#/components/schemas/Paylink"},
+		{"post", "/v1/paylinks/{id}/cancel", "200", "application/json", "#/components/schemas/Paylink"},
+		{"post", "/v1/purchases", "201", "application/json", "#/components/schemas/PurchaseResponse"},
+		{"post", "/v1/purchases", "202", "application/json", "#/components/schemas/PurchaseResponse"},
+		{"post", "/v1/merchant/application", "201", "application/json", "#/components/schemas/MerchantApplicationResponse"},
+		{"get", "/v1/merchant/application", "200", "application/json", "#/components/schemas/MerchantApplicationResponse"},
+		{"get", "/v1/merchant/points", "200", "application/json", "#/components/schemas/MerchantPointsResponse"},
+		{"post", "/v1/merchant/points", "201", "application/json", "#/components/schemas/MerchantPointResponse"},
+		{"patch", "/v1/merchant/points/{id}/status", "200", "application/json", "#/components/schemas/MerchantPointStatusResponse"},
+		{"get", "/v1/partner/application", "200", "application/json", "#/components/schemas/PartnerApplicationResponse"},
+		{"post", "/v1/auth/register", "201", "application/json", "#/components/schemas/RegistrationSessionResponse"},
+		{"post", "/v1/auth/login", "200", "application/json", "#/components/schemas/AuthResult"},
+		{"post", "/v1/auth/login", "202", "application/json", "#/components/schemas/AuthLoginAcceptedResponse"},
+		{"post", "/v1/auth/refresh", "200", "application/json", "#/components/schemas/AuthResult"},
+		{"get", "/v1/auth/sessions", "200", "application/json", "#/components/schemas/AuthSessionsResponse"},
+		{"post", "/v1/auth/sessions/revoke-others", "200", "application/json", "#/components/schemas/RevokedSessionsResponse"},
+		{"get", "/v1/auth/me", "200", "application/json", "#/components/schemas/AuthUserResponse"},
+		{"patch", "/v1/auth/me", "200", "application/json", "#/components/schemas/AuthUserResponse"},
+		{"post", "/v1/auth/me/alternate-number", "200", "application/json", "#/components/schemas/AuthUserResponse"},
+		{"post", "/v1/auth/password/recovery/request", "202", "application/json", "#/components/schemas/RecoveryChallengeResponse"},
+		{"post", "/v1/auth/password/recovery/complete", "200", "application/json", "#/components/schemas/PasswordResetResponse"},
+		{"post", "/v1/auth/phone/otp", "202", "application/json", "#/components/schemas/PhoneOTPRequestResponse"},
+		{"post", "/v1/auth/phone/verify", "200", "application/json", "#/components/schemas/PhoneVerifiedResponse"},
+		{"post", "/v1/auth/phone/login/verify", "200", "application/json", "#/components/schemas/AuthResult"},
+		{"get", "/v1/wallets", "200", "application/json", "#/components/schemas/WalletListResponse"},
+		{"post", "/v1/wallets/provision", "201", "application/json", "#/components/schemas/WalletListResponse"},
+		{"post", "/v1/recipients/lookup", "200", "application/json", "#/components/schemas/RecipientLookupResponse"},
+		{"post", "/v1/transfers", "201", "application/json", "#/components/schemas/TransferResponse"},
+		{"get", "/v1/transfers", "200", "application/json", "#/components/schemas/TransferListResponse"},
+		{"get", "/v1/transfers/{id}", "200", "application/json", "#/components/schemas/TransferResponse"},
+		{"post", "/v1/kyc/cases", "201", "application/json", "#/components/schemas/KYCCaseResponse"},
+		{"get", "/v1/kyc/cases/current", "200", "application/json", "#/components/schemas/KYCCaseResponse"},
+		{"get", "/v1/admin/kyc/cases", "200", "application/json", "#/components/schemas/KYCCaseListResponse"},
+		{"get", "/v1/admin/kyc/cases/{id}", "200", "application/json", "#/components/schemas/KYCCaseResponse"},
+	}
+	for _, item := range expected {
+		t.Run(strings.ToUpper(item.method)+" "+item.path+" "+item.status, func(t *testing.T) {
+			operation, ok := document.Paths[item.path][item.method]
+			if !ok {
+				t.Fatal("operation missing from OpenAPI")
+			}
+			content, ok := operation.Responses[item.status].Content[item.mediaType]
+			if !ok {
+				t.Fatalf("missing %s response content", item.mediaType)
+			}
+			if item.schema != "" && content.Schema.Ref != item.schema {
+				t.Fatalf("schema ref = %q, want %q", content.Schema.Ref, item.schema)
+			}
+			if item.path == "/pay/{id}" && content.Schema.Type != "string" {
+				t.Fatalf("HTML response schema type = %q, want string", content.Schema.Type)
+			}
+		})
+	}
+}

@@ -133,6 +133,10 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 		writePartnerError(w, 500, "partner application unavailable")
 		return
 	}
+	if a.UserID != u.ID {
+		writePartnerError(w, 404, "partner application not found")
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"application": a})
 }
