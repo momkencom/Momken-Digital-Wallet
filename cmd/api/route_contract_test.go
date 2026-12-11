@@ -35,7 +35,7 @@ func TestOpenAPIOperationsHaveGoHandlerRegistrations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entrypointRoutes, err := collectEntrypointRoutes(filepath.Join(root, "cmd/api/main.go"))
+	entrypointRoutes, err := collectEntrypointRoutes(filepath.Join(root, "cmd/api"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,37 +86,49 @@ func TestOpenAPIOperationsHaveGoHandlerRegistrations(t *testing.T) {
 	}
 }
 
-func collectEntrypointRoutes(filename string) ([]registeredRoute, error) {
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, filename, nil, 0)
-	if err != nil {
-		return nil, err
-	}
+func collectEntrypointRoutes(directory string) ([]registeredRoute, error) {
 	var routes []registeredRoute
-	ast.Inspect(file, func(node ast.Node) bool {
-		call, ok := node.(*ast.CallExpr)
-		if !ok || len(call.Args) == 0 {
-			return true
+	fset := token.NewFileSet()
+	err := filepath.WalkDir(directory, func(filename string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
 		}
-		selector, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || (selector.Sel.Name != "Handle" && selector.Sel.Name != "HandleFunc") {
-			return true
+		if entry.IsDir() {
+			return nil
 		}
-		literal, ok := call.Args[0].(*ast.BasicLit)
-		if !ok || literal.Kind != token.STRING {
-			return true
+		if !strings.HasSuffix(filename, ".go") || strings.HasSuffix(filename, "_test.go") {
+			return nil
 		}
-		pattern, err := strconv.Unquote(literal.Value)
+		file, err := parser.ParseFile(fset, filename, nil, 0)
 		if err != nil {
+			return err
+		}
+		ast.Inspect(file, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok || len(call.Args) == 0 {
+				return true
+			}
+			selector, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || (selector.Sel.Name != "Handle" && selector.Sel.Name != "HandleFunc") {
+				return true
+			}
+			literal, ok := call.Args[0].(*ast.BasicLit)
+			if !ok || literal.Kind != token.STRING {
+				return true
+			}
+			pattern, err := strconv.Unquote(literal.Value)
+			if err != nil {
+				return true
+			}
+			method, routePath := splitServeMuxPattern(pattern)
+			if routePath != "" {
+				routes = append(routes, registeredRoute{method: method, path: routePath, source: filename})
+			}
 			return true
-		}
-		method, routePath := splitServeMuxPattern(pattern)
-		if routePath != "" {
-			routes = append(routes, registeredRoute{method: method, path: routePath, source: filename})
-		}
-		return true
+		})
+		return nil
 	})
-	return routes, nil
+	return routes, err
 }
 
 func collectRegisteredRoutes(root string) ([]registeredRoute, error) {

@@ -347,8 +347,7 @@ func main() {
 	}
 	phoneService := phoneverification.NewService(phoneverification.NewPostgresStore(db), phoneSender, []byte(cfg.PhoneOTPHashSecret), nil)
 	authService.SetPhoneLoginChallengeIssuer(phoneService)
-	mux.Handle("/v1/auth/phone/", phoneverification.NewHandler(authService, phoneService))
-	mux.Handle("/v1/auth/", auth.NewHandler(authService))
+	registerAuthRoutes(mux, authService, phoneService)
 	mux.Handle("/v1/admin/currency-policies", currencypolicies.NewHandlerWithAuthorization(authService, currencypolicies.NewService(currencypolicies.NewPostgresStore(db), nil), walletStore))
 	mux.Handle("/v1/admin/currency-policies/", currencypolicies.NewHandlerWithAuthorization(authService, currencypolicies.NewService(currencypolicies.NewPostgresStore(db), nil), walletStore))
 	var fundingService *syntheticfunding.Service
