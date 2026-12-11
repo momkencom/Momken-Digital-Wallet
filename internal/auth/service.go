@@ -46,6 +46,11 @@ const (
 
 type User struct {
 	ID              string     `json:"id"`
+	FirstName       string     `json:"first_name,omitempty"`
+	SecondName      string     `json:"second_name,omitempty"`
+	ThirdName       string     `json:"third_name,omitempty"`
+	LastName        string     `json:"last_name,omitempty"`
+	Gender          string     `json:"gender,omitempty"`
 	DisplayName     string     `json:"display_name"`
 	Email           string     `json:"email"`
 	Role            string     `json:"role"`
@@ -242,7 +247,7 @@ func (s *Service) RegisterWithName(ctx context.Context, email, password, display
 		return Result{}, ErrInvalidInput
 	}
 	if displayName != "" {
-		displayName, err = normalizeDisplayName(displayName)
+		displayName, err = normalizeDisplayNameLimit(displayName, 320)
 		if err != nil {
 			return Result{}, ErrInvalidInput
 		}
@@ -281,6 +286,40 @@ func (s *Service) RegisterWithName(ctx context.Context, email, password, display
 	return Result{User: user, Token: token, TokenType: "Bearer", ExpiresAt: expires, RefreshToken: refreshToken, RefreshExpiresAt: refreshExpires}, nil
 }
 func (s *Service) RegisterWithPhone(ctx context.Context, rawPhone, password, displayName string) (Result, error) {
+	return s.registerWithPhoneProfile(ctx, rawPhone, password, displayName, "", "", "", "", "")
+}
+
+func (s *Service) RegisterIndividualWithProfile(ctx context.Context, rawPhone, password, firstName, secondName, thirdName, lastName, gender string) (Result, error) {
+	parts := []*string{&firstName, &secondName, &thirdName, &lastName}
+	for i, part := range parts {
+		*part = strings.TrimSpace(*part)
+		if (i == 0 || i == 3) && *part == "" {
+			return Result{}, ErrInvalidInput
+		}
+		if utf8.RuneCountInString(*part) > 80 {
+			return Result{}, ErrInvalidInput
+		}
+		for _, r := range *part {
+			if unicode.IsLetter(r) || unicode.IsMark(r) || unicode.IsSpace(r) || r == '-' || r == 39 || r == '’' || r == '.' {
+				continue
+			}
+			return Result{}, ErrInvalidInput
+		}
+	}
+	gender = strings.ToLower(strings.TrimSpace(gender))
+	if gender != "male" && gender != "female" {
+		return Result{}, ErrInvalidInput
+	}
+	nameParts := make([]string, 0, 4)
+	for _, part := range parts {
+		if *part != "" {
+			nameParts = append(nameParts, *part)
+		}
+	}
+	return s.registerWithPhoneProfile(ctx, rawPhone, password, strings.Join(nameParts, " "), firstName, secondName, thirdName, lastName, gender)
+}
+
+func (s *Service) registerWithPhoneProfile(ctx context.Context, rawPhone, password, displayName, firstName, secondName, thirdName, lastName, gender string) (Result, error) {
 	if s == nil || s.store == nil || len(password) < 12 || len(password) > 128 {
 		return Result{}, ErrInvalidInput
 	}
@@ -317,7 +356,7 @@ func (s *Service) RegisterWithPhone(ctx context.Context, rawPhone, password, dis
 	now := s.clock.Now()
 	expires := now.Add(sessionTTL)
 	refreshExpires := now.Add(refreshSessionTTL)
-	user := User{ID: id, PhoneE164: identifier.Value, DisplayName: displayName, Role: "customer", Status: "pending_verification", PasswordHash: hash, CreatedAt: now}
+	user := User{ID: id, PhoneE164: identifier.Value, DisplayName: displayName, FirstName: firstName, SecondName: secondName, ThirdName: thirdName, LastName: lastName, Gender: gender, Role: "customer", Status: "pending_verification", PasswordHash: hash, CreatedAt: now}
 	session := Session{TokenHash: hashToken(token), RefreshTokenHash: hashToken(refresh), FamilyID: hashToken(family), UserID: id, ExpiresAt: expires, RefreshExpiresAt: refreshExpires}
 	withSessionMetadata(ctx, &session)
 	creator, ok := s.store.(interface {
@@ -665,6 +704,10 @@ func (s *Service) UpdateDisplayName(ctx context.Context, token, displayName stri
 }
 
 func normalizeDisplayName(value string) (string, error) {
+	return normalizeDisplayNameLimit(value, 80)
+}
+
+func normalizeDisplayNameLimit(value string, maxRunes int) (string, error) {
 	for _, r := range value {
 		if unicode.IsControl(r) {
 			return "", ErrInvalidInput
@@ -672,7 +715,7 @@ func normalizeDisplayName(value string) (string, error) {
 	}
 	value = strings.Join(strings.Fields(strings.TrimSpace(value)), " ")
 	count := utf8.RuneCountInString(value)
-	if count < 2 || count > 80 {
+	if count < 2 || count > maxRunes {
 		return "", ErrInvalidInput
 	}
 	for _, r := range value {

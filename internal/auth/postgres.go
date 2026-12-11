@@ -83,7 +83,7 @@ func (s *PostgresStore) CreatePhoneUserWithSession(ctx context.Context, u User, 
 		return User{}, err
 	}
 	defer tx.Rollback(ctx)
-	u, err = scanPhoneRegistrationResult(tx.QueryRow(ctx, `INSERT INTO wallet_users(id,email,password_hash,role,status,created_at,display_name,phone_e164) VALUES($1,NULL,$2,$3,$4,$5,$6,$7) RETURNING account_number,phone_e164,phone_verified_at,alternate_number`, u.ID, u.PasswordHash, u.Role, u.Status, u.CreatedAt, u.DisplayName, u.PhoneE164), u)
+	u, err = scanPhoneRegistrationResult(tx.QueryRow(ctx, `INSERT INTO wallet_users(id,email,password_hash,role,status,created_at,display_name,phone_e164,first_name,second_name,third_name,last_name,gender) VALUES($1,NULL,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING account_number,phone_e164,phone_verified_at,alternate_number`, u.ID, u.PasswordHash, u.Role, u.Status, u.CreatedAt, u.DisplayName, u.PhoneE164, nullableAuthText(u.FirstName), nullableAuthText(u.SecondName), nullableAuthText(u.ThirdName), nullableAuthText(u.LastName), nullableAuthText(u.Gender)), u)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "wallet_users_phone_e164_unique" {
 		return User{}, ErrPhoneAlreadyRegistered
@@ -104,15 +104,30 @@ func (s *PostgresStore) CreatePhoneUserWithSession(ctx context.Context, u User, 
 }
 
 func (s *PostgresStore) UserByPhone(ctx context.Context, phone string) (User, error) {
-	return scanUser(s.pool.QueryRow(ctx, `SELECT id,email,password_hash,role,status,created_at,account_number,phone_e164,phone_verified_at,display_name,alternate_number FROM wallet_users WHERE phone_e164=$1`, phone))
+	return scanUser(s.pool.QueryRow(ctx, `SELECT id,email,password_hash,role,status,created_at,account_number,phone_e164,phone_verified_at,display_name,alternate_number,first_name,second_name,third_name,last_name,gender FROM wallet_users WHERE phone_e164=$1`, phone))
 }
 func (s *PostgresStore) UserByID(ctx context.Context, id string) (User, error) {
-	return scanUser(s.pool.QueryRow(ctx, `SELECT id,email,password_hash,role,status,created_at,account_number,phone_e164,phone_verified_at,display_name,alternate_number FROM wallet_users WHERE id=$1`, id))
+	return scanUser(s.pool.QueryRow(ctx, `SELECT id,email,password_hash,role,status,created_at,account_number,phone_e164,phone_verified_at,display_name,alternate_number,first_name,second_name,third_name,last_name,gender FROM wallet_users WHERE id=$1`, id))
 }
 func scanUser(row pgx.Row) (User, error) {
 	var u User
-	var phone, alternate, email *string
-	err := row.Scan(&u.ID, &email, &u.PasswordHash, &u.Role, &u.Status, &u.CreatedAt, &u.AccountNumber, &phone, &u.PhoneVerifiedAt, &u.DisplayName, &alternate)
+	var phone, alternate, email, firstName, secondName, thirdName, lastName, gender *string
+	err := row.Scan(&u.ID, &email, &u.PasswordHash, &u.Role, &u.Status, &u.CreatedAt, &u.AccountNumber, &phone, &u.PhoneVerifiedAt, &u.DisplayName, &alternate, &firstName, &secondName, &thirdName, &lastName, &gender)
+	if firstName != nil {
+		u.FirstName = *firstName
+	}
+	if secondName != nil {
+		u.SecondName = *secondName
+	}
+	if thirdName != nil {
+		u.ThirdName = *thirdName
+	}
+	if lastName != nil {
+		u.LastName = *lastName
+	}
+	if gender != nil {
+		u.Gender = *gender
+	}
 	if email != nil {
 		u.Email = *email
 	}

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/recipients"
 )
@@ -70,7 +71,11 @@ func (h *Handler) register(w http.ResponseWriter, r *http.Request) {
 	}
 	var result Result
 	var err error
-	result, err = h.service.RegisterWithPhone(r.Context(), req.Phone, req.Password, req.DisplayName)
+	if r.URL.Path == "/v1/individual/register" || req.FirstName != "" || req.LastName != "" || req.Gender != "" || req.SecondName != "" || req.ThirdName != "" {
+		result, err = h.service.RegisterIndividualWithProfile(r.Context(), req.Phone, req.Password, req.FirstName, req.SecondName, req.ThirdName, req.LastName, req.Gender)
+	} else {
+		result, err = h.service.RegisterWithPhone(r.Context(), req.Phone, req.Password, req.DisplayName)
+	}
 	if err != nil {
 		writeAuthError(w, err)
 		return
@@ -321,7 +326,7 @@ func decodeRegistrationRequest(w http.ResponseWriter, r *http.Request, dst *regi
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(dst); err != nil || dst.Phone == "" || dst.Password == "" || len(dst.Phone) > 32 || len(dst.DisplayName) > 320 || len(dst.PasswordConfirmation) > 128 || (dst.PasswordConfirmation != "" && dst.PasswordConfirmation != dst.Password) {
+	if err := decoder.Decode(dst); err != nil || dst.Phone == "" || dst.Password == "" || len(dst.Phone) > 32 || len(dst.DisplayName) > 320 || len(dst.PasswordConfirmation) > 128 || (dst.PasswordConfirmation != "" && dst.PasswordConfirmation != dst.Password) || utf8.RuneCountInString(dst.FirstName) > 80 || utf8.RuneCountInString(dst.SecondName) > 80 || utf8.RuneCountInString(dst.ThirdName) > 80 || utf8.RuneCountInString(dst.LastName) > 80 || len(dst.Gender) > 16 {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return false
 	}
@@ -450,7 +455,12 @@ type registrationRequest struct {
 	Phone                string `json:"phone"`
 	Password             string `json:"password"`
 	PasswordConfirmation string `json:"password_confirmation,omitempty"`
-	DisplayName          string `json:"display_name"`
+	FirstName            string `json:"first_name,omitempty"`
+	SecondName           string `json:"second_name,omitempty"`
+	ThirdName            string `json:"third_name,omitempty"`
+	LastName             string `json:"last_name,omitempty"`
+	Gender               string `json:"gender,omitempty"`
+	DisplayName          string `json:"display_name,omitempty"`
 }
 
 func decodeCredentials(w http.ResponseWriter, r *http.Request, dst *credentials) bool {

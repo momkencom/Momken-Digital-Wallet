@@ -263,22 +263,27 @@ paths:
       security: []
       tags: [Authentication]
       summary: Register an individual wallet customer
-      description: Same verified-phone, restricted-session enrollment flow as /v1/auth/register.
+      description: Requires first_name, last_name, and gender (male or female); second_name and third_name are optional. Creates a restricted session until phone verification.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [phone, password]
+              required: [phone, password, first_name, last_name, gender]
               additionalProperties: false
               properties:
-                phone: {type: string, minLength: 9, maxLength: 32, description: Yemen mobile number; ASCII and Arabic-Indic digits are normalized}
+                phone: {type: string, minLength: 9, maxLength: 32, description: Yemen mobile number; ASCII, Arabic-Indic, and Eastern Arabic-Indic digits are normalized}
                 password: {type: string, minLength: 12, maxLength: 128, format: password}
                 password_confirmation: {type: string, minLength: 12, maxLength: 128, format: password, description: Optional confirmation; when supplied it must match password}
-                display_name: {type: string, maxLength: 320}
+                first_name: {type: string, minLength: 1, maxLength: 80}
+                second_name: {type: string, maxLength: 80}
+                third_name: {type: string, maxLength: 80}
+                last_name: {type: string, minLength: 1, maxLength: 80}
+                gender: {type: string, enum: [male, female]}
+                display_name: {type: string, maxLength: 320, deprecated: true, description: Legacy field accepted by /v1/auth/register; use the four name fields on /v1/individual/register}
       responses:
-        "201": {description: Account created with restricted session; response includes next_step verify_phone, verification endpoints, and wallet_access_enabled false}
+        "201": {description: Account created with first_name, optional second_name and third_name, last_name, gender (male or female), restricted session, next_step verify_phone, verification endpoints, and wallet_access_enabled false}
         "400": {description: Invalid input or mismatched password confirmation}
         "409": {description: Account exists}
   /v1/merchant/register:
@@ -341,6 +346,11 @@ paths:
                 phone: {type: string, minLength: 9, maxLength: 32, description: Yemen mobile number; ASCII, Arabic-Indic, and Eastern Arabic-Indic digits are normalized}
                 password: {type: string, minLength: 12, maxLength: 128, format: password}
                 password_confirmation: {type: string, minLength: 12, maxLength: 128, format: password, description: Optional confirmation; when supplied it must match password}
+                first_name: {type: string, minLength: 1, maxLength: 80}
+                second_name: {type: string, maxLength: 80}
+                third_name: {type: string, maxLength: 80}
+                last_name: {type: string, minLength: 1, maxLength: 80}
+                gender: {type: string, enum: [male, female]}
                 display_name: {type: string, maxLength: 320}
       responses:
         "201": {description: Account created with restricted session; response includes next_step verify_phone, verification endpoints, and wallet_access_enabled false}

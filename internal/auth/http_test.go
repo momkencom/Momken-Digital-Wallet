@@ -481,7 +481,7 @@ func TestProtectedProfileAndPasswordRoutesRejectInvalidBearerBeforeParsingBody(t
 
 func TestIndividualRegistrationReturnsExplicitPhoneVerificationNextStep(t *testing.T) {
 	handler := NewHandler(NewService(newMemoryStore(), testClock{time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)}))
-	req := httptest.NewRequest(http.MethodPost, "/v1/individual/register", strings.NewReader(`{"phone":"٧٧٧٤٥٤٧٦٥","password":"a-long-password-123","password_confirmation":"a-long-password-123","display_name":"  Daoud   Al Barakani  "}`))
+	req := httptest.NewRequest(http.MethodPost, "/v1/individual/register", strings.NewReader(`{"phone":"٧٧٧٤٥٤٧٦٥","password":"a-long-password-123","password_confirmation":"a-long-password-123","first_name":"Daoud","last_name":"Al Barakani","gender":"male"}`))
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, req)
 	if response.Code != http.StatusCreated {
@@ -515,5 +515,52 @@ func TestIndividualRegistrationRejectsMismatchedPasswordConfirmation(t *testing.
 	handler.ServeHTTP(response, req)
 	if response.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for mismatched password confirmation, got %d: %s", response.Code, response.Body.String())
+	}
+}
+
+func TestIndividualProfileFieldsAreRequired(t *testing.T) {
+	cases := []string{`{"phone":"777454765","password":"a-long-password-123","first_name":"A","last_name":"B","gender":"other"}`, `{"phone":"777454765","password":"a-long-password-123","last_name":"B","gender":"female"}`}
+	for _, body := range cases {
+		w := httptest.NewRecorder()
+		NewHandler(NewService(newMemoryStore(), nil)).ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/individual/register", strings.NewReader(body)))
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d: %s", w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestIndividualRegistrationStoresFourNamePartsAndGender(t *testing.T) {
+	response := httptest.NewRecorder()
+	body := `{"phone":"777454765","password":"a-long-password-123","first_name":"Daoud","second_name":"Yahya","third_name":"Ali","last_name":"Barakani","gender":"male"}`
+	NewHandler(NewService(newMemoryStore(), nil)).ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/v1/individual/register", strings.NewReader(body)))
+	if response.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", response.Code, response.Body.String())
+	}
+	var payload struct {
+		User User `json:"user"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	u := payload.User
+	if u.FirstName != "Daoud" || u.SecondName != "Yahya" || u.ThirdName != "Ali" || u.LastName != "Barakani" || u.Gender != "male" {
+		t.Fatalf("profile fields not persisted in response: %+v", u)
+	}
+	if u.DisplayName != "Daoud Yahya Ali Barakani" {
+		t.Fatalf("unexpected display name %q", u.DisplayName)
+	}
+}
+
+func TestIndividualRegistrationRejectsMissingLastNameAndInvalidGender(t *testing.T) {
+	for _, body := range []string{
+		`{"phone":"777454765","password":"a-long-password-123","first_name":"Daoud","gender":"female"}`,
+		`{"phone":"777454765","password":"a-long-password-123","first_name":"Daoud","last_name":"Barakani","gender":"other"}`,
+	} {
+		response := httptest.NewRecorder()
+		NewHandler(NewService(newMemoryStore(), nil)).ServeHTTP(response, httptest.NewRequest(http.MethodPost,
+			"/v1/individual/register", strings.NewReader(body)))
+		if response.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d: %s", response.Code, response.Body.String())
+		}
 	}
 }
