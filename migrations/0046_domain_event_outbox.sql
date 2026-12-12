@@ -40,3 +40,31 @@ CREATE INDEX IF NOT EXISTS wallet_event_outbox_aggregate_idx
 ALTER TABLE wallet_paylinks
     ADD COLUMN IF NOT EXISTS aggregate_version BIGINT NOT NULL DEFAULT 1
     CHECK (aggregate_version > 0);
+
+-- Event identity and content are immutable; only delivery bookkeeping may change.
+CREATE OR REPLACE FUNCTION prevent_wallet_event_outbox_event_mutation()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        RAISE EXCEPTION 'domain event outbox records cannot be deleted';
+    END IF;
+    IF ROW(
+        NEW.event_id, NEW.event_type, NEW.schema_version, NEW.occurred_at,
+        NEW.producer, NEW.aggregate_type, NEW.aggregate_id, NEW.aggregate_version,
+        NEW.correlation_id, NEW.causation_id, NEW.payload, NEW.metadata, NEW.created_at
+    ) IS DISTINCT FROM ROW(
+        OLD.event_id, OLD.event_type, OLD.schema_version, OLD.occurred_at,
+        OLD.producer, OLD.aggregate_type, OLD.aggregate_id, OLD.aggregate_version,
+        OLD.correlation_id, OLD.causation_id, OLD.payload, OLD.metadata, OLD.created_at
+    ) THEN
+        RAISE EXCEPTION 'domain event identity and payload are immutable';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS wallet_event_outbox_immutable ON wallet_event_outbox;
+CREATE TRIGGER wallet_event_outbox_immutable
+    BEFORE UPDATE OR DELETE ON wallet_event_outbox
+    FOR EACH ROW EXECUTE FUNCTION prevent_wallet_event_outbox_event_mutation();
