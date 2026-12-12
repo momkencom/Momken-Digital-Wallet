@@ -121,7 +121,7 @@ Exit criteria: no legacy code accesses extracted tables, no shared-schema writes
 - Added `docs/architecture/event-contracts.md` defining the versioned event envelope, candidate event catalog, producer-owned transactional outbox, consumer-owned inbox, delivery/retry semantics, privacy controls, and Blnk/financial workflow constraints.
 - Added ADR 0003, `docs/adr/0003-event-delivery-and-transactional-outbox.md`, accepting the architecture direction while explicitly deferring runtime implementation and broker selection.
 - Repository inspection confirmed domain stores create and commit their own pgx transactions. Some workflows also coordinate local PostgreSQL transitions with remote Blnk operations. The existing migration 0014 outbox is specific to reconciliation notifications and is not a generic event outbox.
-- Therefore no generic publisher, broker, outbox/inbox schema, or event emission was implemented. A transaction-scoped persistence seam and PostgreSQL rollback/idempotency integration tests are prerequisites.
+- At that point, no generic event runtime had been implemented. The subsequent transactional outbox pilot below now provides the first producer-side append path; broker delivery and consumer inbox remain deferred.
 - No business behavior, financial semantics, or database schema changed. No tests or CI were run.
 
 
