@@ -1015,8 +1015,19 @@ paths:
         - {$ref: "#/components/parameters/StatementTo"}
         - {$ref: "#/components/parameters/StatementFormat"}
       responses:
-        '200': {description: Authoritative Blnk posted balance plus Blnk-filtered APPLIED movements
-    or explicitly sourced application history. Internal Blnk IDs are omitted., content: {application/json: {schema: {$ref: '#/components/schemas/WalletStatementResponse'}}, text/csv: {schema: {type: string, format: binary, description: CSV export with spreadsheet formula injection protection}}}}
+        '200':
+          description: >-
+            Authoritative Blnk posted balance plus Blnk-filtered APPLIED movements
+            or explicitly sourced application history. Internal Blnk IDs are omitted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WalletStatementResponse'
+            text/csv:
+              schema:
+                type: string
+                format: binary
+                description: CSV export with spreadsheet formula injection protection
         '401':
           description: Authentication required or session invalid
           content:
