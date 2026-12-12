@@ -97,7 +97,7 @@ The example is illustrative only. IDs are synthetic. Production payloads must be
 | `settlement.batch.created` | Settlement & Payout | settlement batch | Merchant, Statements |
 | `settlement.payout.status_changed` | Settlement & Payout | payout | Merchant, Statements |
 
-This catalog is a planning inventory. It does not assert that these events exist in the current code or that all listed consumer relationships are approved. Each event needs a concrete payload contract and owner approval before implementation.
+This catalog is a planning inventory except for the two Paylinks events now emitted by the demo-only pilot: `merchant.paylink.created` and `merchant.paylink.status_changed`. The pilot payload contains the paylink ID, status, minor-unit amount, currency, and demo flag. Other listed events are not yet emitted and need concrete payload contracts and owner approval before implementation.
 
 ## 5. Transactional Outbox
 
@@ -181,16 +181,17 @@ For ordered aggregate projections, store the last applied aggregate version. Rej
 
 ## 9. Current repository integration gap
 
-The current application uses `pgxpool.Pool` and domain stores that begin and commit their own `pgx.Tx` instances. Some flows call Blnk between local state transitions. The existing `wallet_reconciliation_notification_outbox` in migration `0014` is a notification-delivery queue tied to reconciliation alerts; it is not a generic domain-event outbox and must remain separate.
+The current application uses `pgxpool.Pool` and domain stores that begin and commit their own `pgx.Tx` instances. Some flows call Blnk between local state transitions. The existing `wallet_reconciliation_notification_outbox` in migration `0014` is a notification-delivery queue tied to reconciliation alerts; it remains separate.
 
-Therefore this document does not claim that an event can currently be appended atomically to every business transaction. Before introducing a shared runtime:
+A transaction-scoped append primitive now exists in `internal/platform/events`: it accepts the caller's existing transaction and never opens or commits one. Migration `0046` adds `wallet_event_outbox`. The demo-only Paylinks create/status-transition/expiry paths append their events using the same transaction as the aggregate update. The `wallet_paylinks.aggregate_version` is incremented on each state transition. An opt-in PostgreSQL integration test uses a temporary table to verify caller rollback, commit, and duplicate event-ID behavior.
 
-1. Define a small transaction/query interface around the actual pgx transaction used by a command.
-2. Pass that transaction into both aggregate persistence and outbox append; do not open a second transaction in the outbox repository.
-3. Refactor one low-risk, non-financial workflow first and prove rollback atomicity with PostgreSQL integration tests.
+This is an initial producer-side pilot, not a complete shared runtime. There is no dispatcher, broker, inbox, retry worker, replay tooling, or consumer yet. The integration test has been added but has not been executed. Before expanding the runtime:
+
+1. Execute the Paylinks event/outbox integration tests against PostgreSQL and verify migration `0046` on a disposable database.
+2. Add a lease-based dispatcher only after selecting an operational transport and defining retry/dead-letter runbooks.
+3. Add an inbox only alongside a concrete consumer and its duplicate/order/idempotency tests.
 4. For financial flows, map every state transition around Blnk and prove retry/reconciliation behavior before emitting externally consumed facts.
-5. Add inbox processing only with a real consumer and its idempotency tests.
-6. Keep the current notification outbox isolated.
+5. Keep the current notification outbox isolated.
 
 No generic publisher, broker, outbox migration, inbox migration, or production event emission is implemented by this document.
 
