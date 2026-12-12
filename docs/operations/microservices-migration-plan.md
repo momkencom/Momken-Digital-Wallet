@@ -114,3 +114,12 @@ Exit criteria: no legacy code accesses extracted tables, no shared-schema writes
 
 
 - Added a sampled query-level dependency matrix to `docs/architecture/data-ownership-inventory.md` after inspecting the PostgreSQL stores for statements, reconciliation, settlements, purchases, transfers and currency policies. It confirms direct cross-context SQL reads in statements, reconciliation and settlements; these packages cannot yet be extracted by simply moving their tables.
+
+
+## Phase 1 event-contract progress
+
+- Added `docs/architecture/event-contracts.md` defining the versioned event envelope, candidate event catalog, producer-owned transactional outbox, consumer-owned inbox, delivery/retry semantics, privacy controls, and Blnk/financial workflow constraints.
+- Added ADR 0003, `docs/adr/0003-event-delivery-and-transactional-outbox.md`, accepting the architecture direction while explicitly deferring runtime implementation and broker selection.
+- Repository inspection confirmed domain stores create and commit their own pgx transactions. Some workflows also coordinate local PostgreSQL transitions with remote Blnk operations. The existing migration 0014 outbox is specific to reconciliation notifications and is not a generic event outbox.
+- Therefore no generic publisher, broker, outbox/inbox schema, or event emission was implemented. A transaction-scoped persistence seam and PostgreSQL rollback/idempotency integration tests are prerequisites.
+- No business behavior, financial semantics, or database schema changed. No tests or CI were run.
