@@ -111,3 +111,6 @@ Exit criteria: no legacy code accesses extracted tables, no shared-schema writes
 - Key blockers recorded: shared `wallet_users` foreign keys, merchant purchase/refund references to wallets and versioned policies, settlement/payout references across merchant workflow records, and paylink event ownership.
 - No schema, migration, application query, or runtime behavior was changed. No database split is approved by this inventory.
 - Next gate: complete the migration-wide DDL and Go query read/write inventory, then define a removal strategy for every cross-context foreign key before choosing the first service to extract.
+
+
+- Added a sampled query-level dependency matrix to `docs/architecture/data-ownership-inventory.md` after inspecting the PostgreSQL stores for statements, reconciliation, settlements, purchases, transfers and currency policies. It confirms direct cross-context SQL reads in statements, reconciliation and settlements; these packages cannot yet be extracted by simply moving their tables.
