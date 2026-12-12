@@ -46,3 +46,18 @@ Table names above are limited to those confirmed in the inspected migration file
 - Produce a complete table/column owner matrix and a cross-context FK list with a removal strategy for each FK.
 - Verify statement/reporting queries against Blnk and local workflow records.
 - Only then approve the first physical database split.
+
+## Query-level read/write evidence sampled
+
+A targeted review of six PostgreSQL store files found these table dependencies (the list is limited to the SQL references visible in those files):
+
+| Go package | Tables referenced | Architectural implication |
+|---|---|---|
+| `internal/statements` | `wallets`, `wallet_users`, `wallet_merchants`, `wallet_purchases`, `wallet_purchase_refunds`, `wallet_transfers`, `wallet_synthetic_fundings` | Statements is a cross-context read model, not an isolated write-owning service today. Replace joins with projections or query APIs before splitting databases. |
+| `internal/reconciliation` | `wallet_transfers`, `wallet_synthetic_fundings`, `wallet_purchases`, `wallet_purchase_refunds` | Reconciliation consumes workflow records from multiple contexts and must use stable references plus Blnk data. Prefer read projections/events rather than direct foreign-database SQL. |
+| `internal/settlements` | `wallet_merchant_settlement_batches`, `wallet_merchants`, `wallet_users`, `wallet_merchant_settlement_items`, `wallet_security_audit`, `wallet_purchases`, `wallet_purchase_refunds` | Settlement currently crosses merchant profile, purchase/refund, identity and audit data. These reads are an extraction blocker. |
+| `internal/purchases` | `wallet_purchases`, `wallet_merchant_points`, `wallet_merchants`, `wallet_users`, `wallets`, `wallet_security_audit` | Merchant purchase processing is coupled to wallet/customer and identity/audit records. |
+| `internal/transfers` | `wallet_transfers`, `wallet_security_audit`, `wallets`, `wallet_users` | Transfer workflow uses wallet and identity references; convert them to stable IDs/contracts and keep authorization at the edge/service boundary. |
+| `internal/currencypolicies` | `wallet_currency_policies`, `wallet_security_audit` | Policy storage is comparatively cohesive, but audit persistence remains shared. |
+
+This confirms that package ownership and SQL ownership are not yet the same thing. In particular, statements, reconciliation and settlements are cross-context consumers. Their current joins should be preserved in behavior while their data access is redesigned around event-fed read models or explicit APIs.
