@@ -2,10 +2,13 @@ package paylinks
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"time"
+
+	eventstore "github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/platform/events"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"time"
 )
 
 type PostgresStore struct{ pool *pgxpool.Pool }
@@ -17,11 +20,14 @@ func (s *PostgresStore) Create(ctx context.Context, l Link) (Link, error) {
 		return Link{}, err
 	}
 	defer tx.Rollback(ctx)
-	err = tx.QueryRow(ctx, `INSERT INTO wallet_paylinks(id,owner_user_id,title,amount_minor,currency,description,status,demo,created_at,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING created_at,expires_at`, l.ID, l.OwnerUserID, l.Title, l.AmountMinor, l.Currency, l.Description, l.Status, l.Demo, l.CreatedAt, l.ExpiresAt).Scan(&l.CreatedAt, &l.ExpiresAt)
+	err = tx.QueryRow(ctx, `INSERT INTO wallet_paylinks(id,owner_user_id,title,amount_minor,currency,description,status,demo,created_at,expires_at,aggregate_version) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,1) RETURNING created_at,expires_at`, l.ID, l.OwnerUserID, l.Title, l.AmountMinor, l.Currency, l.Description, l.Status, l.Demo, l.CreatedAt, l.ExpiresAt).Scan(&l.CreatedAt, &l.ExpiresAt)
 	if err != nil {
 		return Link{}, err
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO wallet_paylink_events(paylink_id,event_type,created_at) VALUES($1,'created',$2)`, l.ID, l.CreatedAt); err != nil {
+		return Link{}, err
+	}
+	if err = appendPaylinkEvent(ctx, tx, l, "merchant.paylink.created", 1); err != nil {
 		return Link{}, err
 	}
 	if err = tx.Commit(ctx); err != nil {
@@ -70,7 +76,8 @@ func (s *PostgresStore) Transition(ctx context.Context, owner, id, status string
 	}
 	defer tx.Rollback(ctx)
 	var l Link
-	err = tx.QueryRow(ctx, `UPDATE wallet_paylinks SET status=CASE WHEN expires_at <= $4 THEN 'expired' ELSE $3 END WHERE id=$1 AND ($2 = '' OR owner_user_id=$2) AND status='unpaid' AND demo IS TRUE RETURNING id,owner_user_id,title,amount_minor,currency,description,status,demo,created_at,expires_at`, id, owner, status, now).Scan(&l.ID, &l.OwnerUserID, &l.Title, &l.AmountMinor, &l.Currency, &l.Description, &l.Status, &l.Demo, &l.CreatedAt, &l.ExpiresAt)
+	var aggregateVersion int64
+	err = tx.QueryRow(ctx, `UPDATE wallet_paylinks SET status=CASE WHEN expires_at <= $4 THEN 'expired' ELSE $3 END,aggregate_version=aggregate_version+1 WHERE id=$1 AND ($2 = '' OR owner_user_id=$2) AND status='unpaid' AND demo IS TRUE RETURNING id,owner_user_id,title,amount_minor,currency,description,status,demo,created_at,expires_at,aggregate_version`, id, owner, status, now).Scan(&l.ID, &l.OwnerUserID, &l.Title, &l.AmountMinor, &l.Currency, &l.Description, &l.Status, &l.Demo, &l.CreatedAt, &l.ExpiresAt, &aggregateVersion)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var current string
 		lookupErr := tx.QueryRow(ctx, `SELECT status FROM wallet_paylinks WHERE id=$1 AND ($2 = '' OR owner_user_id=$2)`, id, owner).Scan(&current)
@@ -87,6 +94,9 @@ func (s *PostgresStore) Transition(ctx context.Context, owner, id, status string
 	}
 	eventType := map[string]string{"paid": "sandbox_paid", "cancelled": "cancelled", "expired": "expired"}[l.Status]
 	if _, err = tx.Exec(ctx, `INSERT INTO wallet_paylink_events(paylink_id,event_type,created_at) VALUES($1,$2,$3)`, l.ID, eventType, now); err != nil {
+		return Link{}, err
+	}
+	if err = appendPaylinkEvent(ctx, tx, l, "merchant.paylink.status_changed", aggregateVersion); err != nil {
 		return Link{}, err
 	}
 	if err = tx.Commit(ctx); err != nil {
@@ -141,28 +151,60 @@ func (s *PostgresStore) expireDue(ctx context.Context, owner, id string, now tim
 		return err
 	}
 	defer tx.Rollback(ctx)
-	rows, err := tx.Query(ctx, `UPDATE wallet_paylinks SET status='expired' WHERE status='unpaid' AND expires_at <= $3 AND ($1='' OR owner_user_id=$1) AND ($2='' OR id=$2) RETURNING id`, owner, id, now)
+	rows, err := tx.Query(ctx, `UPDATE wallet_paylinks SET status='expired',aggregate_version=aggregate_version+1 WHERE status='unpaid' AND expires_at <= $3 AND ($1='' OR owner_user_id=$1) AND ($2='' OR id=$2) RETURNING id,aggregate_version`, owner, id, now)
 	if err != nil {
 		return err
 	}
-	ids := make([]string, 0)
+	type expiredPaylink struct { id string; version int64 }
+	ids := make([]expiredPaylink, 0)
 	for rows.Next() {
-		var paylinkID string
-		if err := rows.Scan(&paylinkID); err != nil {
+		var item expiredPaylink
+		if err := rows.Scan(&item.id, &item.version); err != nil {
 			rows.Close()
 			return err
 		}
-		ids = append(ids, paylinkID)
+		ids = append(ids, item)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
 		return err
 	}
 	rows.Close()
-	for _, paylinkID := range ids {
-		if _, err := tx.Exec(ctx, `INSERT INTO wallet_paylink_events(paylink_id,event_type,created_at) VALUES($1,'expired',$2)`, paylinkID, now); err != nil {
+	for _, item := range ids {
+		if _, err := tx.Exec(ctx, `INSERT INTO wallet_paylink_events(paylink_id,event_type,created_at) VALUES($1,'expired',$2)`, item.id, now); err != nil {
+			return err
+		}
+		link := Link{ID: item.id, Status: "expired", Demo: true}
+		if err := appendPaylinkEvent(ctx, tx, link, "merchant.paylink.status_changed", item.version); err != nil {
 			return err
 		}
 	}
 	return tx.Commit(ctx)
+}
+
+func appendPaylinkEvent(ctx context.Context, tx pgx.Tx, link Link, eventType string, aggregateVersion int64) error {
+	eventID, err := eventstore.NewID()
+	if err != nil {
+		return err
+	}
+	payload, err := json.Marshal(struct {
+		PaylinkID string `json:"paylink_id"`
+		Status string `json:"status"`
+		AmountMinor int64 `json:"amount_minor"`
+		Currency string `json:"currency"`
+		Demo bool `json:"demo"`
+	}{
+		PaylinkID: link.ID, Status: link.Status, AmountMinor: link.AmountMinor,
+		Currency: link.Currency, Demo: link.Demo,
+	})
+	if err != nil {
+		return err
+	}
+	return eventstore.Append(ctx, tx, eventstore.Event{
+		EventID: eventID, EventType: eventType, SchemaVersion: 1,
+		OccurredAt: time.Now().UTC(), Producer: "merchant",
+		AggregateType: "paylink", AggregateID: link.ID,
+		AggregateVersion: aggregateVersion, CorrelationID: link.ID,
+		Payload: payload,
+	})
 }
