@@ -27,7 +27,7 @@ func (s *PostgresStore) Create(ctx context.Context, l Link) (Link, error) {
 	if _, err = tx.Exec(ctx, `INSERT INTO wallet_paylink_events(paylink_id,event_type,created_at) VALUES($1,'created',$2)`, l.ID, l.CreatedAt); err != nil {
 		return Link{}, err
 	}
-	if err = appendPaylinkEvent(ctx, tx, l, "merchant.paylink.created", 1); err != nil {
+	if err = appendPaylinkEvent(ctx, tx, l, "merchant.paylink.created", 1, l.CreatedAt); err != nil {
 		return Link{}, err
 	}
 	if err = tx.Commit(ctx); err != nil {
@@ -96,7 +96,7 @@ func (s *PostgresStore) Transition(ctx context.Context, owner, id, status string
 	if _, err = tx.Exec(ctx, `INSERT INTO wallet_paylink_events(paylink_id,event_type,created_at) VALUES($1,$2,$3)`, l.ID, eventType, now); err != nil {
 		return Link{}, err
 	}
-	if err = appendPaylinkEvent(ctx, tx, l, "merchant.paylink.status_changed", aggregateVersion); err != nil {
+	if err = appendPaylinkEvent(ctx, tx, l, "merchant.paylink.status_changed", aggregateVersion, now); err != nil {
 		return Link{}, err
 	}
 	if err = tx.Commit(ctx); err != nil {
@@ -151,15 +151,20 @@ func (s *PostgresStore) expireDue(ctx context.Context, owner, id string, now tim
 		return err
 	}
 	defer tx.Rollback(ctx)
-	rows, err := tx.Query(ctx, `UPDATE wallet_paylinks SET status='expired',aggregate_version=aggregate_version+1 WHERE status='unpaid' AND expires_at <= $3 AND ($1='' OR owner_user_id=$1) AND ($2='' OR id=$2) RETURNING id,aggregate_version`, owner, id, now)
+	rows, err := tx.Query(ctx, `UPDATE wallet_paylinks SET status='expired',aggregate_version=aggregate_version+1 WHERE status='unpaid' AND expires_at <= $3 AND ($1='' OR owner_user_id=$1) AND ($2='' OR id=$2) RETURNING id,aggregate_version,amount_minor,currency`, owner, id, now)
 	if err != nil {
 		return err
 	}
-	type expiredPaylink struct { id string; version int64 }
+	type expiredPaylink struct {
+		id string
+		version int64
+		amountMinor int64
+		currency string
+	}
 	ids := make([]expiredPaylink, 0)
 	for rows.Next() {
 		var item expiredPaylink
-		if err := rows.Scan(&item.id, &item.version); err != nil {
+		if err := rows.Scan(&item.id, &item.version, &item.amountMinor, &item.currency); err != nil {
 			rows.Close()
 			return err
 		}
@@ -174,15 +179,15 @@ func (s *PostgresStore) expireDue(ctx context.Context, owner, id string, now tim
 		if _, err := tx.Exec(ctx, `INSERT INTO wallet_paylink_events(paylink_id,event_type,created_at) VALUES($1,'expired',$2)`, item.id, now); err != nil {
 			return err
 		}
-		link := Link{ID: item.id, Status: "expired", Demo: true}
-		if err := appendPaylinkEvent(ctx, tx, link, "merchant.paylink.status_changed", item.version); err != nil {
+		link := Link{ID: item.id, Status: "expired", Demo: true, AmountMinor: item.amountMinor, Currency: item.currency}
+		if err := appendPaylinkEvent(ctx, tx, link, "merchant.paylink.status_changed", item.version, now); err != nil {
 			return err
 		}
 	}
 	return tx.Commit(ctx)
 }
 
-func appendPaylinkEvent(ctx context.Context, tx pgx.Tx, link Link, eventType string, aggregateVersion int64) error {
+func appendPaylinkEvent(ctx context.Context, tx pgx.Tx, link Link, eventType string, aggregateVersion int64, occurredAt time.Time) error {
 	eventID, err := eventstore.NewID()
 	if err != nil {
 		return err
@@ -202,7 +207,7 @@ func appendPaylinkEvent(ctx context.Context, tx pgx.Tx, link Link, eventType str
 	}
 	return eventstore.Append(ctx, tx, eventstore.Event{
 		EventID: eventID, EventType: eventType, SchemaVersion: 1,
-		OccurredAt: time.Now().UTC(), Producer: "merchant",
+		OccurredAt: occurredAt.UTC(), Producer: "merchant",
 		AggregateType: "paylink", AggregateID: link.ID,
 		AggregateVersion: aggregateVersion, CorrelationID: link.ID,
 		Payload: payload,
