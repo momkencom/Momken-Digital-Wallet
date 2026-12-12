@@ -84,7 +84,7 @@ Exit criteria: no legacy code accesses extracted tables, no shared-schema writes
 - Current implementation: one Go API process in `cmd/api/main.go`.
 - Current persistence: shared application PostgreSQL pool; separate Blnk PostgreSQL is already documented.
 - Existing domain packages: auth, currency policies, fees, KYC, ledger adapter, limits, partners, paylinks, phone verification, purchases, reconciliation, settlements, statements, synthetic funding, transfers, wallets, recipients, and platform infrastructure.
-- Existing migration history: 45 SQL migration files through 0045. Do not replay all migrations in every service; create per-context baselines and preserve immutable audit/financial records.
+- Existing migration history: 46 SQL migration files through 0046. Migration 0046 introduces the domain-event outbox and Paylinks aggregate version. Do not replay all migrations in every service; create per-context baselines and preserve immutable audit/financial records.
 - Existing ADR 0001 chose a modular monolith for the initial stage. ADR 0002 defines microservices as the target while keeping incremental extraction as the migration strategy.
 
 ## Explicit non-goals in this plan
@@ -123,3 +123,13 @@ Exit criteria: no legacy code accesses extracted tables, no shared-schema writes
 - Repository inspection confirmed domain stores create and commit their own pgx transactions. Some workflows also coordinate local PostgreSQL transitions with remote Blnk operations. The existing migration 0014 outbox is specific to reconciliation notifications and is not a generic event outbox.
 - Therefore no generic publisher, broker, outbox/inbox schema, or event emission was implemented. A transaction-scoped persistence seam and PostgreSQL rollback/idempotency integration tests are prerequisites.
 - No business behavior, financial semantics, or database schema changed. No tests or CI were run.
+
+
+## Phase 1 transactional outbox pilot progress
+
+- Added `internal/platform/events` with a versioned event envelope, validation, ID generation, and a transaction-scoped `Append` operation. The operation accepts the caller's existing `pgx.Tx`-compatible executor and never opens or commits a transaction.
+- Added migration `0046_domain_event_outbox.sql` with unique event IDs, per-aggregate version uniqueness, JSON object checks, publication state/lease constraints, and due/aggregate indexes. Existing reconciliation notification outbox remains unchanged.
+- Integrated the pilot into demo-only Paylinks creation, terminal state transitions, and automatic expiry. The aggregate version and event append are persisted in the same transaction as the existing paylink state and timeline updates.
+- Added unit tests for event-envelope validation and an opt-in PostgreSQL integration test covering rollback, commit visibility, and duplicate event IDs using a temporary table. Tests have not been executed; the integration test requires `APP_DATABASE_URL`.
+- No dispatcher, broker, inbox, retry worker, or production event consumer exists yet. No financial transfer, purchase, Blnk, settlement, or payout workflow was modified.
+- Verification status: code and SQL were reviewed from GitHub file contents only. Formatting, compilation, migration execution, and tests remain unverified. Next gate is to run the focused Go tests and apply migration 0046 to a disposable PostgreSQL database before extending the pilot.
