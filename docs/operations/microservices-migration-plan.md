@@ -102,3 +102,12 @@ Exit criteria: no legacy code accesses extracted tables, no shared-schema writes
 - Added `docs/architecture/boundary-tests.md` documenting the guard and its current scope.
 - Verification status: the focused Go test has not been executed in this GitHub-only step. Treat the guard as implemented but unverified until `go test ./internal/architecture` runs in a Go 1.25.3 environment.
 - Domain-to-domain import inventory, SQL/table ownership inventory, and the broader Phase 1 controls remain open. No runtime behavior or database schema was changed.
+
+
+## Phase 1 schema-coupling progress
+
+- Added `docs/architecture/data-ownership-inventory.md` with an initial logical owner map for confirmed tables and concrete cross-context foreign-key coupling observed in representative migrations.
+- Confirmed the repository has 45 ordered SQL migrations (`0001`–`0045`). This is not yet a complete schema/query audit: the inventory explicitly marks unverified tables and unresolved audit ownership.
+- Key blockers recorded: shared `wallet_users` foreign keys, merchant purchase/refund references to wallets and versioned policies, settlement/payout references across merchant workflow records, and paylink event ownership.
+- No schema, migration, application query, or runtime behavior was changed. No database split is approved by this inventory.
+- Next gate: complete the migration-wide DDL and Go query read/write inventory, then define a removal strategy for every cross-context foreign key before choosing the first service to extract.
