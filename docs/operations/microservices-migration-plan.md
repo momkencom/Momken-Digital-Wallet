@@ -20,7 +20,7 @@ Exit criteria: approved service boundaries, explicit owners, API compatibility p
 - [ ] Add module dependency rules and architecture tests.
 - [ ] Remove cross-module database access; each module exposes application ports.
 - [ ] Define repository interfaces and transaction boundaries per bounded context.
-- [ ] Add an outbox abstraction and event envelope without changing external behavior.
+- [x] Add the event envelope and transaction-scoped producer outbox append seam (initial demo-only Paylinks pilot; dispatcher/inbox remain open).
 - [ ] Add correlation/causation IDs and OpenTelemetry propagation.
 - [ ] Add contract tests for current public OpenAPI endpoints.
 - [ ] Inventory every table, migration, trigger, foreign key, and SQL query by future owning context.
