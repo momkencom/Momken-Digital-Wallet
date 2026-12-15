@@ -1,0 +1,30 @@
+# Production-style Docker Compose routing overlay for the development server.
+# Run with:
+#   docker compose -p momken-digital-wallet-dev -f docker-compose.yml -f docker-compose.deploy.yml up -d --build
+#
+# The API remains on the private Compose network for PostgreSQL/Redis/Blnk and
+# joins Coolify's shared proxy network only for inbound HTTPS routing.
+services:
+  api:
+    networks:
+      - default
+      - coolify
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=coolify"
+      - "traefik.http.routers.momken-wallet-api-http.rule=Host(`api.wallet.momken.com`)"
+      - "traefik.http.routers.momken-wallet-api-http.entrypoints=http"
+      - "traefik.http.routers.momken-wallet-api-http.middlewares=momken-wallet-api-https"
+      - "traefik.http.middlewares.momken-wallet-api-https.redirectscheme.scheme=https"
+      - "traefik.http.middlewares.momken-wallet-api-https.redirectscheme.permanent=true"
+      - "traefik.http.routers.momken-wallet-api.rule=Host(`api.wallet.momken.com`)"
+      - "traefik.http.routers.momken-wallet-api.entrypoints=https"
+      - "traefik.http.routers.momken-wallet-api.tls=true"
+      - "traefik.http.routers.momken-wallet-api.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.momken-wallet-api.service=momken-wallet-api"
+      - "traefik.http.services.momken-wallet-api.loadbalancer.server.port=8080"
+
+networks:
+  coolify:
+    external: true
+    name: coolify
