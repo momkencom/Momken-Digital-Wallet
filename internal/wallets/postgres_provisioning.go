@@ -73,10 +73,15 @@ func (s *PostgresProvisioningStore) CompleteCustomerActivation(ctx context.Conte
 		RETURNING u.id
 	`,userID).Scan(&activated)
 	if errors.Is(err,pgx.ErrNoRows) {
-		var status string
-		if qerr:=tx.QueryRow(ctx,`SELECT status FROM wallet_users WHERE id=$1`,userID).Scan(&status);qerr!=nil || status!="active" {
-			return ErrProvisioningNeedsReview
-		}
+		var alreadyComplete bool
+		qerr:=tx.QueryRow(ctx,`
+			SELECT u.status='active' AND u.blnk_identity_state='ready'
+			  AND EXISTS (SELECT 1 FROM wallet_kyc_cases k WHERE k.user_id=u.id AND k.status='verified')
+			  AND (SELECT count(*) FROM wallets w WHERE w.owner_user_id=u.id AND w.status='active'
+			       AND w.provisioning_state='ready' AND w.blnk_balance_id IS NOT NULL)=3
+			FROM wallet_users u WHERE u.id=$1
+		`,userID).Scan(&alreadyComplete)
+		if qerr!=nil || !alreadyComplete { return ErrProvisioningNeedsReview }
 		return tx.Commit(ctx)
 	}
 	if err!=nil{return err}
