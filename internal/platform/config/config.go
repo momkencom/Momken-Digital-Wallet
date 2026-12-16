@@ -132,7 +132,7 @@ func Load() (Config, error) {
 		KYCIdentityHMACSecret: strings.TrimSpace(os.Getenv("KYC_IDENTITY_HMAC_SECRET")),
 		EvidenceStorageEnabled: evidenceEnabled,
 		EvidenceS3Endpoint: strings.TrimSpace(os.Getenv("KYC_EVIDENCE_S3_ENDPOINT")),
-		EvidenceS3Region: strings.TrimSpace(os.Getenv("KYC_EVIDENCE_S3_REGION")),
+		EvidenceS3Region: strings.TrimSpace(env("KYC_EVIDENCE_S3_REGION", "us-east-1")),
 		EvidenceS3Bucket: strings.TrimSpace(os.Getenv("KYC_EVIDENCE_S3_BUCKET")),
 		EvidenceS3AccessKeyID: strings.TrimSpace(os.Getenv("KYC_EVIDENCE_S3_ACCESS_KEY_ID")),
 		EvidenceS3SecretAccessKey: os.Getenv("KYC_EVIDENCE_S3_SECRET_ACCESS_KEY"),
@@ -159,7 +159,7 @@ func Load() (Config, error) {
 	if cfg.KYCDataEncryptionKey != "" && (len(cfg.KYCDataEncryptionKey) < 32 || len(cfg.KYCIdentityHMACSecret) < 32) {
 		return Config{}, fmt.Errorf("KYC secrets must contain at least 32 characters")
 	}
-	evidenceConfigValues := []string{cfg.EvidenceS3Endpoint, cfg.EvidenceS3Region, cfg.EvidenceS3Bucket, cfg.EvidenceS3AccessKeyID, cfg.EvidenceS3SecretAccessKey}
+	evidenceConfigValues := []string{cfg.EvidenceS3Endpoint, cfg.EvidenceS3Bucket, cfg.EvidenceS3AccessKeyID, cfg.EvidenceS3SecretAccessKey}
 	evidenceAny := false
 	evidenceComplete := true
 	for _, value := range evidenceConfigValues {
