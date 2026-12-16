@@ -548,6 +548,40 @@ func (s *PostgresStore) CreateProvisionalPhoneUser(ctx context.Context, u User, 
 	return u, nil
 }
 
+func (s *PostgresStore) RefreshProvisionalPhoneContinuation(ctx context.Context, userID, phone, continuationID, tokenHash string, createdAt, expiresAt time.Time) error {
+	if s==nil || s.pool==nil || userID=="" || phone=="" || continuationID=="" ||
+		len(tokenHash)!=64 || !expiresAt.After(createdAt) {
+		return ErrInvalidInput
+	}
+	tx,err:=s.pool.Begin(ctx)
+	if err!=nil{return err}
+	defer tx.Rollback(ctx)
+	var savedPhone,role,status string
+	var verifiedAt *time.Time
+	err=tx.QueryRow(ctx,`
+		SELECT phone_e164,role,status,phone_verified_at
+		FROM wallet_users WHERE id=$1 FOR UPDATE
+	`,userID).Scan(&savedPhone,&role,&status,&verifiedAt)
+	if errors.Is(err,pgx.ErrNoRows) || savedPhone!=phone || role!="customer" ||
+		status!="pending_verification" || verifiedAt==nil {
+		return ErrInvalidCredentials
+	}
+	if err!=nil{return err}
+	if _,err=tx.Exec(ctx,`
+		UPDATE wallet_onboarding_continuations SET revoked_at=$2
+		WHERE user_id=$1 AND consumed_at IS NULL AND revoked_at IS NULL
+	`,userID,createdAt);err!=nil{return err}
+	if _,err=tx.Exec(ctx,`
+		INSERT INTO wallet_onboarding_continuations(id,user_id,phone_e164,token_hash,created_at,expires_at)
+		VALUES($1,$2,$3,$4,$5,$6)
+	`,continuationID,userID,phone,tokenHash,createdAt,expiresAt);err!=nil{return err}
+	if _,err=tx.Exec(ctx,`
+		INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id)
+		VALUES($1,'auth.phone_preauth.onboarding_continuation_renewed','user',$1)
+	`,userID);err!=nil{return err}
+	return tx.Commit(ctx)
+}
+
 func (s *PostgresStore) ResolvePreAuthPhone(ctx context.Context, phone string) (User, bool, error) {
 	user, err := scanUser(s.pool.QueryRow(ctx, `SELECT id,email,password_hash,role,status,created_at,account_number,phone_e164,phone_verified_at,display_name,alternate_number,first_name,second_name,third_name,last_name,gender FROM wallet_users WHERE phone_e164=$1`, phone))
 	if errors.Is(err, pgx.ErrNoRows) {
