@@ -25,12 +25,17 @@ func scanCase(row pgx.Row) (Case, error) {
 
 func mapWriteError(err error) error {
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-		if strings.Contains(pgErr.ConstraintName, "fingerprint") {
-			return ErrDuplicateDocument
+	if errors.As(err, &pgErr) {
+		if pgErr.Code == "23505" {
+			if strings.Contains(pgErr.ConstraintName, "fingerprint") {
+				return ErrDuplicateDocument
+			}
+			if strings.Contains(pgErr.ConstraintName, "pending_case") {
+				return ErrActiveCaseExists
+			}
 		}
-		if strings.Contains(pgErr.ConstraintName, "pending_case") {
-			return ErrActiveCaseExists
+		if pgErr.Code == "23514" && pgErr.ConstraintName == "wallet_kyc_case_requires_clean_evidence" {
+			return ErrEvidenceRequired
 		}
 	}
 	return err
