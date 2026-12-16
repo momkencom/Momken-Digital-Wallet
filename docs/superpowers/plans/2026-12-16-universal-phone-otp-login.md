@@ -47,7 +47,7 @@
 ### Task 2: Anonymous pre-auth challenge persistence and service
 
 **Files:**
-- Create: migrations/0021_phone_pre_auth_challenges.sql (choose the next unused migration after checking the branch)
+- Create: migrations/0046_phone_pre_auth_challenges.sql
 - Modify: internal/phoneverification/service.go
 - Modify: internal/phoneverification/postgres.go
 - Test: internal/phoneverification/preauth_test.go
@@ -129,7 +129,7 @@
 ### Task 6: One-page phone → OTP → destination experience
 
 **Files:**
-- Modify: src/components/wallet-client.tsx (or the actual login component identified by the route tree)
+- Modify: src/app/page.tsx and src/components/wallet-client.tsx (login is currently rendered from the root page and wallet client)
 - Modify: src/app page/router entry if login is split across route groups
 - Test: e2e/phone-only-login.spec.ts
 
