@@ -2,6 +2,8 @@ package kyc
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"strings"
 	"testing"
@@ -151,4 +153,56 @@ func TestKYCSubmissionFailsClosedWithoutSecrets(t *testing.T) {
 	if !errors.Is(err, ErrKYCUnavailable) {
 		t.Fatalf("missing KYC secrets must disable submission: %v", err)
 	}
+}
+
+type onboardingFakeStore struct {
+	*fakeStore
+	resolvedUserID string
+	resolvedHash string
+	onboardingHash string
+	onboardingCase Case
+	resolveErr error
+	submitErr error
+}
+func (s *onboardingFakeStore) ResolveOnboardingContinuation(_ context.Context, tokenHash string) (string,error) {
+	s.resolvedHash=tokenHash
+	if s.resolveErr!=nil { return "",s.resolveErr }
+	return s.resolvedUserID,nil
+}
+func (s *onboardingFakeStore) SubmitOnboardingCase(_ context.Context, c Case, tokenHash string) (Case,error) {
+	s.onboardingCase=c
+	s.onboardingHash=tokenHash
+	if s.submitErr!=nil { return Case{},s.submitErr }
+	return c,nil
+}
+func TestSubmitOnboardingUsesResolvedIdentityAndOnlyTokenHash(t *testing.T) {
+	store:=&onboardingFakeStore{fakeStore:&fakeStore{},resolvedUserID:"pending-customer-1"}
+	service:=NewService(store,strings.Repeat("e",32),strings.Repeat("h",32))
+	service.now=func() time.Time{return time.Date(2026,12,16,12,0,0,0,time.UTC)}
+	token:="opaque-onboarding-continuation-token-with-high-entropy"
+	sum:=sha256.Sum256([]byte(token))
+	expectedHash:=hex.EncodeToString(sum[:])
+	expiry:=time.Date(2030,1,1,0,0,0,0,time.UTC)
+	got,err:=service.Submit(context.Background(),SubmitRequest{
+		OnboardingToken:token,LegalName:"Test Customer",DateOfBirth:"1995-01-01",
+		DocumentType:"passport",IssuingCountry:"YE",DocumentNumber:"123456789",
+		DocumentExpiryDate:&expiry,ConsentVersion:ConsentVersionV1,Consented:true,
+	})
+	if err!=nil {t.Fatal(err)}
+	if got.Status!=StatusSubmitted || store.onboardingCase.UserID!="pending-customer-1" {
+		t.Fatalf("case must be bound to the account resolved by continuation: got=%+v stored=%+v",got,store.onboardingCase)
+	}
+	if store.resolvedHash!=expectedHash || store.onboardingHash!=expectedHash {
+		t.Fatalf("only SHA-256 token hash should be passed to the store: resolved=%q submitted=%q expected=%q",store.resolvedHash,store.onboardingHash,expectedHash)
+	}
+	if store.submitted.ID!="" {
+		t.Fatal("onboarding submission must use atomic continuation store method, not regular submission")
+	}
+}
+func TestSubmitOnboardingRejectsMalformedContinuation(t *testing.T) {
+	store:=&onboardingFakeStore{fakeStore:&fakeStore{},resolvedUserID:"pending-customer-1"}
+	service:=NewService(store,strings.Repeat("e",32),strings.Repeat("h",32))
+	_,err:=service.Submit(context.Background(),SubmitRequest{OnboardingToken:"short"})
+	if !errors.Is(err,ErrInvalidRequest) {t.Fatalf("malformed continuation must fail closed: %v",err)}
+	if store.resolvedHash!="" {t.Fatal("malformed token must not reach the continuation store")}
 }
