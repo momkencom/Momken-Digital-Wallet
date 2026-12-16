@@ -17,10 +17,14 @@ type Handler struct {
 	auth    *auth.Service
 	service *Service
 	checker wallets.AdminPermissionChecker
+	activation *wallets.CustomerActivationService
 }
 
 func NewHandler(a *auth.Service, s *Service, c wallets.AdminPermissionChecker) http.Handler {
-	h := &Handler{a, s, c}
+	return NewHandlerWithActivation(a,s,c,nil)
+}
+func NewHandlerWithActivation(a *auth.Service, s *Service, c wallets.AdminPermissionChecker, activation *wallets.CustomerActivationService) http.Handler {
+	h := &Handler{auth:a,service:s,checker:c,activation:activation}
 	m := http.NewServeMux()
 	m.HandleFunc("POST /v1/kyc/cases", h.submit)
 	m.HandleFunc("POST /v1/kyc/onboarding/cases", h.submitOnboarding)
@@ -191,6 +195,14 @@ func (h *Handler) approve(w http.ResponseWriter, r *http.Request) {
 	c, e := h.service.Approve(r.Context(), r.PathValue("id"), u.ID)
 	if e != nil {
 		kycError(w, e)
+		return
+	}
+	if h.activation != nil {
+		if activationErr:=h.activation.Activate(r.Context(),c.UserID);activationErr!=nil {
+			writeKYC(w,http.StatusAccepted,map[string]any{"case":c,"activation_status":"pending","message":"KYC approved; account activation is pending wallet provisioning reconciliation"})
+			return
+		}
+		writeKYC(w,http.StatusOK,map[string]any{"case":c,"activation_status":"active"})
 		return
 	}
 	writeKYC(w, 200, map[string]any{"case": c})
