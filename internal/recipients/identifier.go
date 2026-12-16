@@ -87,3 +87,17 @@ func NormalizeIdentifier(input string) (Identifier, error) {
 	}
 	return Identifier{Type: IdentifierMobile, Value: "+" + n}, nil
 }
+
+// NormalizeYemenLoginPhone accepts only the nine ASCII local digits used by
+// the passwordless login contract and returns their canonical E.164 value.
+func NormalizeYemenLoginPhone(local string) (string, error) {
+	if len(local) != 9 || local[0] != '7' {
+		return "", ErrInvalidIdentifier
+	}
+	for i := 0; i < len(local); i++ {
+		if local[i] < '0' || local[i] > '9' {
+			return "", ErrInvalidIdentifier
+		}
+	}
+	return "+967" + local, nil
+}

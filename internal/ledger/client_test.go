@@ -715,3 +715,27 @@ func TestListTransactionsForBalanceAggregatesAtomicSplitLegsBeforePagination(t *
 		t.Fatalf("split legs must become one exact gross wallet movement: total=%d rows=%#v", total, got)
 	}
 }
+
+func TestCreateIdentityForPhoneDoesNotInventEmail(t *testing.T) {
+	server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+		if r.Method!=http.MethodPost || r.URL.Path!="/identities" {t.Fatalf("unexpected request: %s %s",r.Method,r.URL.Path)}
+		if r.Header.Get("X-Blnk-Key")!="provisioning-test-key" {t.Fatal("missing provisioning key")}
+		var body map[string]any
+		if err:=json.NewDecoder(r.Body).Decode(&body);err!=nil {t.Fatal(err)}
+		if body["identity_type"]!="individual" || body["phone_number"]!="+967777454765" || body["category"]!="customer" {
+			t.Fatalf("unexpected phone identity payload: %#v",body)
+		}
+		if _,exists:=body["email_address"];exists {t.Fatalf("phone-only identity must omit email, got %#v",body)}
+		metadata,ok:=body["meta_data"].(map[string]any)
+		if !ok || metadata["momken_user_id"]!="phone-user-1" {t.Fatalf("missing stable app reference: %#v",body["meta_data"])}
+		w.Header().Set("Content-Type","application/json")
+		_,_=w.Write([]byte("{\"identity_id\":\"idt_00000000-0000-4000-8000-000000000003\",\"identity_type\":\"individual\",\"phone_number\":\"+967777454765\"}"))
+	}))
+	defer server.Close()
+	parsed,err:=url.Parse(server.URL);if err!=nil {t.Fatal(err)}
+	client,err:=NewClient(parsed,"provisioning-test-key");if err!=nil {t.Fatal(err)}
+	got,err:=client.CreateIdentityForPhone("phone-user-1","+967777454765")
+	if err!=nil {t.Fatalf("phone-only identity creation failed: %v",err)}
+	if got!="idt_00000000-0000-4000-8000-000000000003" {t.Fatalf("unexpected identity ID: %q",got)}
+	if _,err:=client.CreateIdentityForPhone("phone-user-1","967777454765");!errors.Is(err,ErrInvalidRequest) {t.Fatalf("non-E.164 phone must fail before request: %v",err)}
+}

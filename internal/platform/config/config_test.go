@@ -273,3 +273,47 @@ func TestLoadRequiresKYCSecretsTogetherAndWithMinimumLength(t *testing.T) {
 		t.Fatal("dedicated KYC secrets were not loaded")
 	}
 }
+
+
+func TestLoadRejectsPartialEvidenceS3Configuration(t *testing.T) {
+	t.Setenv("APP_DATABASE_URL", "postgres://wallet:secret@localhost/wallet?sslmode=disable")
+	t.Setenv("KYC_EVIDENCE_S3_ENABLED", "true")
+	t.Setenv("KYC_EVIDENCE_S3_ENDPOINT", "https://s3.example.test")
+	t.Setenv("KYC_EVIDENCE_S3_REGION", "us-east-1")
+	t.Setenv("KYC_EVIDENCE_S3_BUCKET", "private-kyc")
+	t.Setenv("KYC_EVIDENCE_S3_ACCESS_KEY_ID", "access")
+	t.Setenv("KYC_EVIDENCE_S3_SECRET_ACCESS_KEY", "")
+	if _, err := Load(); err == nil {
+		t.Fatal("partial S3 credentials must fail closed")
+	}
+}
+
+func TestLoadAcceptsCompleteProductionEvidenceS3Configuration(t *testing.T) {
+	t.Setenv("APP_DATABASE_URL", "postgres://wallet:secret@localhost/wallet?sslmode=disable")
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("KYC_EVIDENCE_S3_ENABLED", "true")
+	t.Setenv("KYC_EVIDENCE_S3_ENDPOINT", "https://s3.example.test")
+	t.Setenv("KYC_EVIDENCE_S3_REGION", "us-east-1")
+	t.Setenv("KYC_EVIDENCE_S3_BUCKET", "private-kyc")
+	t.Setenv("KYC_EVIDENCE_S3_ACCESS_KEY_ID", "access")
+	t.Setenv("KYC_EVIDENCE_S3_SECRET_ACCESS_KEY", "secret")
+	cfg, err := Load()
+	if err != nil { t.Fatal(err) }
+	if !cfg.EvidenceStorageEnabled || cfg.EvidenceS3Bucket != "private-kyc" || cfg.EvidenceUploadURLTTL.Seconds() != 600 {
+		t.Fatalf("unexpected evidence storage config: %+v", cfg)
+	}
+}
+
+func TestLoadRejectsHTTPProductionEvidenceEndpoint(t *testing.T) {
+	t.Setenv("APP_DATABASE_URL", "postgres://wallet:secret@localhost/wallet?sslmode=disable")
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("KYC_EVIDENCE_S3_ENABLED", "true")
+	t.Setenv("KYC_EVIDENCE_S3_ENDPOINT", "http://s3.example.test")
+	t.Setenv("KYC_EVIDENCE_S3_REGION", "us-east-1")
+	t.Setenv("KYC_EVIDENCE_S3_BUCKET", "private-kyc")
+	t.Setenv("KYC_EVIDENCE_S3_ACCESS_KEY_ID", "access")
+	t.Setenv("KYC_EVIDENCE_S3_SECRET_ACCESS_KEY", "secret")
+	if _, err := Load(); err == nil {
+		t.Fatal("production evidence endpoint must require HTTPS")
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/auth"
 )
@@ -220,5 +221,51 @@ func TestProvisionAllowsApprovedMerchantWallets(t *testing.T) {
 	}
 	if len(wallets) != 3 || ledger.identityCalls != 1 || len(ledger.balanceCalls) != 3 {
 		t.Fatalf("merchant wallet provisioning incomplete: wallets=%d identities=%d balances=%v", len(wallets), ledger.identityCalls, ledger.balanceCalls)
+	}
+}
+
+type fakePhoneProvisioningLedger struct {
+	*fakeProvisioningLedger
+	phoneIdentityCalls int
+	phone string
+}
+func (l *fakePhoneProvisioningLedger) CreateIdentityForPhone(userID,phoneE164 string)(string,error){
+	l.phoneIdentityCalls++
+	l.phone=phoneE164
+	if userID=="" || phoneE164=="" {return "",errors.New("missing phone identity fields")}
+	return "idt_phone_only",nil
+}
+func TestProvisionSupportsVerifiedPhoneWithoutFabricatedEmail(t *testing.T){
+	store:=newFakeProvisioningStore()
+	ledger:=&fakePhoneProvisioningLedger{fakeProvisioningLedger:&fakeProvisioningLedger{}}
+	service:=NewProvisioningService(store,ledger,"ldg_customer_wallets")
+	user:=customer()
+	user.Email=""
+	user.PhoneE164="+967777454765"
+	verified:=time.Now().UTC()
+	user.PhoneVerifiedAt=&verified
+	wallets,err:=service.Provision(context.Background(),user)
+	if err!=nil {t.Fatalf("phone-only user should provision: %v",err)}
+	if len(wallets)!=3 || ledger.phoneIdentityCalls!=1 || ledger.phone!="+967777454765" || ledger.identityCalls!=0 {
+		t.Fatalf("phone-only identity was not used exclusively: wallets=%d phoneCalls=%d emailCalls=%d phone=%q",len(wallets),ledger.phoneIdentityCalls,ledger.identityCalls,ledger.phone)
+	}
+}
+func TestProvisionFailsClosedWhenPhoneIdentityCapabilityIsMissing(t *testing.T){
+	store:=newFakeProvisioningStore()
+	ledger:=&fakeProvisioningLedger{}
+	service:=NewProvisioningService(store,ledger,"ldg_customer_wallets")
+	user:=customer();user.Email="";user.PhoneE164="+967777454765"
+	verified:=time.Now().UTC();user.PhoneVerifiedAt=&verified
+	if _,err:=service.Provision(context.Background(),user);!errors.Is(err,ErrProvisioningNotAllowed){
+		t.Fatalf("phone-only provisioning without phone identity support must fail closed: %v",err)
+	}
+	if ledger.identityCalls!=0 {t.Fatal("must not send an empty or fabricated email to Blnk")}
+}
+
+func TestProvisionRejectsPhoneOnlyUserWithoutVerifiedPhone(t *testing.T){
+	user:=customer();user.Email="";user.PhoneE164="+967777454765";user.PhoneVerifiedAt=nil
+	service:=NewProvisioningService(newFakeProvisioningStore(),&fakePhoneProvisioningLedger{fakeProvisioningLedger:&fakeProvisioningLedger{}},"ldg_customer_wallets")
+	if _,err:=service.Provision(context.Background(),user);!errors.Is(err,ErrProvisioningNotAllowed){
+		t.Fatalf("phone-only provisioning requires a verified phone: %v",err)
 	}
 }

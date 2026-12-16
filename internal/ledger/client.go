@@ -85,6 +85,61 @@ func (c *Client) CreateIdentity(userID, email string) (string, error) {
 	return identity.IdentityId, nil
 }
 
+func (c *Client) CreateIdentityForPhone(userID, phoneE164 string) (string, error) {
+	if c == nil || c.baseURL == nil || c.httpClient == nil || strings.TrimSpace(c.apiKey) == "" {
+		return "", fmt.Errorf("%w: Blnk client is not configured", ErrInvalidRequest)
+	}
+	validPhone := len(phoneE164) == 13 && strings.HasPrefix(phoneE164, "+9677")
+	if validPhone {
+		for _, digit := range phoneE164[5:] {
+			if digit < '0' || digit > '9' {
+				validPhone = false
+				break
+			}
+		}
+	}
+	if strings.TrimSpace(userID) == "" || userID != strings.TrimSpace(userID) || !validPhone {
+		return "", fmt.Errorf("%w: stable user reference and verified Yemen phone are required", ErrInvalidRequest)
+	}
+	payload, err := json.Marshal(map[string]any{
+		"identity_type": "individual",
+		"phone_number": phoneE164,
+		"category": "customer",
+		"meta_data": map[string]string{"momken_user_id": userID},
+	})
+	if err != nil {
+		return "", fmt.Errorf("encode Blnk phone identity: %w", err)
+	}
+	target := *c.baseURL
+	target.Path = strings.TrimRight(target.Path, "/") + "/identities"
+	target.RawPath = ""
+	request, err := http.NewRequest(http.MethodPost, target.String(), bytes.NewReader(payload))
+	if err != nil {
+		return "", fmt.Errorf("build Blnk phone identity request: %w", err)
+	}
+	request.Header.Set("X-Blnk-Key", c.apiKey)
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", "application/json")
+	response, err := c.httpClient.Do(request)
+	if err != nil {
+		return "", fmt.Errorf("create Blnk phone identity: %w", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return "", fmt.Errorf("create Blnk phone identity: provider returned HTTP %d", response.StatusCode)
+	}
+	var result struct {
+		IdentityID string `json:"identity_id"`
+	}
+	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&result); err != nil {
+		return "", fmt.Errorf("decode Blnk phone identity response: %w", err)
+	}
+	if strings.TrimSpace(result.IdentityID) == "" {
+		return "", fmt.Errorf("create Blnk phone identity: empty identity ID in response")
+	}
+	return result.IdentityID, nil
+}
+
 func (c *Client) CreateBalance(ledgerID, identityID, currency string) (string, error) {
 	if c == nil || c.sdk == nil {
 		return "", fmt.Errorf("%w: Blnk client is not configured", ErrInvalidRequest)

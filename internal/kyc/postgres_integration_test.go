@@ -86,6 +86,27 @@ func TestKYCMigrationEnforcesPrivacyMakerCheckerAndImmutableReviews(t *testing.T
 	if err != nil {
 		t.Fatalf("apply KYC migration: %v", err)
 	}
+	for _, migrationPath := range []string{"../../migrations/0050_kyc_evidence_objects.sql", "../../migrations/0051_require_clean_kyc_evidence.sql", "../../migrations/0052_kyc_evidence_upload_grants.sql"} {
+		migrationBytes, readErr := os.ReadFile(migrationPath)
+		if readErr != nil { t.Fatal(readErr) }
+		conn, acquireErr := pool.Acquire(ctx)
+		if acquireErr != nil { t.Fatal(acquireErr) }
+		_, applyErr := conn.Exec(ctx, string(migrationBytes), pgx.QueryExecModeSimpleProtocol)
+		conn.Release()
+		if applyErr != nil { t.Fatalf("apply %s: %v", migrationPath, applyErr) }
+	}
+	addCleanEvidence := func(caseID, userID, suffix string) (string, string) {
+		t.Helper()
+		evidenceID := "vault-" + strings.Repeat(suffix, 32)
+		objectKey := "kyc-evidence/" + strings.Repeat(suffix, 64)
+		digest := strings.Repeat(suffix, 64)
+		_, insertErr := pool.Exec(ctx, "INSERT INTO wallet_kyc_evidence(id,case_id,user_id,object_key,expected_content_type,expected_size,expected_sha256,expires_at) VALUES($1,$2,$3,$4,'image/jpeg',10,$5,now()+interval '10 minutes')", evidenceID,caseID,userID,objectKey,digest)
+		if insertErr != nil { t.Fatalf("insert evidence intent: %v",insertErr) }
+		if _, updateErr := pool.Exec(ctx, "UPDATE wallet_kyc_evidence SET status='uploaded',uploaded_at=now(),actual_content_type='image/jpeg',actual_size=10,actual_sha256=$2 WHERE id=$1",evidenceID,digest); updateErr != nil { t.Fatalf("mark evidence uploaded: %v",updateErr) }
+		if _, updateErr := pool.Exec(ctx, "UPDATE wallet_kyc_evidence SET status='scanning' WHERE id=$1",evidenceID); updateErr != nil { t.Fatalf("mark evidence scanning: %v",updateErr) }
+		if _, updateErr := pool.Exec(ctx, "UPDATE wallet_kyc_evidence SET status='available',available_at=now(),scanner_name='clamav',scanner_version='1.4.0',scanner_verdict='clean',scanner_completed_at=now() WHERE id=$1",evidenceID); updateErr != nil { t.Fatalf("mark evidence clean: %v",updateErr) }
+		return evidenceID,digest
+	}
 
 	insert := `INSERT INTO wallet_kyc_cases(
 		id,user_id,document_type,issuing_country,document_expiry_date,document_last4,document_fingerprint,
@@ -93,6 +114,21 @@ func TestKYCMigrationEnforcesPrivacyMakerCheckerAndImmutableReviews(t *testing.T
 		VALUES($1,$2,'passport','YE','2030-12-31','1234',$3,$4,1,'kyc-cdd-v1',now(),'submitted',now())`
 	if _, err := pool.Exec(ctx, insert, "case-1", "customer-1", strings.Repeat("a", 64), []byte(strings.Repeat("x", 32))); err != nil {
 		t.Fatal(err)
+	}
+	grantHash := strings.Repeat("c", 64)
+	grantID := "kyc-upload-grant-" + strings.Repeat("d", 32)
+	if _, err := pool.Exec(ctx, `INSERT INTO wallet_kyc_evidence_upload_grants(id,token_hash,case_id,user_id,max_uploads,expires_at) VALUES($1,$2,'case-1','customer-1',4,now()+interval '30 minutes')`, grantID, grantHash); err != nil {
+		t.Fatalf("insert case-bound upload grant: %v", err)
+	}
+	var storedGrantHash string
+	if err := pool.QueryRow(ctx, `SELECT token_hash FROM wallet_kyc_evidence_upload_grants WHERE id=$1 AND case_id='case-1' AND user_id='customer-1'`, grantID).Scan(&storedGrantHash); err != nil || storedGrantHash != grantHash {
+		t.Fatalf("upload grant must store only its token hash and correct binding: hash=%q err=%v", storedGrantHash, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE wallet_kyc_evidence_upload_grants SET uploads_created=2 WHERE id=$1`, grantID); err == nil {
+		t.Fatal("upload grant must not consume more than one upload slot per mutation")
+	}
+	if _, err := pool.Exec(ctx, `UPDATE wallet_kyc_evidence_upload_grants SET uploads_created=1 WHERE id=$1`, grantID); err != nil {
+		t.Fatalf("single upload grant consumption rejected: %v", err)
 	}
 	if _, err := pool.Exec(ctx, insert, "case-2", "customer-1", strings.Repeat("b", 64), []byte("ciphertext")); err == nil {
 		t.Fatal("one user must not have two pending KYC cases")
@@ -103,8 +139,13 @@ func TestKYCMigrationEnforcesPrivacyMakerCheckerAndImmutableReviews(t *testing.T
 	if _, err := pool.Exec(ctx, `UPDATE wallet_kyc_cases SET status='approved_pending_checker',reviewed_by='admin-maker',reviewed_at=now(),reason_code='document_verified',risk_tier='low' WHERE id='case-1'`); err == nil {
 		t.Fatal("verification proposal must require an evidence reference and digest")
 	}
-	if _, err := pool.Exec(ctx, `UPDATE wallet_kyc_cases SET status='approved_pending_checker',reviewed_by='admin-maker',reviewed_at=now(),reason_code='document_verified',risk_tier='low',evidence_reference='vault-object-00000001',evidence_sha256=repeat('c',64) WHERE id='case-1'`); err != nil {
-		t.Fatalf("valid verification proposal rejected: %v", err)
+	evidenceID, evidenceDigest := addCleanEvidence("case-1","customer-1","a")
+	if _, err := pool.Exec(ctx, `UPDATE wallet_kyc_cases SET status='approved_pending_checker',reviewed_by='admin-maker',reviewed_at=now(),reason_code='document_verified',risk_tier='low' WHERE id='case-1'`); err != nil {
+		t.Fatalf("verification with stored clean evidence rejected: %v", err)
+	}
+	var storedEvidenceID, storedEvidenceDigest string
+	if err := pool.QueryRow(ctx, `SELECT evidence_reference,evidence_sha256 FROM wallet_kyc_cases WHERE id='case-1'`).Scan(&storedEvidenceID,&storedEvidenceDigest); err != nil || storedEvidenceID!=evidenceID || strings.TrimSpace(storedEvidenceDigest)!=evidenceDigest {
+		t.Fatalf("KYC case must store canonical evidence identity and digest: id=%q digest=%q err=%v",storedEvidenceID,storedEvidenceDigest,err)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE wallet_kyc_cases SET status='verified',approved_by='admin-maker',approved_at=now() WHERE id='case-1'`); err == nil {
 		t.Fatal("reviewer must not approve their own KYC decision")
@@ -135,8 +176,9 @@ func TestKYCMigrationEnforcesPrivacyMakerCheckerAndImmutableReviews(t *testing.T
 	if _, err := pool.Exec(ctx, insert, "case-4", "customer-2", strings.Repeat("d", 64), []byte(strings.Repeat("y", 32))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE wallet_kyc_cases SET status='approved_pending_checker',reviewed_by='admin-maker',reviewed_at=now(),reason_code='document_verified',risk_tier='low',evidence_reference='vault-object-00000002',evidence_sha256=repeat('e',64) WHERE id='case-4'`); err != nil {
-		t.Fatal(err)
+	addCleanEvidence("case-4","customer-2","b")
+	if _, err := pool.Exec(ctx, `UPDATE wallet_kyc_cases SET status='approved_pending_checker',reviewed_by='admin-maker',reviewed_at=now(),reason_code='document_verified',risk_tier='low' WHERE id='case-4'`); err != nil {
+		t.Fatalf("second verification with stored clean evidence rejected: %v",err)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE wallet_kyc_cases SET status='verified',approved_by='admin-checker',approved_at=now() WHERE id='case-4'`); err != nil {
 		t.Fatal(err)

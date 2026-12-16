@@ -51,3 +51,29 @@ func TestNormalizeRejectsInvalidOrAmbiguousNumbers(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeYemenLoginPhone(t *testing.T) {
+	got, err := NormalizeYemenLoginPhone("777454765")
+	if err != nil {
+		t.Fatalf("valid local phone rejected: %v", err)
+	}
+	if got != "+967777454765" {
+		t.Fatalf("got %q, want %q", got, "+967777454765")
+	}
+}
+
+func TestNormalizeYemenLoginPhoneRejectsNonLocalInput(t *testing.T) {
+	for _, input := range []string{
+		"77745476",
+		"7774547650",
+		"677454765",
+		"+967777454765",
+		"967777454765",
+		"777 454765",
+		"٧٧٧٤٥٤٧٦٥",
+	} {
+		if _, err := NormalizeYemenLoginPhone(input); err == nil {
+			t.Errorf("expected %q to be rejected", input)
+		}
+	}
+}

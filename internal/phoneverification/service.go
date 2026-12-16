@@ -34,6 +34,7 @@ const (
 	PurposePhoneVerification = "phone_verification"
 	PurposeLogin             = "login"
 	PurposePasswordRecovery  = "password_recovery"
+	PurposePreAuthLogin      = "pre_auth_login"
 	CodeTTL                  = 5 * time.Minute
 )
 
@@ -246,4 +247,93 @@ func isSixDigitCode(value string) bool {
 	if len(value) != 6 { return false }
 	for _, r := range value { if r < '0' || r > '9' { return false } }
 	return true
+}
+
+
+// PreAuthChallenge is deliberately independent of wallet_users. A phone that
+// is not yet registered can prove possession without acquiring an identity.
+type PreAuthChallenge struct {
+	ID                string
+	Phone             string
+	CodeHash          string
+	Status            string
+	ProviderMessageID string
+	CreatedAt         time.Time
+	ExpiresAt         time.Time
+}
+
+type PreAuthStore interface {
+	CreatePreAuthChallenge(context.Context, PreAuthChallenge) error
+	MarkPreAuthAccepted(context.Context, string, string) error
+	MarkPreAuthFailed(context.Context, string) error
+	MarkPreAuthUnknown(context.Context, string, string) error
+	VerifyPreAuthChallenge(context.Context, string, string, string, time.Time) error
+}
+
+// RequestPreAuthLogin sends a phone-bound OTP without looking up or creating a
+// wallet user. The same response shape is used regardless of account existence.
+func (s *Service) RequestPreAuthLogin(ctx context.Context, rawLocalPhone string) (RequestResult, error) {
+	if s == nil || s.store == nil || s.sender == nil || len(s.secret) < 32 {
+		return RequestResult{}, ErrDeliveryUnavailable
+	}
+	store, ok := s.store.(PreAuthStore)
+	if !ok {
+		return RequestResult{}, ErrDeliveryUnavailable
+	}
+	phone, err := recipients.NormalizeYemenLoginPhone(rawLocalPhone)
+	if err != nil {
+		return RequestResult{}, ErrInvalidPhone
+	}
+	code, err := generateCode()
+	if err != nil {
+		return RequestResult{}, fmt.Errorf("generate pre-auth verification code: %w", err)
+	}
+	id, err := randomID()
+	if err != nil {
+		return RequestResult{}, fmt.Errorf("generate pre-auth challenge id: %w", err)
+	}
+	now := s.clock.Now().UTC()
+	challenge := PreAuthChallenge{
+		ID: id, Phone: phone,
+		CodeHash: s.codeHash("", phone, PurposePreAuthLogin, code),
+		Status: StatusSending, CreatedAt: now, ExpiresAt: now.Add(CodeTTL),
+	}
+	if err := store.CreatePreAuthChallenge(ctx, challenge); err != nil {
+		return RequestResult{}, err
+	}
+	messageID, sendErr := s.sender.SendOTP(ctx, strings.TrimPrefix(phone, "+"), code)
+	if errors.Is(sendErr, ErrProviderOutcomeUnknown) {
+		_ = store.MarkPreAuthUnknown(ctx, id, "")
+		return RequestResult{ChallengeID:id, DeliveryStatus:StatusUnknown, ExpiresAt:challenge.ExpiresAt, ResendAfter:now.Add(time.Minute)}, nil
+	}
+	if sendErr != nil {
+		_ = store.MarkPreAuthFailed(ctx, id)
+		return RequestResult{}, fmt.Errorf("%w: %w", ErrDeliveryUnavailable, sendErr)
+	}
+	if err := store.MarkPreAuthAccepted(ctx, id, messageID); err != nil {
+		_ = store.MarkPreAuthUnknown(ctx, id, messageID)
+		return RequestResult{ChallengeID:id, DeliveryStatus:StatusUnknown, ExpiresAt:challenge.ExpiresAt, ResendAfter:now.Add(time.Minute)}, nil
+	}
+	return RequestResult{ChallengeID:id, DeliveryStatus:StatusAccepted, ExpiresAt:challenge.ExpiresAt, ResendAfter:now.Add(time.Minute)}, nil
+}
+
+// VerifyPreAuthLogin consumes the challenge atomically and returns only the
+// normalized phone. Account resolution and session creation happen separately.
+func (s *Service) VerifyPreAuthLogin(ctx context.Context, challengeID, rawLocalPhone, code string) (string, error) {
+	if s == nil || s.store == nil || len(s.secret) < 32 || strings.TrimSpace(challengeID) == "" || !isSixDigitCode(code) {
+		return "", ErrInvalidCode
+	}
+	store, ok := s.store.(PreAuthStore)
+	if !ok {
+		return "", ErrInvalidCode
+	}
+	phone, err := recipients.NormalizeYemenLoginPhone(rawLocalPhone)
+	if err != nil {
+		return "", ErrInvalidCode
+	}
+	hash := s.codeHash("", phone, PurposePreAuthLogin, code)
+	if err := store.VerifyPreAuthChallenge(ctx, challengeID, phone, hash, s.clock.Now().UTC()); err != nil {
+		return "", ErrInvalidCode
+	}
+	return phone, nil
 }

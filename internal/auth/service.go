@@ -84,6 +84,13 @@ type Store interface {
 type PhoneLoginStore interface {
 	UserByPhone(context.Context, string) (User, error)
 }
+type PreAuthPhoneStore interface {
+	ResolvePreAuthPhone(context.Context, string) (User, bool, error)
+}
+type ProvisionalPhoneOnboardingStore interface {
+	CreateProvisionalPhoneUser(context.Context, User, string, string, time.Time, time.Time) (User, error)
+	RefreshProvisionalPhoneContinuation(context.Context, string, string, string, string, time.Time, time.Time) error
+}
 type ProfileStore interface {
 	UpdateDisplayNameWithAudit(context.Context, string, string) (User, error)
 }
@@ -187,6 +194,9 @@ type Result struct {
 	OTPExpiresAt          time.Time `json:"otp_expires_at,omitempty"`
 	ResendAfter           time.Time `json:"resend_after,omitempty"`
 	NewDevice             bool      `json:"new_device_login,omitempty"`
+	OnboardingRequired    bool      `json:"onboarding_required,omitempty"`
+	OnboardingToken       string    `json:"onboarding_token,omitempty"`
+	OnboardingExpiresAt   time.Time `json:"onboarding_expires_at,omitempty"`
 }
 type Service struct {
 	store                  Store
@@ -836,6 +846,18 @@ func (s *Service) AuthenticateForPhoneVerification(ctx context.Context, token st
 	return user, nil
 }
 
+func (s *Service) GetUserByID(ctx context.Context, userID string) (User, error) {
+	if s == nil || s.store == nil || strings.TrimSpace(userID) == "" || userID != strings.TrimSpace(userID) {
+		return User{}, ErrUnauthenticated
+	}
+	user, err := s.store.UserByID(ctx, userID)
+	if err != nil {
+		return User{}, err
+	}
+	user.PasswordHash = ""
+	return user, nil
+}
+
 func (s *Service) Authenticate(ctx context.Context, token string) (User, error) {
 	if s == nil || s.store == nil || token == "" || len(token) > 256 {
 		return User{}, ErrUnauthenticated
@@ -990,4 +1012,107 @@ func VerifyPassword(encoded, password string) (bool, error) {
 	}
 	actual := argon2.IDKey([]byte(password), salt, uint32(iterations), uint32(memory), uint8(parallelism), uint32(len(expected)))
 	return subtle.ConstantTimeCompare(actual, expected) == 1, nil
+}
+
+
+// CompletePreAuthPhoneLogin resolves an already-verified phone against the
+// authoritative user store. Unknown phones receive no identity or session;
+// inactive accounts and unprovisioned roles cannot authenticate.
+func (s *Service) CompletePreAuthPhoneLogin(ctx context.Context, verifiedPhone string) (Result, error) {
+	if s == nil || s.store == nil || len(verifiedPhone) != 13 || !strings.HasPrefix(verifiedPhone, "+9677") {
+		return Result{}, ErrInvalidCredentials
+	}
+	for _, digit := range verifiedPhone[5:] {
+		if digit < '0' || digit > '9' { return Result{}, ErrInvalidCredentials }
+	}
+	store, ok := s.store.(PreAuthPhoneStore)
+	if !ok { return Result{}, errors.New("pre-auth phone lookup is not configured") }
+	user, found, err := store.ResolvePreAuthPhone(ctx, verifiedPhone)
+	if err != nil { return Result{}, fmt.Errorf("resolve verified phone: %w", err) }
+	if !found {
+		onboardingStore, supported := s.store.(ProvisionalPhoneOnboardingStore)
+		if !supported {
+			return Result{}, errors.New("phone onboarding is not configured")
+		}
+		userID, err := randomToken(18)
+		if err != nil {
+			return Result{}, fmt.Errorf("generate provisional user id: %w", err)
+		}
+		continuationID, err := randomToken(18)
+		if err != nil {
+			return Result{}, fmt.Errorf("generate onboarding continuation id: %w", err)
+		}
+		continuationToken, err := randomToken(32)
+		if err != nil {
+			return Result{}, fmt.Errorf("generate onboarding continuation token: %w", err)
+		}
+		placeholderPassword, err := randomToken(32)
+		if err != nil {
+			return Result{}, fmt.Errorf("generate provisional credential: %w", err)
+		}
+		passwordHash, err := HashPassword(placeholderPassword)
+		if err != nil {
+			return Result{}, fmt.Errorf("hash provisional credential: %w", err)
+		}
+		now := s.clock.Now().UTC().Truncate(time.Microsecond)
+		expiresAt := now.Add(10 * time.Minute)
+		verifiedAt := now
+		provisional := User{
+			ID: userID, PhoneE164: verifiedPhone, PhoneVerifiedAt: &verifiedAt,
+			Role: "customer", Status: "pending_verification", PasswordHash: passwordHash, CreatedAt: now,
+		}
+		created, err := onboardingStore.CreateProvisionalPhoneUser(ctx, provisional, continuationID, hashToken(continuationToken), now, expiresAt)
+		if err != nil {
+			return Result{}, fmt.Errorf("create provisional phone customer: %w", err)
+		}
+		created.PasswordHash = ""
+		return Result{
+			OnboardingRequired: true, OnboardingToken: continuationToken,
+			OnboardingExpiresAt: expiresAt,
+		}, nil
+	}
+	if user.PhoneE164 != verifiedPhone || user.PhoneVerifiedAt == nil {
+		return Result{}, ErrInvalidCredentials
+	}
+	if user.Status == "pending_verification" && user.Role == "customer" {
+		onboardingStore, supported := s.store.(ProvisionalPhoneOnboardingStore)
+		if !supported {
+			return Result{}, errors.New("phone onboarding continuation refresh is not configured")
+		}
+		continuationID, err := randomToken(18)
+		if err != nil { return Result{}, fmt.Errorf("generate onboarding continuation id: %w",err) }
+		continuationToken, err := randomToken(32)
+		if err != nil { return Result{}, fmt.Errorf("generate onboarding continuation token: %w",err) }
+		now := s.clock.Now().UTC().Truncate(time.Microsecond)
+		expiresAt := now.Add(10*time.Minute)
+		if err:=onboardingStore.RefreshProvisionalPhoneContinuation(ctx,user.ID,verifiedPhone,continuationID,hashToken(continuationToken),now,expiresAt);err!=nil {
+			return Result{},fmt.Errorf("refresh onboarding continuation: %w",err)
+		}
+		return Result{OnboardingRequired:true,OnboardingToken:continuationToken,OnboardingExpiresAt:expiresAt},nil
+	}
+	if user.Status != "active" {
+		return Result{}, ErrInvalidCredentials
+	}
+	switch user.Role {
+	case "customer", "merchant", "agent", "operations", "admin":
+	default:
+		return Result{}, ErrInvalidCredentials
+	}
+	token, err := randomToken(32)
+	if err != nil { return Result{}, err }
+	refresh, err := randomToken(32)
+	if err != nil { return Result{}, err }
+	family, err := randomToken(32)
+	if err != nil { return Result{}, err }
+	now := s.clock.Now()
+	expires := now.Add(sessionTTL)
+	refreshExpires := now.Add(refreshSessionTTL)
+	session := Session{TokenHash:hashToken(token), RefreshTokenHash:hashToken(refresh), FamilyID:hashToken(family), UserID:user.ID, ExpiresAt:expires, RefreshExpiresAt:refreshExpires}
+	withSessionMetadata(ctx,&session)
+	action := "auth.phone_preauth.login"
+	if err := s.store.CreateSessionWithAudit(ctx,session,action,user.ID); err != nil {
+		return Result{},fmt.Errorf("persist pre-auth phone login session: %w",err)
+	}
+	user.PasswordHash = ""
+	return Result{User:user,Token:token,TokenType:"Bearer",ExpiresAt:expires,RefreshToken:refresh,RefreshExpiresAt:refreshExpires},nil
 }

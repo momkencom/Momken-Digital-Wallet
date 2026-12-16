@@ -31,6 +31,15 @@ func (s *routeAuthStore) CreatePhoneUserWithSession(_ context.Context, user auth
 	s.sessions[session.TokenHash] = session
 	return user, nil
 }
+func (s *routeAuthStore) CreateProvisionalPhoneUser(_ context.Context, user auth.User, _, _ string, _, _ time.Time) (auth.User, error) {
+	s.users[user.ID] = user
+	return user, nil
+}
+func (s *routeAuthStore) RefreshProvisionalPhoneContinuation(_ context.Context,userID,phone,_,_ string,_,_ time.Time)error{
+	user,ok:=s.users[userID]
+	if !ok || user.PhoneE164!=phone || user.Status!="pending_verification" {return auth.ErrUnauthenticated}
+	return nil
+}
 func (s *routeAuthStore) UserByID(_ context.Context, id string) (auth.User, error) {
 	return s.users[id], nil
 }

@@ -117,3 +117,20 @@ func TestKYCSubmissionRejectsPartnerAndUnverifiedCustomerRoles(t *testing.T) {
 		}
 	}
 }
+
+func TestKYCOnboardingEndpointAcceptsOnlyContinuationAndDoesNotCreateSession(t *testing.T) {
+	store:=&onboardingFakeStore{fakeStore:&fakeStore{},resolvedUserID:"pending-customer-1"}
+	service:=NewService(store,strings.Repeat("e",32),strings.Repeat("h",32))
+	h:=NewHandler(nil,service,httpPermissionChecker{})
+	body:=`{"onboarding_token":"test-only-onboarding-continuation-token-value-123456789","legal_name":"Test Person","date_of_birth":"1990-01-01","document_type":"national_id","issuing_country":"YE","document_number":"12345678","document_expiry_date":null,"consent_version":"kyc-cdd-v1","consented":true}`
+	request:=httptest.NewRequest(http.MethodPost,"/v1/kyc/onboarding/cases",strings.NewReader(body))
+	response:=httptest.NewRecorder()
+	h.ServeHTTP(response,request)
+	if response.Code!=http.StatusCreated {t.Fatalf("valid continuation should submit KYC: %d %s",response.Code,response.Body.String())}
+	if store.onboardingCase.UserID!="pending-customer-1" || store.onboardingHash=="" {
+		t.Fatalf("case must bind to continuation-resolved pending account: %+v",store)
+	}
+	if response.Header().Get("Set-Cookie")!="" || strings.Contains(response.Body.String(),"Test Person") || strings.Contains(response.Body.String(),"12345678") {
+		t.Fatalf("onboarding response must not create session or expose raw identity data: headers=%v body=%s",response.Header(),response.Body.String())
+	}
+}

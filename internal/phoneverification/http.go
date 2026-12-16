@@ -28,6 +28,8 @@ func NewHandler(authService *auth.Service, service *Service) http.Handler {
 	mux.HandleFunc("POST /v1/auth/phone/verify", h.verifyOTP)
 	mux.HandleFunc("POST /v1/auth/phone/login/otp", h.requestLoginOTP)
 	mux.HandleFunc("POST /v1/auth/phone/login/verify", h.verifyLoginOTP)
+	mux.HandleFunc("POST /v1/auth/phone/preauth/otp", h.requestPreAuthLoginOTP)
+	mux.HandleFunc("POST /v1/auth/phone/preauth/verify", h.verifyPreAuthLoginOTP)
 	return mux
 }
 
@@ -176,4 +178,40 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
+}
+
+
+// requestPreAuthLoginOTP is intentionally unauthenticated. It never looks up
+// whether the phone belongs to an account and returns one uniform response.
+func (h *Handler) requestPreAuthLoginOTP(w http.ResponseWriter, r *http.Request) {
+	if h.service == nil {
+		writeJSON(w,http.StatusServiceUnavailable,map[string]string{"error":"phone login unavailable"})
+		return
+	}
+	var body phoneRequest
+	if !decodeJSON(w,r,&body) { return }
+	result,err:=h.service.RequestPreAuthLogin(r.Context(),body.Phone)
+	if err!=nil { writePhoneError(w,err); return }
+	writeJSON(w,http.StatusAccepted,result)
+}
+
+// verifyPreAuthLoginOTP consumes a pre-auth challenge before resolving the
+// phone. Unknown numbers receive only a restricted onboarding continuation.
+func (h *Handler) verifyPreAuthLoginOTP(w http.ResponseWriter, r *http.Request) {
+	if h.service==nil || h.auth==nil {
+		writeJSON(w,http.StatusServiceUnavailable,map[string]string{"error":"phone login unavailable"})
+		return
+	}
+	r=r.WithContext(auth.WithSessionMetadata(r.Context(),r.UserAgent(),r.RemoteAddr))
+	var body verifyRequest
+	if !decodeJSON(w,r,&body) { return }
+	if strings.TrimSpace(body.ChallengeID)=="" {
+		writeJSON(w,http.StatusBadRequest,map[string]string{"error":"invalid request"})
+		return
+	}
+	phone,err:=h.service.VerifyPreAuthLogin(r.Context(),body.ChallengeID,body.Phone,body.Code)
+	if err!=nil { writePhoneError(w,err); return }
+	result,err:=h.auth.CompletePreAuthPhoneLogin(r.Context(),phone)
+	if err!=nil { writePhoneError(w,err); return }
+	writeJSON(w,http.StatusOK,result)
 }

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/evidence"
 )
 
 const (
@@ -24,6 +26,7 @@ var (
 	ErrCaseNotFound      = errors.New("KYC case not found")
 	ErrInvalidState      = errors.New("invalid KYC case state")
 	ErrSelfApproval      = errors.New("KYC reviewer cannot approve their own decision")
+	ErrEvidenceRequired  = errors.New("at least one available clean KYC evidence object is required")
 )
 
 type Case struct {
@@ -43,6 +46,7 @@ type Case struct {
 	Status              string     `json:"status"`
 	EvidenceReference   string     `json:"evidence_reference,omitempty"`
 	EvidenceSHA256      string     `json:"evidence_sha256,omitempty"`
+	EvidenceUploadToken string     `json:"evidence_upload_token,omitempty"`
 	ReasonCode          string     `json:"reason_code,omitempty"`
 	RiskTier            string     `json:"risk_tier,omitempty"`
 	ReviewedBy          string     `json:"reviewed_by,omitempty"`
@@ -56,6 +60,7 @@ type Case struct {
 
 type SubmitRequest struct {
 	UserID             string
+	OnboardingToken    string
 	LegalName          string
 	DateOfBirth        string
 	DocumentType       string
@@ -67,17 +72,20 @@ type SubmitRequest struct {
 }
 
 type ReviewRequest struct {
-	Decision          string `json:"decision"`
-	ReasonCode        string `json:"reason_code"`
-	RiskTier          string `json:"risk_tier,omitempty"`
-	EvidenceReference string `json:"evidence_reference,omitempty"`
-	EvidenceSHA256    string `json:"evidence_sha256,omitempty"`
+	Decision   string `json:"decision"`
+	ReasonCode string `json:"reason_code"`
+	RiskTier   string `json:"risk_tier,omitempty"`
 }
 
-type ListFilter struct {
-	Status string
-	Limit  int
-	Offset int
+type ListFilter struct { Status string; Limit int; Offset int }
+
+type OnboardingContinuationStore interface {
+	ResolveOnboardingContinuation(context.Context, string) (string, error)
+	SubmitOnboardingCase(context.Context, Case, string) (Case, error)
+}
+
+type OnboardingEvidenceGrantStore interface {
+	SubmitOnboardingCaseWithEvidenceGrant(context.Context, Case, string, evidence.UploadGrant) (Case, error)
 }
 
 type Store interface {
@@ -90,6 +98,6 @@ type Store interface {
 }
 
 type encryptedProfile struct {
-	LegalName   string `json:"legal_name"`
+	LegalName string `json:"legal_name"`
 	DateOfBirth string `json:"date_of_birth"`
 }

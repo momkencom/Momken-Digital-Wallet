@@ -2,10 +2,14 @@ package kyc
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/evidence"
 )
 
 type fakeStore struct {
@@ -17,6 +21,7 @@ type fakeStore struct {
 	submitErr  error
 	reviewErr  error
 	approveErr error
+	availableEvidence bool
 }
 
 func (s *fakeStore) SubmitCase(_ context.Context, c Case) (Case, error) {
@@ -32,13 +37,13 @@ func (s *fakeStore) ListCases(context.Context, ListFilter) ([]Case, error) {
 }
 func (s *fakeStore) AdminCase(context.Context, string) (Case, error) { return s.admin, nil }
 func (s *fakeStore) ReviewCase(_ context.Context, _, _ string, in ReviewRequest) (Case, error) {
+	if in.Decision == "verify" && !s.availableEvidence { return Case{}, ErrEvidenceRequired }
 	if s.reviewErr != nil {
 		return Case{}, s.reviewErr
 	}
 	s.reviewed.Status = StatusApprovedPendingChecker
 	s.reviewed.ReasonCode = in.ReasonCode
-	s.reviewed.EvidenceReference = in.EvidenceReference
-	s.reviewed.EvidenceSHA256 = in.EvidenceSHA256
+	if in.Decision == "verify" { s.reviewed.EvidenceReference = "vault-0123456789abcdef0123456789abcdef"; s.reviewed.EvidenceSHA256 = strings.Repeat("a",64) }
 	s.reviewed.RiskTier = in.RiskTier
 	s.admin = s.reviewed
 	return s.reviewed, nil
@@ -130,10 +135,11 @@ func TestSubmitRejectsInvalidOrExpiredIdentityEvidence(t *testing.T) {
 func TestReviewVerificationRequiresVaultEvidenceAndCheckerIsDistinct(t *testing.T) {
 	store := &fakeStore{reviewed: Case{ID: "case-1", ReviewedBy: "admin-1"}}
 	service := NewService(store, strings.Repeat("e", 32), strings.Repeat("h", 32))
-	if _, err := service.Review(context.Background(), "case-1", "admin-1", ReviewRequest{Decision: "verify", ReasonCode: "document_verified", RiskTier: "low"}); !errors.Is(err, ErrInvalidRequest) {
-		t.Fatalf("verification without evidence must fail: %v", err)
+	if _, err := service.Review(context.Background(), "case-1", "admin-1", ReviewRequest{Decision: "verify", ReasonCode: "document_verified", RiskTier: "low"}); !errors.Is(err, ErrEvidenceRequired) {
+		t.Fatalf("verification without stored clean evidence must fail: %v", err)
 	}
-	request := ReviewRequest{Decision: "verify", ReasonCode: "document_verified", RiskTier: "low", EvidenceReference: "vault-evidence-object-00001", EvidenceSHA256: strings.Repeat("a", 64)}
+	store.availableEvidence = true
+	request := ReviewRequest{Decision: "verify", ReasonCode: "document_verified", RiskTier: "low"}
 	if _, err := service.Review(context.Background(), "case-1", "admin-1", request); err != nil {
 		t.Fatalf("valid evidence review rejected: %v", err)
 	}
@@ -151,4 +157,63 @@ func TestKYCSubmissionFailsClosedWithoutSecrets(t *testing.T) {
 	if !errors.Is(err, ErrKYCUnavailable) {
 		t.Fatalf("missing KYC secrets must disable submission: %v", err)
 	}
+}
+
+type onboardingFakeStore struct {
+	*fakeStore
+	resolvedUserID string
+	resolvedHash string
+	onboardingHash string
+	onboardingCase Case
+	resolveErr error
+	submitErr error
+}
+func (s *onboardingFakeStore) ResolveOnboardingContinuation(_ context.Context, tokenHash string) (string,error) {
+	s.resolvedHash=tokenHash
+	if s.resolveErr!=nil { return "",s.resolveErr }
+	return s.resolvedUserID,nil
+}
+func (s *onboardingFakeStore) SubmitOnboardingCase(_ context.Context, c Case, tokenHash string) (Case,error) {
+	s.onboardingCase=c
+	s.onboardingHash=tokenHash
+	if s.submitErr!=nil { return Case{},s.submitErr }
+	return c,nil
+}
+func (s *onboardingFakeStore) SubmitOnboardingCaseWithEvidenceGrant(_ context.Context, c Case, tokenHash string, grant evidence.UploadGrant) (Case,error) {
+	s.onboardingCase=c
+	s.onboardingHash=tokenHash
+	if grant.CaseID!=c.ID || grant.UserID!=c.UserID || grant.TokenHash=="" { return Case{}, evidence.ErrInvalidUploadGrant }
+	if s.submitErr!=nil { return Case{},s.submitErr }
+	return c,nil
+}
+func TestSubmitOnboardingUsesResolvedIdentityAndOnlyTokenHash(t *testing.T) {
+	store:=&onboardingFakeStore{fakeStore:&fakeStore{},resolvedUserID:"pending-customer-1"}
+	service:=NewService(store,strings.Repeat("e",32),strings.Repeat("h",32))
+	service.now=func() time.Time{return time.Date(2026,12,16,12,0,0,0,time.UTC)}
+	token:="opaque-onboarding-continuation-token-with-high-entropy"
+	sum:=sha256.Sum256([]byte(token))
+	expectedHash:=hex.EncodeToString(sum[:])
+	expiry:=time.Date(2030,1,1,0,0,0,0,time.UTC)
+	got,err:=service.Submit(context.Background(),SubmitRequest{
+		OnboardingToken:token,LegalName:"Test Customer",DateOfBirth:"1995-01-01",
+		DocumentType:"passport",IssuingCountry:"YE",DocumentNumber:"123456789",
+		DocumentExpiryDate:&expiry,ConsentVersion:ConsentVersionV1,Consented:true,
+	})
+	if err!=nil {t.Fatal(err)}
+	if got.Status!=StatusSubmitted || store.onboardingCase.UserID!="pending-customer-1" {
+		t.Fatalf("case must be bound to the account resolved by continuation: got=%+v stored=%+v",got,store.onboardingCase)
+	}
+	if store.resolvedHash!=expectedHash || store.onboardingHash!=expectedHash {
+		t.Fatalf("only SHA-256 token hash should be passed to the store: resolved=%q submitted=%q expected=%q",store.resolvedHash,store.onboardingHash,expectedHash)
+	}
+	if store.submitted.ID!="" {
+		t.Fatal("onboarding submission must use atomic continuation store method, not regular submission")
+	}
+}
+func TestSubmitOnboardingRejectsMalformedContinuation(t *testing.T) {
+	store:=&onboardingFakeStore{fakeStore:&fakeStore{},resolvedUserID:"pending-customer-1"}
+	service:=NewService(store,strings.Repeat("e",32),strings.Repeat("h",32))
+	_,err:=service.Submit(context.Background(),SubmitRequest{OnboardingToken:"short"})
+	if !errors.Is(err,ErrInvalidRequest) {t.Fatalf("malformed continuation must fail closed: %v",err)}
+	if store.resolvedHash!="" {t.Fatal("malformed token must not reach the continuation store")}
 }

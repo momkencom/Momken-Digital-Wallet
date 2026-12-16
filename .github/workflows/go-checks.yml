@@ -5,6 +5,7 @@ on:
     branches: ["**"]
   pull_request:
     branches: ["main"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -32,3 +33,94 @@ jobs:
         run: go vet ./...
       - name: Build
         run: go build ./...
+
+  postgres-migrations:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: wallet
+          POSTGRES_PASSWORD: wallet
+          POSTGRES_DB: wallet
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U wallet -d wallet"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+      - name: Apply all migrations to a fresh PostgreSQL database
+        env:
+          PGPASSWORD: wallet
+        run: |
+          for migration in migrations/*.sql; do
+            echo "Applying $migration"
+            psql "postgres://wallet:wallet@localhost:5432/wallet?sslmode=disable" -v ON_ERROR_STOP=1 -f "$migration"
+          done
+      - name: Verify phone onboarding and activation schema guards
+        env:
+          PGPASSWORD: wallet
+        run: |
+          psql "postgres://wallet:wallet@localhost:5432/wallet?sslmode=disable" -v ON_ERROR_STOP=1 -c "
+            SELECT
+              to_regclass('wallet_phone_pre_auth_challenges') IS NOT NULL
+              AND to_regclass('wallet_onboarding_continuations') IS NOT NULL
+              AND to_regclass('wallet_kyc_cases') IS NOT NULL
+              AND position('momken.onboarding_continuation_id' IN pg_get_functiondef('protect_wallet_kyc_case()'::regprocedure)) > 0
+              AND EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE conrelid='wallet_users'::regclass
+                  AND conname='wallet_users_status_check'
+                  AND position('pending_activation' IN pg_get_constraintdef(oid)) > 0
+              ) AS onboarding_schema_ready
+          " | grep -q t
+      - name: Set up Go for PostgreSQL integration tests
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Download Go modules
+        run: go mod download
+      - name: Verify one-time KYC continuation transaction against PostgreSQL
+        env:
+          MOMKEN_TEST_DATABASE_URL: postgres://wallet:wallet@localhost:5432/wallet?sslmode=disable
+        run: go test ./internal/kyc -run TestPostgresOnboardingContinuationIsConsumedAtomically -count=1
+      - name: Verify KYC evidence, maker-checker, and immutable review guards against PostgreSQL
+        env:
+          MOMKEN_TEST_DATABASE_URL: postgres://wallet:wallet@localhost:5432/wallet?sslmode=disable
+        run: go test ./internal/kyc -run TestKYCMigrationEnforcesPrivacyMakerCheckerAndImmutableReviews -count=1
+
+  deploy-development:
+    name: Deploy development with Coolify
+    runs-on: ubuntu-latest
+    needs: [test, postgres-migrations]
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/feat/universal-phone-otp-login'
+    timeout-minutes: 5
+    steps:
+      - name: Require Coolify deployment webhook
+        env:
+          COOLIFY_DEPLOY_WEBHOOK: ${{ secrets.COOLIFY_DEPLOY_WEBHOOK }}
+        run: |
+          if [ -z "$COOLIFY_DEPLOY_WEBHOOK" ]; then
+            echo "::error::Configure the COOLIFY_DEPLOY_WEBHOOK GitHub Actions secret with the development app's Coolify deploy webhook."
+            exit 1
+          fi
+      - name: Trigger Coolify deployment
+        env:
+          COOLIFY_DEPLOY_WEBHOOK: ${{ secrets.COOLIFY_DEPLOY_WEBHOOK }}
+        run: |
+          curl --fail --silent --show-error \
+            --output /dev/null \
+            --write-out "Coolify accepted deployment trigger (HTTP %{http_code}).\\n" \
+            --max-time 30 \
+            "$COOLIFY_DEPLOY_WEBHOOK"

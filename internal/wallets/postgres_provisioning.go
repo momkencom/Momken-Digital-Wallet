@@ -16,9 +16,83 @@ func NewPostgresProvisioningStore(pool *pgxpool.Pool) *PostgresProvisioningStore
 	return &PostgresProvisioningStore{pool: pool}
 }
 
+func (s *PostgresProvisioningStore) BeginCustomerActivation(ctx context.Context, userID string) error {
+	if s == nil || s.pool == nil || userID == "" {
+		return ErrProvisioningUnavailable
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var changed string
+	err = tx.QueryRow(ctx, `
+		UPDATE wallet_users
+		SET status='pending_activation',updated_at=now()
+		WHERE id=$1 AND role='customer' AND status='pending_verification'
+		  AND phone_verified_at IS NOT NULL
+		  AND EXISTS (SELECT 1 FROM wallet_kyc_cases k WHERE k.user_id=wallet_users.id AND k.status='verified')
+		RETURNING id
+	`, userID).Scan(&changed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		var status string
+		var verified bool
+		if qerr:=tx.QueryRow(ctx,`
+			SELECT u.status, EXISTS(SELECT 1 FROM wallet_kyc_cases k WHERE k.user_id=u.id AND k.status='verified')
+			FROM wallet_users u WHERE u.id=$1 AND u.role='customer' AND u.phone_verified_at IS NOT NULL
+		`,userID).Scan(&status,&verified); qerr!=nil || !verified || (status!="pending_activation" && status!="active") {
+			return ErrProvisioningNotAllowed
+		}
+		return tx.Commit(ctx)
+	}
+	if err != nil {
+		return err
+	}
+	if _,err=tx.Exec(ctx,`INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id)
+		VALUES($1,'kyc.customer.activation_started','user',$1)`,userID);err!=nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *PostgresProvisioningStore) CompleteCustomerActivation(ctx context.Context, userID string) error {
+	if s == nil || s.pool == nil || userID == "" {
+		return ErrProvisioningUnavailable
+	}
+	tx,err:=s.pool.Begin(ctx)
+	if err!=nil{return err}
+	defer tx.Rollback(ctx)
+	var activated string
+	err=tx.QueryRow(ctx,`
+		UPDATE wallet_users u SET status='active',updated_at=now()
+		WHERE u.id=$1 AND u.role='customer' AND u.status='pending_activation'
+		  AND u.phone_verified_at IS NOT NULL AND u.blnk_identity_state='ready'
+		  AND EXISTS (SELECT 1 FROM wallet_kyc_cases k WHERE k.user_id=u.id AND k.status='verified')
+		  AND (SELECT count(*) FROM wallets w WHERE w.owner_user_id=u.id AND w.status='active'
+		       AND w.provisioning_state='ready' AND w.blnk_balance_id IS NOT NULL)=3
+		RETURNING u.id
+	`,userID).Scan(&activated)
+	if errors.Is(err,pgx.ErrNoRows) {
+		var alreadyComplete bool
+		qerr:=tx.QueryRow(ctx,`
+			SELECT u.status='active' AND u.blnk_identity_state='ready'
+			  AND EXISTS (SELECT 1 FROM wallet_kyc_cases k WHERE k.user_id=u.id AND k.status='verified')
+			  AND (SELECT count(*) FROM wallets w WHERE w.owner_user_id=u.id AND w.status='active'
+			       AND w.provisioning_state='ready' AND w.blnk_balance_id IS NOT NULL)=3
+			FROM wallet_users u WHERE u.id=$1
+		`,userID).Scan(&alreadyComplete)
+		if qerr!=nil || !alreadyComplete { return ErrProvisioningNeedsReview }
+		return tx.Commit(ctx)
+	}
+	if err!=nil{return err}
+	if _,err=tx.Exec(ctx,`INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id)
+		VALUES($1,'kyc.customer.activated','user',$1)`,userID);err!=nil{return err}
+	return tx.Commit(ctx)
+}
+
 func (s *PostgresProvisioningStore) IdentityState(ctx context.Context, userID string) (string, string, error) {
 	var identityID, state string
-	err := s.pool.QueryRow(ctx, `SELECT COALESCE(blnk_identity_id,''),blnk_identity_state FROM wallet_users WHERE id=$1 AND status='active'`, userID).Scan(&identityID, &state)
+	err := s.pool.QueryRow(ctx, `SELECT COALESCE(blnk_identity_id,''),blnk_identity_state FROM wallet_users WHERE id=$1 AND status IN ('active','pending_activation')`, userID).Scan(&identityID, &state)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", ErrProvisioningNotAllowed
 	}
@@ -33,7 +107,7 @@ func (s *PostgresProvisioningStore) ClaimIdentity(ctx context.Context, userID st
 	defer tx.Rollback(ctx)
 	var claimedID string
 	err = tx.QueryRow(ctx, `UPDATE wallet_users SET blnk_identity_state='creating',updated_at=now()
-		WHERE id=$1 AND status='active' AND blnk_identity_state='not_started' RETURNING id`, userID).Scan(&claimedID)
+		WHERE id=$1 AND status IN ('active','pending_activation') AND blnk_identity_state='not_started' RETURNING id`, userID).Scan(&claimedID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}

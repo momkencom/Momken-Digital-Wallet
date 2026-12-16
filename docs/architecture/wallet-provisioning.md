@@ -4,14 +4,14 @@
 
 - The application database owns the customer account, wallet IDs, wallet status, and provisioning workflow state.
 - Blnk owns the identity record linked to ledger balances and remains the sole authority for monetary balances.
-- Blnk receives the customer's registered email and a stable opaque `momken_user_id` metadata reference. Do not copy extra KYC or address data until the customer profile and consent requirements are defined.
+- Blnk receives the customer's verified phone number and stable opaque `momken_user_id` metadata reference. Email is optional in Blnk's identity API; phone-only customers must use `phone_number` and must never receive a fabricated email. Do not copy extra KYC or address data until the customer profile and consent requirements are defined.
 - The Blnk balance ID is internal-only and is never returned by wallet APIs.
 
 ## Provisioning workflow
 
 1. Authenticate the customer and require an active `customer` role.
 2. Atomically claim the user's identity provisioning state from `not_started` to `creating`.
-3. Create one Blnk individual identity with `momken_user_id` metadata and persist its identity ID.
+3. Create one Blnk individual identity with `momken_user_id` metadata and persist its identity ID. Use the registered email when present; otherwise send the verified E.164 phone number with no `email_address` field.
 4. For each supported currency (YER, SAR, USD), create a frozen local wallet row in `pending` state and atomically claim it.
 5. Create a Blnk balance linked to the configured customer ledger and the identity.
 6. Verify that Blnk returns the requested ledger, identity, currency, and a zero opening balance.
@@ -35,3 +35,15 @@ The API provisioning credential is separate from payment processing and must be 
 ## Currency and funding
 
 Blnk balances are integer-based. Currency precision is selected for each transaction, not at balance creation. This phase intentionally does not establish YER/SAR/USD precision policy, issue funds, or expose deposit/withdrawal/payment rails. All new balances must be zero. Only synthetic development funding may be added in a later, explicitly controlled phase.
+
+## Phone-only customer activation
+
+A phone-first customer remains in `pending_verification` through OTP and KYC submission.
+The independent KYC checker moves the account to `pending_activation`; this status is
+not eligible for login. The activation orchestrator then creates the Blnk identity using
+the verified E.164 phone number (email omitted), provisions YER, SAR, and USD balances,
+and verifies every balance is ready and has a Blnk ID. Only after all three balances and
+the identity are ready does a guarded database transition set the customer to `active`.
+If any Blnk create result is ambiguous, the account remains `pending_activation` and
+the unknown resource must be reconciled manually. No automatic retry or wallet-session
+issuance occurs while activation is pending.

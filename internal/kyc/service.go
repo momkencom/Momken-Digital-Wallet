@@ -3,12 +3,15 @@ package kyc
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"regexp"
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/evidence"
 )
 
 type Service struct {
@@ -23,8 +26,6 @@ func NewService(store Store, encryptionSecret, fingerprintSecret string) *Servic
 }
 
 var countryCodePattern = regexp.MustCompile(`^[A-Z]{2}$`)
-var evidenceReferencePattern = regexp.MustCompile(`^vault-[A-Za-z0-9_-]{12,120}$`)
-var sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func (s *Service) Submit(ctx context.Context, in SubmitRequest) (Case, error) {
 	if s == nil || s.store == nil || len(s.encryptionSecret) < 32 || len(s.fingerprintSecret) < 32 {
@@ -32,6 +33,22 @@ func (s *Service) Submit(ctx context.Context, in SubmitRequest) (Case, error) {
 	}
 	now := s.now().UTC()
 	in.UserID = strings.TrimSpace(in.UserID)
+	onboardingToken := strings.TrimSpace(in.OnboardingToken)
+	if onboardingToken != "" {
+		if len(onboardingToken) < 32 || len(onboardingToken) > 256 || strings.ContainsAny(onboardingToken, " \t\r\n") {
+			return Case{}, ErrInvalidRequest
+		}
+		continuations, ok := s.store.(OnboardingContinuationStore)
+		if !ok {
+			return Case{}, ErrKYCUnavailable
+		}
+		tokenHash := sha256.Sum256([]byte(onboardingToken))
+		resolvedUserID, err := continuations.ResolveOnboardingContinuation(ctx, hex.EncodeToString(tokenHash[:]))
+		if err != nil {
+			return Case{}, ErrInvalidRequest
+		}
+		in.UserID = resolvedUserID
+	}
 	in.LegalName = strings.TrimSpace(in.LegalName)
 	in.DocumentType = strings.TrimSpace(in.DocumentType)
 	in.IssuingCountry = strings.ToUpper(strings.TrimSpace(in.IssuingCountry))
@@ -83,7 +100,18 @@ func (s *Service) Submit(ctx context.Context, in SubmitRequest) (Case, error) {
 		ProfileCiphertext:   ciphertext, ProfileKeyVersion: 1, ConsentVersion: ConsentVersionV1,
 		ConsentedAt: now, Status: StatusSubmitted, SubmittedAt: now, CreatedAt: now, UpdatedAt: now,
 	}
-	stored, err := s.store.SubmitCase(ctx, c)
+	var stored Case
+	if onboardingToken != "" {
+		tokenHash := sha256.Sum256([]byte(onboardingToken))
+		grant, grantErr := evidence.NewUploadGrant(c.ID, c.UserID, now, evidence.DefaultGrantTTL, evidence.DefaultGrantMaxUploads)
+		if grantErr != nil { return Case{}, grantErr }
+		grantStore, ok := s.store.(OnboardingEvidenceGrantStore)
+		if !ok { return Case{}, ErrKYCUnavailable }
+		stored, err = grantStore.SubmitOnboardingCaseWithEvidenceGrant(ctx, c, hex.EncodeToString(tokenHash[:]), grant)
+		if err == nil { stored.EvidenceUploadToken = grant.Token }
+	} else {
+		stored, err = s.store.SubmitCase(ctx, c)
+	}
 	if err != nil {
 		return Case{}, err
 	}
@@ -146,18 +174,14 @@ func (s *Service) Review(ctx context.Context, id, reviewerID string, in ReviewRe
 	in.Decision = strings.TrimSpace(in.Decision)
 	in.ReasonCode = strings.TrimSpace(in.ReasonCode)
 	in.RiskTier = strings.TrimSpace(in.RiskTier)
-	in.EvidenceReference = strings.TrimSpace(in.EvidenceReference)
-	in.EvidenceSHA256 = strings.ToLower(strings.TrimSpace(in.EvidenceSHA256))
 	switch in.Decision {
 	case "verify":
-		if in.ReasonCode != "document_verified" || !validRiskTier(in.RiskTier) || !evidenceReferencePattern.MatchString(in.EvidenceReference) || !sha256Pattern.MatchString(in.EvidenceSHA256) {
+		if in.ReasonCode != "document_verified" || !validRiskTier(in.RiskTier) {
 			return Case{}, ErrInvalidRequest
 		}
 	case "reject", "needs_update":
 		if !validReasonCode(in.ReasonCode) || in.ReasonCode == "document_verified" ||
-			(in.RiskTier != "" && !validRiskTier(in.RiskTier)) ||
-			(in.EvidenceReference != "" && !evidenceReferencePattern.MatchString(in.EvidenceReference)) ||
-			(in.EvidenceSHA256 != "" && !sha256Pattern.MatchString(in.EvidenceSHA256)) {
+			(in.RiskTier != "" && !validRiskTier(in.RiskTier)) {
 			return Case{}, ErrInvalidRequest
 		}
 	default:
