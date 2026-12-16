@@ -32,3 +32,48 @@ jobs:
         run: go vet ./...
       - name: Build
         run: go build ./...
+
+  postgres-migrations:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: wallet
+          POSTGRES_PASSWORD: wallet
+          POSTGRES_DB: wallet
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U wallet -d wallet"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Apply all migrations to a fresh PostgreSQL database
+        env:
+          PGPASSWORD: wallet
+        run: |
+          for migration in migrations/*.sql; do
+            echo "Applying $migration"
+            psql "postgres://wallet:wallet@localhost:5432/wallet?sslmode=disable" -v ON_ERROR_STOP=1 -f "$migration"
+          done
+      - name: Verify phone onboarding and activation schema guards
+        env:
+          PGPASSWORD: wallet
+        run: |
+          psql "postgres://wallet:wallet@localhost:5432/wallet?sslmode=disable" -v ON_ERROR_STOP=1 -c "
+            SELECT
+              to_regclass('wallet_phone_pre_auth_challenges') IS NOT NULL
+              AND to_regclass('wallet_onboarding_continuations') IS NOT NULL
+              AND to_regclass('wallet_kyc_cases') IS NOT NULL
+              AND position('momken.onboarding_continuation_id' IN pg_get_functiondef('protect_wallet_kyc_case()'::regprocedure)) > 0
+              AND EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE conrelid='wallet_users'::regclass
+                  AND conname='wallet_users_status_check'
+                  AND position('pending_activation' IN pg_get_constraintdef(oid)) > 0
+              ) AS onboarding_schema_ready
+          " | grep -q t
