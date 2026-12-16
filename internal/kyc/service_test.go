@@ -1,14 +1,15 @@
 package kyc
 
 import (
-	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/evidence"
-	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"errors"
-	"strings"
-	"testing"
-	"time"
+"context"
+"crypto/sha256"
+"encoding/hex"
+"errors"
+"strings"
+"testing"
+"time"
+
+"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/evidence"
 )
 
 type fakeStore struct {
