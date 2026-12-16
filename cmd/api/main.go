@@ -120,11 +120,11 @@ func main() {
 		log.Fatalf("merchant settlement, reconciliation, and payout modules require migrations 0038, 0041, 0042, and 0043")
 	}
 	var kycSchemaReady bool
-	if err := db.QueryRow(ctx, "SELECT to_regclass('wallet_kyc_cases') IS NOT NULL AND to_regclass('wallet_kyc_reviews') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_kyc_cases') AND tgname='wallet_kyc_case_guard_trigger' AND NOT tgisinternal) AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_kyc_reviews') AND tgname='wallet_kyc_review_immutable_trigger' AND NOT tgisinternal)").Scan(&kycSchemaReady); err != nil {
-		log.Fatalf("validate KYC schema (apply migration 0040): %v", err)
+	if err := db.QueryRow(ctx, "SELECT to_regclass('wallet_kyc_cases') IS NOT NULL AND to_regclass('wallet_kyc_reviews') IS NOT NULL AND to_regclass('wallet_phone_pre_auth_challenges') IS NOT NULL AND to_regclass('wallet_onboarding_continuations') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_kyc_cases') AND tgname='wallet_kyc_case_guard_trigger' AND NOT tgisinternal) AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_kyc_reviews') AND tgname='wallet_kyc_review_immutable_trigger' AND NOT tgisinternal) AND position('momken.onboarding_continuation_id' IN pg_get_functiondef('protect_wallet_kyc_case()'::regprocedure))>0 AND EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='wallet_users'::regclass AND conname='wallet_users_status_check' AND position('pending_activation' IN pg_get_constraintdef(oid))>0)").Scan(&kycSchemaReady); err != nil {
+		log.Fatalf("validate KYC and phone onboarding schema (apply migrations 0040, 0046, 0047, 0048, and 0049): %v", err)
 	}
 	if !kycSchemaReady {
-		log.Fatalf("KYC module requires migration 0040")
+		log.Fatalf("KYC phone onboarding and gated activation require migrations 0040, 0046, 0047, 0048, and 0049")
 	}
 	cache := redis.NewClient(&redis.Options{Addr: cfg.RedisAddress, Password: cfg.RedisPassword, DB: cfg.RedisDB})
 	defer cache.Close()
