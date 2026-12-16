@@ -24,6 +24,7 @@ var (
 	ErrCaseNotFound      = errors.New("KYC case not found")
 	ErrInvalidState      = errors.New("invalid KYC case state")
 	ErrSelfApproval      = errors.New("KYC reviewer cannot approve their own decision")
+	ErrEvidenceRequired  = errors.New("at least one available clean KYC evidence object is required")
 )
 
 type Case struct {
@@ -71,8 +72,6 @@ type ReviewRequest struct {
 	Decision          string `json:"decision"`
 	ReasonCode        string `json:"reason_code"`
 	RiskTier          string `json:"risk_tier,omitempty"`
-	EvidenceReference string `json:"evidence_reference,omitempty"`
-	EvidenceSHA256    string `json:"evidence_sha256,omitempty"`
 }
 
 type ListFilter struct {
