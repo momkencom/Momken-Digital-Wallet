@@ -56,8 +56,13 @@ func TestPreAuthRoutesAllowUnknownPhoneWithoutCreatingSession(t *testing.T) {
 	if verified.Code!=http.StatusOK { t.Fatalf("unknown phone verify status %d: %s",verified.Code,verified.Body.String()) }
 	var body auth.Result
 	if err:=json.Unmarshal(verified.Body.Bytes(),&body);err!=nil {t.Fatal(err)}
-	if !body.OnboardingRequired || body.Token!="" || body.User.ID!="" { t.Fatalf("unknown phone got more than onboarding: %+v",body) }
+	if !body.OnboardingRequired || body.OnboardingToken=="" || body.Token!="" || body.RefreshToken!="" || body.User.ID!="" {
+		t.Fatalf("unknown phone must receive only a restricted onboarding continuation: %+v",body)
+	}
 	if len(authStore.sessions)!=0 { t.Fatalf("unknown phone must not create sessions: %+v",authStore.sessions) }
+	if len(authStore.users)!=1 {
+		t.Fatalf("OTP-verified unknown phone must create exactly one provisional account: %+v",authStore.users)
+	}
 }
 
 func TestPreAuthRoutesCreateSessionOnlyForExistingActiveUser(t *testing.T) {
