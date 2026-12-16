@@ -67,6 +67,8 @@ func DefaultRules() []Rule {
 		{Name: "phone-otp-verify", Method: http.MethodPost, Path: "/v1/auth/phone/verify", Limit: 10, Window: 5 * time.Minute},
 		{Name: "phone-login-otp-request", Method: http.MethodPost, Path: "/v1/auth/phone/login/otp", Limit: 3, Window: time.Minute},
 		{Name: "phone-login-otp-verify", Method: http.MethodPost, Path: "/v1/auth/phone/login/verify", Limit: 10, Window: 5 * time.Minute},
+		{Name: "phone-preauth-otp-request", Method: http.MethodPost, Path: "/v1/auth/phone/preauth/otp", Limit: 3, Window: time.Minute},
+		{Name: "phone-preauth-otp-verify", Method: http.MethodPost, Path: "/v1/auth/phone/preauth/verify", Limit: 10, Window: 5 * time.Minute},
 		{Name: "recipient-lookup", Method: http.MethodPost, Path: "/v1/recipients/lookup", Limit: 30, Window: time.Minute},
 		{Name: "transfer-create", Method: http.MethodPost, Path: "/v1/transfers", Limit: 10, Window: time.Minute},
 		{Name: "wallet-provision", Method: http.MethodPost, Path: "/v1/wallets/provision", Limit: 3, Window: time.Hour},
