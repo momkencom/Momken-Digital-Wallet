@@ -18,7 +18,7 @@ func NewPostgresProvisioningStore(pool *pgxpool.Pool) *PostgresProvisioningStore
 
 func (s *PostgresProvisioningStore) IdentityState(ctx context.Context, userID string) (string, string, error) {
 	var identityID, state string
-	err := s.pool.QueryRow(ctx, `SELECT COALESCE(blnk_identity_id,''),blnk_identity_state FROM wallet_users WHERE id=$1 AND status='active'`, userID).Scan(&identityID, &state)
+	err := s.pool.QueryRow(ctx, `SELECT COALESCE(blnk_identity_id,''),blnk_identity_state FROM wallet_users WHERE id=$1 AND status IN ('active','pending_activation')`, userID).Scan(&identityID, &state)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", ErrProvisioningNotAllowed
 	}
@@ -33,7 +33,7 @@ func (s *PostgresProvisioningStore) ClaimIdentity(ctx context.Context, userID st
 	defer tx.Rollback(ctx)
 	var claimedID string
 	err = tx.QueryRow(ctx, `UPDATE wallet_users SET blnk_identity_state='creating',updated_at=now()
-		WHERE id=$1 AND status='active' AND blnk_identity_state='not_started' RETURNING id`, userID).Scan(&claimedID)
+		WHERE id=$1 AND status IN ('active','pending_activation') AND blnk_identity_state='not_started' RETURNING id`, userID).Scan(&claimedID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
