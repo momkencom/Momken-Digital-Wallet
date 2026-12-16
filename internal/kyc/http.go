@@ -33,6 +33,7 @@ func NewHandlerWithActivation(a *auth.Service, s *Service, c wallets.AdminPermis
 	m.HandleFunc("GET /v1/admin/kyc/cases/{id}", h.detail)
 	m.HandleFunc("POST /v1/admin/kyc/cases/{id}/review", h.review)
 	m.HandleFunc("POST /v1/admin/kyc/cases/{id}/approve", h.approve)
+	m.HandleFunc("POST /v1/admin/kyc/cases/{id}/activate", h.activate)
 	return m
 }
 func (h *Handler) customer(w http.ResponseWriter, r *http.Request) (auth.User, bool) {
@@ -206,6 +207,25 @@ func (h *Handler) approve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeKYC(w, 200, map[string]any{"case": c})
+}
+
+func (h *Handler) activate(w http.ResponseWriter,r *http.Request) {
+	if _,ok:=h.admin(w,r,"admin.kyc.approve");!ok{return}
+	if h.activation==nil {
+		writeKYC(w,http.StatusServiceUnavailable,map[string]string{"error":"customer activation is not configured"})
+		return
+	}
+	c,err:=h.service.AdminCase(r.Context(),r.PathValue("id"))
+	if err!=nil {kycError(w,err);return}
+	if c.Status!=StatusVerified {
+		kycError(w,ErrInvalidState)
+		return
+	}
+	if err=h.activation.Activate(r.Context(),c.UserID);err!=nil {
+		writeKYC(w,http.StatusAccepted,map[string]any{"case":publicCase(c),"activation_status":"pending","message":"Account activation remains pending; reconcile any unknown Blnk outcome before retrying"})
+		return
+	}
+	writeKYC(w,http.StatusOK,map[string]any{"case":publicCase(c),"activation_status":"active"})
 }
 func kycError(w http.ResponseWriter, e error) {
 	switch {
