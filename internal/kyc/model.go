@@ -56,6 +56,7 @@ type Case struct {
 
 type SubmitRequest struct {
 	UserID             string
+	OnboardingToken    string
 	LegalName          string
 	DateOfBirth        string
 	DocumentType       string
@@ -78,6 +79,11 @@ type ListFilter struct {
 	Status string
 	Limit  int
 	Offset int
+}
+
+type OnboardingContinuationStore interface {
+	ResolveOnboardingContinuation(context.Context, string) (string, error)
+	SubmitOnboardingCase(context.Context, Case, string) (Case, error)
 }
 
 type Store interface {
