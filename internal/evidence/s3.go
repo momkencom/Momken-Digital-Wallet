@@ -154,6 +154,10 @@ func (s *S3Store) Delete(ctx context.Context, key string) error {
 }
 
 func validObjectKey(key string) bool {
-	return strings.HasPrefix(key, "kyc-evidence/") && len(key) == len("kyc-evidence/")+64 &&
-		!strings.Contains(key, "..") && !strings.ContainsAny(key, "\\?%#")
+	if !strings.HasPrefix(key, "kyc-evidence/") || len(key) != len("kyc-evidence/")+64 ||
+		strings.Contains(key, "..") || strings.ContainsAny(key, "\\?%#") {
+		return false
+	}
+	_, err := hex.DecodeString(strings.TrimPrefix(key, "kyc-evidence/"))
+	return err == nil
 }
