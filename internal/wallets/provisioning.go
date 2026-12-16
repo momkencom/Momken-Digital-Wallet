@@ -62,7 +62,7 @@ func (s *ProvisioningService) Provision(ctx context.Context, user auth.User) ([]
 	if s == nil || s.store == nil || s.ledger == nil || strings.TrimSpace(s.ledgerID) == "" {
 		return nil, ErrProvisioningUnavailable
 	}
-	if user.ID == "" || user.Email == "" && (user.PhoneE164 == "" || user.PhoneVerifiedAt == nil) || user.Role != "customer" && user.Role != "merchant" || user.Status != "active" {
+	if user.ID == "" || user.Email == "" && (user.PhoneE164 == "" || user.PhoneVerifiedAt == nil) || user.Role != "customer" && user.Role != "merchant" || user.Status != "active" && user.Status != "pending_activation" {
 		return nil, ErrProvisioningNotAllowed
 	}
 	identityID, state, err := s.store.IdentityState(ctx, user.ID)
