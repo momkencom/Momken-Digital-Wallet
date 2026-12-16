@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"strings"
 	"time"
@@ -25,13 +26,13 @@ var (
 // S3Config contains credentials for one private S3-compatible bucket. Secrets
 // must be injected by the deployment secret manager, never committed.
 type S3Config struct {
-	Endpoint       string
-	Region         string
-	Bucket         string
-	AccessKeyID    string
+	Endpoint        string
+	Region          string
+	Bucket          string
+	AccessKeyID     string
 	SecretAccessKey string
-	PathStyle      bool
-	KMSKeyID       string
+	PathStyle       bool
+	KMSKeyID        string
 }
 
 type S3Store struct {
@@ -52,10 +53,6 @@ func NewS3Store(cfg S3Config) (*S3Store, error) {
 	u, err := url.Parse(cfg.Endpoint)
 	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return nil, ErrInvalidStorageConfig
-	}
-	if u.Scheme != "https" && cfg.Region != "us-east-1" {
-		// Local S3-compatible development endpoints may use HTTP. Production
-		// deployments enforce HTTPS at configuration validation/startup.
 	}
 	awsCfg := aws.Config{
 		Region:      cfg.Region,
@@ -129,6 +126,23 @@ func (s *S3Store) Head(ctx context.Context, key string) (ObjectInfo, error) {
 		info.MetadataSHA256 = out.Metadata["sha256"]
 	}
 	return info, nil
+}
+
+// GetObject opens a private object as a bounded streaming source for the
+// malware scanner. Callers must close the returned body on every path.
+func (s *S3Store) GetObject(ctx context.Context, key string) (io.ReadCloser, error) {
+	if s == nil || s.client == nil || !validObjectKey(key) {
+		return nil, ErrInvalidStorageConfig
+	}
+	out, err := s.client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(s.bucket), Key: aws.String(key)})
+	if err != nil {
+		var apiErr smithy.APIError
+		if errors.As(err, &apiErr) && (apiErr.ErrorCode() == "NotFound" || apiErr.ErrorCode() == "NoSuchKey" || apiErr.ErrorCode() == "404") {
+			return nil, ErrObjectNotFound
+		}
+		return nil, fmt.Errorf("get evidence object for scanning: %w", err)
+	}
+	return out.Body, nil
 }
 
 func (s *S3Store) PresignGet(ctx context.Context, key string, ttl time.Duration) (string, error) {
