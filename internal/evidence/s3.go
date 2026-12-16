@@ -158,6 +158,7 @@ func validObjectKey(key string) bool {
 		strings.Contains(key, "..") || strings.ContainsAny(key, "\\?%#") {
 		return false
 	}
-	_, err := hex.DecodeString(strings.TrimPrefix(key, "kyc-evidence/"))
-	return err == nil
+	suffix := strings.TrimPrefix(key, "kyc-evidence/")
+	_, err := hex.DecodeString(suffix)
+	return err == nil && suffix == strings.ToLower(suffix)
 }
