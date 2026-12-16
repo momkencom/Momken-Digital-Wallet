@@ -108,8 +108,10 @@ The KYC trigger permits a `pending_verification` customer only when that exact l
 continuation is present; ordinary KYC submissions still require an active account.
 
 The KYC review process remains manual and dual-control: a reviewer proposes verification
-with evidence, and a different checker approves it. Submission or phone verification
-does not activate the account or create wallets. Account activation and Blnk identity /
-wallet provisioning remain a separate required phase and must not use a fabricated
-email address. The frontend keeps the continuation in memory only and does not set
-wallet session cookies for the onboarding path.
+with evidence, and a different checker approves it. Checker approval moves the customer
+to `pending_activation`, not `active`. The activation orchestrator creates the Blnk
+identity and YER/SAR/USD balances, verifies all three are ready, and only then changes
+the account to `active`. An ambiguous Blnk outcome leaves the account pending and
+requires reconciliation; it is never retried automatically. Phone-only Blnk identities
+use `phone_number` and omit `email_address`. The frontend keeps the continuation in
+memory only and does not set wallet session cookies for the onboarding path.
