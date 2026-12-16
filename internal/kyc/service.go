@@ -1,6 +1,7 @@
 package kyc
 
 import (
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/evidence"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
