@@ -30,10 +30,18 @@ func (s *CustomerActivationService) Activate(ctx context.Context, userID string)
 	if s==nil || s.store==nil || s.users==nil || s.provisioner==nil || userID=="" {
 		return ErrProvisioningUnavailable
 	}
-	if err:=s.store.BeginCustomerActivation(ctx,userID);err!=nil{return err}
 	user,err:=s.users.GetUserByID(ctx,userID)
 	if err!=nil{return err}
-	if user.Role!="customer" || user.PhoneVerifiedAt==nil || (user.Status!="pending_activation" && user.Status!="active") {
+	if user.Status=="active" {
+		return nil
+	}
+	if user.Role!="customer" || user.PhoneVerifiedAt==nil || (user.Status!="pending_verification" && user.Status!="pending_activation") {
+		return ErrProvisioningNotAllowed
+	}
+	if err:=s.store.BeginCustomerActivation(ctx,userID);err!=nil{return err}
+	user,err=s.users.GetUserByID(ctx,userID)
+	if err!=nil{return err}
+	if user.Role!="customer" || user.PhoneVerifiedAt==nil || user.Status!="pending_activation" {
 		return ErrProvisioningNotAllowed
 	}
 	if _,err=s.provisioner.Provision(ctx,user);err!=nil {
