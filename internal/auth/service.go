@@ -186,7 +186,7 @@ type Result struct {
 	DeliveryStatus        string    `json:"delivery_status,omitempty"`
 	OTPExpiresAt          time.Time `json:"otp_expires_at,omitempty"`
 	ResendAfter           time.Time `json:"resend_after,omitempty"`
-	NewDevice             bool      `json:"new_device_login,omitempty"`
+	NewDevice             bool      `json:"new_device_login,omitempty"`\n\tOnboardingRequired    bool      `json:"onboarding_required,omitempty"`
 }
 type Service struct {
 	store                  Store
@@ -990,4 +990,47 @@ func VerifyPassword(encoded, password string) (bool, error) {
 	}
 	actual := argon2.IDKey([]byte(password), salt, uint32(iterations), uint32(memory), uint8(parallelism), uint32(len(expected)))
 	return subtle.ConstantTimeCompare(actual, expected) == 1, nil
+}
+
+
+// CompletePreAuthPhoneLogin resolves an already-verified phone against the
+// authoritative user store. Unknown phones receive no identity or session;
+// inactive accounts and unprovisioned roles cannot authenticate.
+func (s *Service) CompletePreAuthPhoneLogin(ctx context.Context, verifiedPhone string) (Result, error) {
+	if s == nil || s.store == nil || len(verifiedPhone) != 13 || !strings.HasPrefix(verifiedPhone, "+9677") {
+		return Result{}, ErrInvalidCredentials
+	}
+	for _, digit := range verifiedPhone[5:] {
+		if digit < '0' || digit > '9' { return Result{}, ErrInvalidCredentials }
+	}
+	store, ok := s.store.(PreAuthPhoneStore)
+	if !ok { return Result{}, errors.New("pre-auth phone lookup is not configured") }
+	user, found, err := store.ResolvePreAuthPhone(ctx, verifiedPhone)
+	if err != nil { return Result{}, fmt.Errorf("resolve verified phone: %w", err) }
+	if !found { return Result{OnboardingRequired:true}, nil }
+	if user.PhoneE164 != verifiedPhone || user.PhoneVerifiedAt == nil || user.Status != "active" {
+		return Result{}, ErrInvalidCredentials
+	}
+	switch user.Role {
+	case "customer", "merchant", "agent", "operations", "admin":
+	default:
+		return Result{}, ErrInvalidCredentials
+	}
+	token, err := randomToken(32)
+	if err != nil { return Result{}, err }
+	refresh, err := randomToken(32)
+	if err != nil { return Result{}, err }
+	family, err := randomToken(32)
+	if err != nil { return Result{}, err }
+	now := s.clock.Now()
+	expires := now.Add(sessionTTL)
+	refreshExpires := now.Add(refreshSessionTTL)
+	session := Session{TokenHash:hashToken(token), RefreshTokenHash:hashToken(refresh), FamilyID:hashToken(family), UserID:user.ID, ExpiresAt:expires, RefreshExpiresAt:refreshExpires}
+	withSessionMetadata(ctx,&session)
+	action := "auth.phone_preauth.login"
+	if err := s.store.CreateSessionWithAudit(ctx,session,action,user.ID); err != nil {
+		return Result{},fmt.Errorf("persist pre-auth phone login session: %w",err)
+	}
+	user.PasswordHash = ""
+	return Result{User:user,Token:token,TokenType:"Bearer",ExpiresAt:expires,RefreshToken:refresh,RefreshExpiresAt:refreshExpires},nil
 }
