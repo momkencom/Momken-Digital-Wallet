@@ -36,6 +36,74 @@ func mapWriteError(err error) error {
 	return err
 }
 
+func (s *PostgresStore) ResolveOnboardingContinuation(ctx context.Context, tokenHash string) (string, error) {
+	if s == nil || s.pool == nil || len(tokenHash) != 64 {
+		return "", ErrKYCUnavailable
+	}
+	var userID string
+	err := s.pool.QueryRow(ctx, `
+		SELECT c.user_id
+		FROM wallet_onboarding_continuations c
+		JOIN wallet_users u ON u.id=c.user_id
+		WHERE c.token_hash=$1 AND c.consumed_at IS NULL AND c.revoked_at IS NULL
+		  AND c.expires_at>now() AND c.phone_e164=u.phone_e164
+		  AND u.role='customer' AND u.status='pending_verification'
+		  AND u.phone_verified_at IS NOT NULL
+	`, tokenHash).Scan(&userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrInvalidState
+	}
+	return userID, err
+}
+
+func (s *PostgresStore) SubmitOnboardingCase(ctx context.Context, c Case, tokenHash string) (Case, error) {
+	if s == nil || s.pool == nil || c.UserID == "" || len(tokenHash) != 64 {
+		return Case{}, ErrKYCUnavailable
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Case{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	var continuationID, userID, phone, role, status string
+	var phoneVerifiedAt *time.Time
+	err = tx.QueryRow(ctx, `
+		SELECT c.id,c.user_id,u.phone_e164,u.role,u.status,u.phone_verified_at
+		FROM wallet_onboarding_continuations c
+		JOIN wallet_users u ON u.id=c.user_id
+		WHERE c.token_hash=$1 AND c.consumed_at IS NULL AND c.revoked_at IS NULL
+		  AND c.expires_at>now()
+		FOR UPDATE OF c,u
+	`, tokenHash).Scan(&continuationID,&userID,&phone,&role,&status,&phoneVerifiedAt)
+	if errors.Is(err, pgx.ErrNoRows) || userID != c.UserID || role != "customer" ||
+		status != "pending_verification" || phoneVerifiedAt == nil || phone == "" {
+		return Case{}, ErrInvalidState
+	}
+	if err != nil {
+		return Case{}, err
+	}
+	if _, err = tx.Exec(ctx, `SELECT set_config('momken.onboarding_continuation_id',$1,true)`, continuationID); err != nil {
+		return Case{}, err
+	}
+	q := `INSERT INTO wallet_kyc_cases(id,user_id,document_type,issuing_country,document_expiry_date,document_last4,document_fingerprint,profile_ciphertext,profile_key_version,consent_version,consented_at,status,submitted_at,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'submitted',$12,$13,$14) RETURNING ` + caseColumns
+	stored, err := scanCase(tx.QueryRow(ctx,q,c.ID,c.UserID,c.DocumentType,c.IssuingCountry,c.DocumentExpiryDate,c.DocumentLast4,c.DocumentFingerprint,c.ProfileCiphertext,c.ProfileKeyVersion,c.ConsentVersion,c.ConsentedAt,c.SubmittedAt,c.CreatedAt,c.UpdatedAt))
+	if err != nil {
+		return Case{}, mapWriteError(err)
+	}
+	tag, err := tx.Exec(ctx,`UPDATE wallet_onboarding_continuations SET consumed_at=now() WHERE id=$1 AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at>now()`,continuationID)
+	if err != nil {
+		return Case{}, err
+	}
+	if tag.RowsAffected()!=1 {
+		return Case{}, ErrInvalidState
+	}
+	if err=tx.Commit(ctx); err!=nil {
+		return Case{}, err
+	}
+	return stored,nil
+}
+
 func (s *PostgresStore) SubmitCase(ctx context.Context, c Case) (Case, error) {
 	if s == nil || s.pool == nil {
 		return Case{}, ErrKYCUnavailable
