@@ -1,16 +1,17 @@
 package kyc
 
 import (
-	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/evidence"
-	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
-	"errors"
-	"regexp"
-	"strings"
-	"time"
-	"unicode"
+"context"
+"crypto/rand"
+"crypto/sha256"
+"encoding/hex"
+"errors"
+"regexp"
+"strings"
+"time"
+"unicode"
+
+"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/evidence"
 )
 
 type Service struct {
