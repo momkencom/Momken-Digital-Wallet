@@ -81,8 +81,10 @@ BEGIN
        AND NEW.available_at IS NULL THEN
         RETURN NEW;
     END IF;
-    IF OLD.status='scanning' AND NEW.status IN ('available','rejected')
-       AND NEW.available_at IS NOT DISTINCT FROM CASE WHEN NEW.status='available' THEN NEW.available_at ELSE NULL END THEN
+    IF OLD.status='scanning' AND NEW.status='available' AND NEW.available_at IS NOT NULL THEN
+        RETURN NEW;
+    END IF;
+    IF OLD.status='scanning' AND NEW.status='rejected' AND NEW.available_at IS NULL THEN
         RETURN NEW;
     END IF;
     RAISE EXCEPTION 'invalid KYC evidence state transition';
