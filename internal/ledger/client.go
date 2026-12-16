@@ -9,7 +9,6 @@ import (
 	"math/big"
 	"net/http"
 	"net/url"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -90,96 +89,16 @@ func (c *Client) CreateIdentityForPhone(userID, phoneE164 string) (string, error
 	if c == nil || c.sdk == nil {
 		return "", fmt.Errorf("%w: Blnk client is not configured", ErrInvalidRequest)
 	}
-	if strings.TrimSpace(userID) == "" || userID != strings.TrimSpace(userID) ||
-		!regexp.MustCompile(`^\\+9677[0-9]{8}package ledger
-
-import (
-	"bytes"
-	"encoding/json"
-	"errors"
-	"fmt"
-	"io"
-	"math/big"
-	"net/http"
-	"net/url"
-	"regexp"
-	"sort"
-	"strings"
-	"time"
-
-	blnkgo "github.com/blnkfinance/blnk-go"
-)
-
-var ErrInvalidRequest = errors.New("invalid ledger request")
-var ErrTransactionNotFound = errors.New("Blnk transaction not found")
-
-type Client struct {
-	sdk        *blnkgo.Client
-	baseURL    *url.URL
-	apiKey     string
-	httpClient *http.Client
-}
-
-type DestinationLeg struct {
-	BalanceID     string
-	PreciseAmount *big.Int
-}
-
-type SourceLeg struct {
-	BalanceID     string
-	PreciseAmount *big.Int
-}
-
-type TransactionRequest struct {
-	PreciseAmount      *big.Int
-	Precision          int64
-	Currency           string
-	Reference          string
-	Source             string
-	Sources            []SourceLeg
-	Destination        string
-	Destinations       []DestinationLeg
-	Description        string
-	MetaData           blnkgo.MetaData
-	InflightExpiryDate *time.Time
-}
-
-func NewClient(baseURL *url.URL, apiKey string) (*Client, error) {
-	if baseURL == nil || (baseURL.Scheme != "http" && baseURL.Scheme != "https") || baseURL.Host == "" || baseURL.User != nil || baseURL.RawQuery != "" || baseURL.Fragment != "" {
-		return nil, fmt.Errorf("%w: Blnk base URL must be an absolute HTTP(S) URL", ErrInvalidRequest)
+	validPhone := len(phoneE164) == 13 && strings.HasPrefix(phoneE164, "+9677")
+	if validPhone {
+		for _, digit := range phoneE164[5:] {
+			if digit < '0' || digit > '9' {
+				validPhone = false
+				break
+			}
+		}
 	}
-	if strings.TrimSpace(apiKey) == "" {
-		return nil, fmt.Errorf("%w: scoped Blnk API key is required", ErrInvalidRequest)
-	}
-	key := strings.TrimSpace(apiKey)
-	base := *baseURL
-	sdk := blnkgo.NewClient(&base, &key, blnkgo.WithTimeout(8*time.Second), blnkgo.WithRetry(1))
-	return &Client{sdk: sdk, baseURL: &base, apiKey: key, httpClient: &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}}, nil
-}
-
-func (c *Client) CreateIdentity(userID, email string) (string, error) {
-	if c == nil || c.sdk == nil {
-		return "", fmt.Errorf("%w: Blnk client is not configured", ErrInvalidRequest)
-	}
-	if strings.TrimSpace(userID) == "" || userID != strings.TrimSpace(userID) || strings.TrimSpace(email) == "" || email != strings.TrimSpace(email) {
-		return "", fmt.Errorf("%w: stable user reference and email are required", ErrInvalidRequest)
-	}
-	identity, _, err := c.sdk.Identity.Create(blnkgo.Identity{
-		IdentityType: blnkgo.Individual,
-		EmailAddress: email,
-		Category:     "customer",
-		MetaData:     blnkgo.MetaData{"momken_user_id": userID},
-	})
-	if err != nil {
-		return "", fmt.Errorf("create Blnk identity: %w", err)
-	}
-	if identity == nil || strings.TrimSpace(identity.IdentityId) == "" {
-		return "", fmt.Errorf("create Blnk identity: empty identity ID in response")
-	}
-	return identity.IdentityId, nil
-}
-
-).MatchString(phoneE164) {
+	if strings.TrimSpace(userID) == "" || userID != strings.TrimSpace(userID) || !validPhone {
 		return "", fmt.Errorf("%w: stable user reference and verified Yemen phone are required", ErrInvalidRequest)
 	}
 	identity, _, err := c.sdk.Identity.Create(blnkgo.Identity{
