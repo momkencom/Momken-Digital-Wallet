@@ -3,6 +3,7 @@ package kyc
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"regexp"
@@ -32,6 +33,22 @@ func (s *Service) Submit(ctx context.Context, in SubmitRequest) (Case, error) {
 	}
 	now := s.now().UTC()
 	in.UserID = strings.TrimSpace(in.UserID)
+	onboardingToken := strings.TrimSpace(in.OnboardingToken)
+	if onboardingToken != "" {
+		if len(onboardingToken) < 32 || len(onboardingToken) > 256 || strings.ContainsAny(onboardingToken, " \t\r\n") {
+			return Case{}, ErrInvalidRequest
+		}
+		continuations, ok := s.store.(OnboardingContinuationStore)
+		if !ok {
+			return Case{}, ErrKYCUnavailable
+		}
+		tokenHash := sha256.Sum256([]byte(onboardingToken))
+		resolvedUserID, err := continuations.ResolveOnboardingContinuation(ctx, hex.EncodeToString(tokenHash[:]))
+		if err != nil {
+			return Case{}, ErrInvalidRequest
+		}
+		in.UserID = resolvedUserID
+	}
 	in.LegalName = strings.TrimSpace(in.LegalName)
 	in.DocumentType = strings.TrimSpace(in.DocumentType)
 	in.IssuingCountry = strings.ToUpper(strings.TrimSpace(in.IssuingCountry))
@@ -83,7 +100,13 @@ func (s *Service) Submit(ctx context.Context, in SubmitRequest) (Case, error) {
 		ProfileCiphertext:   ciphertext, ProfileKeyVersion: 1, ConsentVersion: ConsentVersionV1,
 		ConsentedAt: now, Status: StatusSubmitted, SubmittedAt: now, CreatedAt: now, UpdatedAt: now,
 	}
-	stored, err := s.store.SubmitCase(ctx, c)
+	var stored Case
+	if onboardingToken != "" {
+		tokenHash := sha256.Sum256([]byte(onboardingToken))
+		stored, err = s.store.(OnboardingContinuationStore).SubmitOnboardingCase(ctx, c, hex.EncodeToString(tokenHash[:]))
+	} else {
+		stored, err = s.store.SubmitCase(ctx, c)
+	}
 	if err != nil {
 		return Case{}, err
 	}
