@@ -10,13 +10,15 @@ import (
 type provisionalPhoneStore struct {
 	*memoryStore
 	created User
+	continuationID string
 	tokenHash string
 	createdAt time.Time
 	expiresAt time.Time
 }
 
-func (s *provisionalPhoneStore) CreateProvisionalPhoneUser(_ context.Context, user User, tokenHash string, createdAt, expiresAt time.Time) (User, error) {
+func (s *provisionalPhoneStore) CreateProvisionalPhoneUser(_ context.Context, user User, continuationID, tokenHash string, createdAt, expiresAt time.Time) (User, error) {
 	s.created = user
+	s.continuationID = continuationID
 	s.tokenHash = tokenHash
 	s.createdAt = createdAt
 	s.expiresAt = expiresAt
@@ -47,6 +49,9 @@ func TestCompletePreAuthPhoneLoginCreatesProvisionalCustomerAndOneTimeContinuati
 	}
 	if len(store.sessions) != 0 {
 		t.Fatalf("provisional onboarding must not create a session: %+v", store.sessions)
+	}
+	if store.continuationID == "" {
+		t.Fatal("continuation record must have an identifier")
 	}
 	if len(store.tokenHash) != 64 || store.tokenHash == result.OnboardingToken || strings.Contains(result.OnboardingToken, store.tokenHash) {
 		t.Fatalf("only a SHA-256 token hash should be persisted, got %q", store.tokenHash)
