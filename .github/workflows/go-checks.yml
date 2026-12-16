@@ -92,3 +92,7 @@ jobs:
         env:
           MOMKEN_TEST_DATABASE_URL: postgres://wallet:wallet@localhost:5432/wallet?sslmode=disable
         run: go test ./internal/kyc -run TestPostgresOnboardingContinuationIsConsumedAtomically -count=1
+      - name: Verify KYC evidence, maker-checker, and immutable review guards against PostgreSQL
+        env:
+          MOMKEN_TEST_DATABASE_URL: postgres://wallet:wallet@localhost:5432/wallet?sslmode=disable
+        run: go test ./internal/kyc -run TestKYCMigrationEnforcesPrivacyMakerCheckerAndImmutableReviews -count=1
