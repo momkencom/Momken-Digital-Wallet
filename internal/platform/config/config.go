@@ -130,6 +130,16 @@ func Load() (Config, error) {
 		SMTPHost: strings.TrimSpace(os.Getenv("SMTP_HOST")), SMTPPort: smtpPort, SMTPUsername: os.Getenv("SMTP_USERNAME"), SMTPPassword: os.Getenv("SMTP_PASSWORD"), SMTPFrom: strings.TrimSpace(os.Getenv("SMTP_FROM")), WebhookHMACSecret: os.Getenv("WEBHOOK_HMAC_SECRET"),
 		KYCDataEncryptionKey: strings.TrimSpace(os.Getenv("KYC_DATA_ENCRYPTION_KEY")),
 		KYCIdentityHMACSecret: strings.TrimSpace(os.Getenv("KYC_IDENTITY_HMAC_SECRET")),
+		EvidenceStorageEnabled: evidenceEnabled,
+		EvidenceS3Endpoint: strings.TrimSpace(os.Getenv("KYC_EVIDENCE_S3_ENDPOINT")),
+		EvidenceS3Region: strings.TrimSpace(os.Getenv("KYC_EVIDENCE_S3_REGION")),
+		EvidenceS3Bucket: strings.TrimSpace(os.Getenv("KYC_EVIDENCE_S3_BUCKET")),
+		EvidenceS3AccessKeyID: strings.TrimSpace(os.Getenv("KYC_EVIDENCE_S3_ACCESS_KEY_ID")),
+		EvidenceS3SecretAccessKey: os.Getenv("KYC_EVIDENCE_S3_SECRET_ACCESS_KEY"),
+		EvidenceS3PathStyle: evidencePathStyle,
+		EvidenceS3KMSKeyID: strings.TrimSpace(os.Getenv("KYC_EVIDENCE_S3_KMS_KEY_ID")),
+		EvidenceUploadURLTTL: time.Duration(evidenceUploadTTL) * time.Second,
+		EvidenceDownloadURLTTL: time.Duration(evidenceDownloadTTL) * time.Second,
 	}
 	if cfg.ReconciliationSchedulerEnabled {
 		if cfg.ReconciliationSchedulerActorID == "" {
