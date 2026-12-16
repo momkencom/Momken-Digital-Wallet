@@ -27,11 +27,14 @@ func TestCompletePreAuthPhoneLoginCreatesSessionOnlyForActiveVerifiedAccounts(t 
 }
 
 func TestCompletePreAuthPhoneLoginUnknownPhoneGetsRestrictedOnboardingOnly(t *testing.T) {
-	store:=newMemoryStore()
+	store:=&provisionalPhoneStore{memoryStore:newMemoryStore()}
 	result,err:=NewService(store,nil).CompletePreAuthPhoneLogin(context.Background(),"+967777454765")
 	if err!=nil { t.Fatal(err) }
-	if !result.OnboardingRequired || result.Token!="" || result.RefreshToken!="" || result.User.ID!="" {
+	if !result.OnboardingRequired || result.OnboardingToken=="" || result.Token!="" || result.RefreshToken!="" || result.User.ID!="" {
 		t.Fatalf("unknown phone must receive only onboarding continuation: %+v",result)
+	}
+	if store.created.ID=="" || store.created.Status!="pending_verification" || store.created.PhoneVerifiedAt==nil {
+		t.Fatalf("verified phone must create a provisional pending customer: %+v",store.created)
 	}
 	if len(store.sessions)!=0 { t.Fatalf("unknown phone must not create session: %+v",store.sessions) }
 }
