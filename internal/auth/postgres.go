@@ -562,11 +562,13 @@ func (s *PostgresStore) RefreshProvisionalPhoneContinuation(ctx context.Context,
 		SELECT phone_e164,role,status,phone_verified_at
 		FROM wallet_users WHERE id=$1 FOR UPDATE
 	`,userID).Scan(&savedPhone,&role,&status,&verifiedAt)
-	if errors.Is(err,pgx.ErrNoRows) || savedPhone!=phone || role!="customer" ||
-		status!="pending_verification" || verifiedAt==nil {
+	if errors.Is(err,pgx.ErrNoRows) {
 		return ErrInvalidCredentials
 	}
 	if err!=nil{return err}
+	if savedPhone!=phone || role!="customer" || status!="pending_verification" || verifiedAt==nil {
+		return ErrInvalidCredentials
+	}
 	if _,err=tx.Exec(ctx,`
 		UPDATE wallet_onboarding_continuations SET revoked_at=$2
 		WHERE user_id=$1 AND consumed_at IS NULL AND revoked_at IS NULL
