@@ -24,8 +24,9 @@ func fakeClamAV(t *testing.T, response string) string {
 		if _, err := io.ReadFull(conn, buf); err != nil { return }
 		if string(buf) != "zVERSION\x00" { return }
 		_, _ = fmt.Fprintln(conn, "ClamAV 1.4.0/12345")
-		if _, err := io.ReadFull(conn, buf); err != nil { return }
-		if string(buf) != "zINSTREAM\x00" { return }
+		streamCommand := make([]byte, len("zINSTREAM\x00"))
+		if _, err := io.ReadFull(conn, streamCommand); err != nil { return }
+		if string(streamCommand) != "zINSTREAM\x00" { return }
 		for {
 			var size [4]byte
 			if _, err := io.ReadFull(conn, size[:]); err != nil { return }
@@ -61,7 +62,8 @@ func TestClamAVScannerFailsClosedWhenUnavailable(t *testing.T) {
 }
 
 func TestClamAVScannerRejectsSizeMismatch(t *testing.T) {
-	scanner := ClamAVScanner{Address:"127.0.0.1:1"}
+	address := fakeClamAV(t, "stream: OK")
+	scanner := ClamAVScanner{Address:address}
 	if _, err := scanner.Scan(context.Background(), strings.NewReader("too long"), 2); err != ErrUnsupportedFile {
 		t.Fatalf("expected size mismatch rejection, got %v",err)
 	}
