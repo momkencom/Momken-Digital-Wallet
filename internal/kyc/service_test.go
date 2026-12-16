@@ -19,6 +19,7 @@ type fakeStore struct {
 	submitErr  error
 	reviewErr  error
 	approveErr error
+	availableEvidence bool
 }
 
 func (s *fakeStore) SubmitCase(_ context.Context, c Case) (Case, error) {
@@ -34,13 +35,13 @@ func (s *fakeStore) ListCases(context.Context, ListFilter) ([]Case, error) {
 }
 func (s *fakeStore) AdminCase(context.Context, string) (Case, error) { return s.admin, nil }
 func (s *fakeStore) ReviewCase(_ context.Context, _, _ string, in ReviewRequest) (Case, error) {
+	if in.Decision == "verify" && !s.availableEvidence { return Case{}, ErrEvidenceRequired }
 	if s.reviewErr != nil {
 		return Case{}, s.reviewErr
 	}
 	s.reviewed.Status = StatusApprovedPendingChecker
 	s.reviewed.ReasonCode = in.ReasonCode
-	s.reviewed.EvidenceReference = in.EvidenceReference
-	s.reviewed.EvidenceSHA256 = in.EvidenceSHA256
+	if in.Decision == "verify" { s.reviewed.EvidenceReference = "vault-0123456789abcdef0123456789abcdef"; s.reviewed.EvidenceSHA256 = strings.Repeat("a",64) }
 	s.reviewed.RiskTier = in.RiskTier
 	s.admin = s.reviewed
 	return s.reviewed, nil
@@ -135,7 +136,8 @@ func TestReviewVerificationRequiresVaultEvidenceAndCheckerIsDistinct(t *testing.
 	if _, err := service.Review(context.Background(), "case-1", "admin-1", ReviewRequest{Decision: "verify", ReasonCode: "document_verified", RiskTier: "low"}); !errors.Is(err, ErrInvalidRequest) {
 		t.Fatalf("verification without evidence must fail: %v", err)
 	}
-	request := ReviewRequest{Decision: "verify", ReasonCode: "document_verified", RiskTier: "low", EvidenceReference: "vault-evidence-object-00001", EvidenceSHA256: strings.Repeat("a", 64)}
+	store.availableEvidence = true
+	request := ReviewRequest{Decision: "verify", ReasonCode: "document_verified", RiskTier: "low"}
 	if _, err := service.Review(context.Background(), "case-1", "admin-1", request); err != nil {
 		t.Fatalf("valid evidence review rejected: %v", err)
 	}
