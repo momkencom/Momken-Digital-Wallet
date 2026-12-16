@@ -81,3 +81,14 @@ jobs:
                   AND position('pending_activation' IN pg_get_constraintdef(oid)) > 0
               ) AS onboarding_schema_ready
           " | grep -q t
+      - name: Set up Go for PostgreSQL integration tests
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Download Go modules
+        run: go mod download
+      - name: Verify one-time KYC continuation transaction against PostgreSQL
+        env:
+          MOMKEN_TEST_DATABASE_URL: postgres://wallet:wallet@localhost:5432/wallet?sslmode=disable
+        run: go test ./internal/kyc -run '^TestPostgresOnboardingContinuationIsConsumedAtomically -count=1
