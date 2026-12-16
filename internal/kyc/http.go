@@ -23,6 +23,7 @@ func NewHandler(a *auth.Service, s *Service, c wallets.AdminPermissionChecker) h
 	h := &Handler{a, s, c}
 	m := http.NewServeMux()
 	m.HandleFunc("POST /v1/kyc/cases", h.submit)
+	m.HandleFunc("POST /v1/kyc/onboarding/cases", h.submitOnboarding)
 	m.HandleFunc("GET /v1/kyc/cases/current", h.current)
 	m.HandleFunc("GET /v1/admin/kyc/cases", h.list)
 	m.HandleFunc("GET /v1/admin/kyc/cases/{id}", h.detail)
@@ -62,6 +63,37 @@ func decodeKYC(w http.ResponseWriter, r *http.Request, v any) bool {
 		return false
 	}
 	return true
+}
+type submitKYCBody struct {
+	LegalName          string     `json:"legal_name"`
+	DateOfBirth        string     `json:"date_of_birth"`
+	DocumentType       string     `json:"document_type"`
+	IssuingCountry     string     `json:"issuing_country"`
+	DocumentNumber     string     `json:"document_number"`
+	DocumentExpiryDate *time.Time `json:"document_expiry_date"`
+	ConsentVersion     string     `json:"consent_version"`
+	Consented          bool       `json:"consented"`
+	OnboardingToken    string     `json:"onboarding_token,omitempty"`
+}
+func (h *Handler) submitOnboarding(w http.ResponseWriter, r *http.Request) {
+	var b submitKYCBody
+	if !decodeKYC(w, r, &b) {
+		return
+	}
+	if strings.TrimSpace(b.OnboardingToken) == "" {
+		writeKYC(w, 401, map[string]string{"error":"onboarding continuation required"})
+		return
+	}
+	c, err := h.service.Submit(r.Context(), SubmitRequest{
+		OnboardingToken:b.OnboardingToken, LegalName:b.LegalName, DateOfBirth:b.DateOfBirth,
+		DocumentType:b.DocumentType, IssuingCountry:b.IssuingCountry, DocumentNumber:b.DocumentNumber,
+		DocumentExpiryDate:b.DocumentExpiryDate, ConsentVersion:b.ConsentVersion, Consented:b.Consented,
+	})
+	if err != nil {
+		kycError(w, err)
+		return
+	}
+	writeKYC(w, 201, map[string]any{"case":c})
 }
 func (h *Handler) submit(w http.ResponseWriter, r *http.Request) {
 	u, ok := h.customer(w, r)
