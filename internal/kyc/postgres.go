@@ -76,12 +76,15 @@ func (s *PostgresStore) SubmitOnboardingCase(ctx context.Context, c Case, tokenH
 		  AND c.expires_at>now()
 		FOR UPDATE OF c,u
 	`, tokenHash).Scan(&continuationID,&userID,&phone,&role,&status,&phoneVerifiedAt)
-	if errors.Is(err, pgx.ErrNoRows) || userID != c.UserID || role != "customer" ||
-		status != "pending_verification" || phoneVerifiedAt == nil || phone == "" {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return Case{}, ErrInvalidState
 	}
 	if err != nil {
 		return Case{}, err
+	}
+	if userID != c.UserID || role != "customer" || status != "pending_verification" ||
+		phoneVerifiedAt == nil || phone == "" {
+		return Case{}, ErrInvalidState
 	}
 	if _, err = tx.Exec(ctx, `SELECT set_config('momken.onboarding_continuation_id',$1,true)`, continuationID); err != nil {
 		return Case{}, err
