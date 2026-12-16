@@ -168,8 +168,8 @@ func (s *PostgresStore) ReviewCase(ctx context.Context, id, reviewer string, in 
 		status = StatusNeedsUpdate
 	}
 	var c Case
-	q := `UPDATE wallet_kyc_cases SET status=$3,reviewed_by=$2,reviewed_at=now(),reason_code=$4,risk_tier=$5,evidence_reference=$6,evidence_sha256=$7,updated_at=now() WHERE id=$1 AND status='submitted' RETURNING ` + caseColumns
-	c, err := scanCase(s.pool.QueryRow(ctx, q, id, reviewer, status, in.ReasonCode, in.RiskTier, in.EvidenceReference, in.EvidenceSHA256))
+	q := `UPDATE wallet_kyc_cases SET status=$3,reviewed_by=$2,reviewed_at=now(),reason_code=$4,risk_tier=$5,updated_at=now() WHERE id=$1 AND status='submitted' RETURNING ` + caseColumns
+	c, err := scanCase(s.pool.QueryRow(ctx, q, id, reviewer, status, in.ReasonCode, in.RiskTier))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Case{}, ErrInvalidState
 	}
