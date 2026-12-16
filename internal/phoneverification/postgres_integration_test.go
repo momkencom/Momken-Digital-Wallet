@@ -118,8 +118,8 @@ func TestPostgresOTPChallengeIsBoundToPurposeAndChallengeID(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT status,phone_e164,phone_verified_at FROM wallet_users WHERE id='pending-customer'").Scan(&accountStatus, &savedPhone, &verifiedAt); err != nil {
 		t.Fatal(err)
 	}
-	if accountStatus != "active" || savedPhone != pendingPhone || verifiedAt == nil {
-		t.Fatalf("successful OTP must activate the pending customer and verify the phone: status=%s phone=%s verified=%v", accountStatus, savedPhone, verifiedAt)
+	if accountStatus != "pending_verification" || savedPhone != pendingPhone || verifiedAt == nil {
+		t.Fatalf("successful OTP must verify the pending customer's phone without activating the account: status=%s phone=%s verified=%v", accountStatus, savedPhone, verifiedAt)
 	}
 
 	pendingStaffPhone := "+967777454769"
