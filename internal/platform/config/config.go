@@ -42,6 +42,16 @@ type Config struct {
 	WebhookHMACSecret                 string
 	KYCDataEncryptionKey              string
 	KYCIdentityHMACSecret             string
+	EvidenceStorageEnabled            bool
+	EvidenceS3Endpoint                string
+	EvidenceS3Region                  string
+	EvidenceS3Bucket                  string
+	EvidenceS3AccessKeyID             string
+	EvidenceS3SecretAccessKey         string
+	EvidenceS3PathStyle               bool
+	EvidenceS3KMSKeyID                string
+	EvidenceUploadURLTTL              time.Duration
+	EvidenceDownloadURLTTL            time.Duration
 }
 
 func Load() (Config, error) {
@@ -52,6 +62,22 @@ func Load() (Config, error) {
 	syntheticEnabled, err := strconv.ParseBool(env("SYNTHETIC_FUNDING_ENABLED", "false"))
 	if err != nil {
 		return Config{}, fmt.Errorf("SYNTHETIC_FUNDING_ENABLED must be a boolean")
+	}
+	evidenceEnabled, err := strconv.ParseBool(env("KYC_EVIDENCE_S3_ENABLED", "false"))
+	if err != nil {
+		return Config{}, fmt.Errorf("KYC_EVIDENCE_S3_ENABLED must be a boolean")
+	}
+	evidencePathStyle, err := strconv.ParseBool(env("KYC_EVIDENCE_S3_PATH_STYLE", "true"))
+	if err != nil {
+		return Config{}, fmt.Errorf("KYC_EVIDENCE_S3_PATH_STYLE must be a boolean")
+	}
+	evidenceUploadTTL, err := strconv.Atoi(env("KYC_EVIDENCE_UPLOAD_URL_TTL_SECONDS", "600"))
+	if err != nil || evidenceUploadTTL < 60 || evidenceUploadTTL > 900 {
+		return Config{}, fmt.Errorf("KYC_EVIDENCE_UPLOAD_URL_TTL_SECONDS must be between 60 and 900")
+	}
+	evidenceDownloadTTL, err := strconv.Atoi(env("KYC_EVIDENCE_DOWNLOAD_URL_TTL_SECONDS", "300"))
+	if err != nil || evidenceDownloadTTL < 60 || evidenceDownloadTTL > 600 {
+		return Config{}, fmt.Errorf("KYC_EVIDENCE_DOWNLOAD_URL_TTL_SECONDS must be between 60 and 600")
 	}
 	deliveryEnabled, err := strconv.ParseBool(env("RECONCILIATION_DELIVERY_ENABLED", "false"))
 	if err != nil {
@@ -122,6 +148,26 @@ func Load() (Config, error) {
 	}
 	if cfg.KYCDataEncryptionKey != "" && (len(cfg.KYCDataEncryptionKey) < 32 || len(cfg.KYCIdentityHMACSecret) < 32) {
 		return Config{}, fmt.Errorf("KYC secrets must contain at least 32 characters")
+	}
+	evidenceConfigValues := []string{cfg.EvidenceS3Endpoint, cfg.EvidenceS3Region, cfg.EvidenceS3Bucket, cfg.EvidenceS3AccessKeyID, cfg.EvidenceS3SecretAccessKey}
+	evidenceAny := false
+	evidenceComplete := true
+	for _, value := range evidenceConfigValues {
+		if value != "" { evidenceAny = true } else { evidenceComplete = false }
+	}
+	if evidenceAny && !evidenceComplete {
+		return Config{}, fmt.Errorf("KYC evidence S3 endpoint, region, bucket, access key, and secret key must be configured together")
+	}
+	if cfg.EvidenceStorageEnabled && !evidenceComplete {
+		return Config{}, fmt.Errorf("KYC_EVIDENCE_S3_ENABLED requires complete S3 storage configuration")
+	}
+	if cfg.EvidenceStorageEnabled {
+		if cfg.AppEnvironment == "production" && !strings.HasPrefix(strings.ToLower(cfg.EvidenceS3Endpoint), "https://") {
+			return Config{}, fmt.Errorf("KYC evidence S3 endpoint must use HTTPS in production")
+		}
+		if cfg.EvidenceUploadURLTTL <= 0 || cfg.EvidenceDownloadURLTTL <= 0 {
+			return Config{}, fmt.Errorf("KYC evidence presigned URL TTL configuration is invalid")
+		}
 	}
 	if cfg.WebhookHMACSecret != "" && len(cfg.WebhookHMACSecret) < 32 {
 		return Config{}, fmt.Errorf("WEBHOOK_HMAC_SECRET must contain at least 32 characters")
