@@ -27,7 +27,9 @@ func NewHandler(authService *auth.Service, service *Service) http.Handler {
 	mux.HandleFunc("POST /v1/auth/phone/otp", h.requestOTP)
 	mux.HandleFunc("POST /v1/auth/phone/verify", h.verifyOTP)
 	mux.HandleFunc("POST /v1/auth/phone/login/otp", h.requestLoginOTP)
-	mux.HandleFunc("POST /v1/auth/phone/login/verify", h.verifyLoginOTP)\n\tmux.HandleFunc("POST /v1/auth/phone/preauth/otp", h.requestPreAuthLoginOTP)\n\tmux.HandleFunc("POST /v1/auth/phone/preauth/verify", h.verifyPreAuthLoginOTP)
+	mux.HandleFunc("POST /v1/auth/phone/login/verify", h.verifyLoginOTP)
+	mux.HandleFunc("POST /v1/auth/phone/preauth/otp", h.requestPreAuthLoginOTP)
+	mux.HandleFunc("POST /v1/auth/phone/preauth/verify", h.verifyPreAuthLoginOTP)
 	return mux
 }
 
