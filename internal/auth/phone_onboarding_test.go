@@ -12,6 +12,11 @@ type provisionalPhoneStore struct {
 	created User
 	continuationID string
 	tokenHash string
+	refreshedContinuationID string
+	refreshedTokenHash string
+	refreshCreatedAt time.Time
+	refreshExpiresAt time.Time
+	refreshCalls int
 	createdAt time.Time
 	expiresAt time.Time
 }
@@ -24,6 +29,17 @@ func (s *provisionalPhoneStore) CreateProvisionalPhoneUser(_ context.Context, us
 	s.expiresAt = expiresAt
 	s.usersByPhone[user.PhoneE164] = user
 	return user, nil
+}
+func (s *provisionalPhoneStore) RefreshProvisionalPhoneContinuation(_ context.Context,userID,phone,continuationID,tokenHash string,createdAt,expiresAt time.Time)error{
+	s.refreshCalls++
+	s.refreshedContinuationID=continuationID
+	s.refreshedTokenHash=tokenHash
+	s.refreshCreatedAt=createdAt
+	s.refreshExpiresAt=expiresAt
+	if user,ok:=s.usersByPhone[phone];!ok || user.ID!=userID || user.Status!="pending_verification" || user.PhoneVerifiedAt==nil {
+		return ErrInvalidCredentials
+	}
+	return nil
 }
 
 func TestCompletePreAuthPhoneLoginCreatesProvisionalCustomerAndOneTimeContinuation(t *testing.T) {
@@ -80,4 +96,25 @@ func TestCompletePreAuthPhoneLoginDoesNotCreateProvisionalAccountForExistingPhon
 	if result.Token == "" || result.RefreshToken == "" {
 		t.Fatalf("existing active account should retain normal login: %+v", result)
 	}
+}
+
+func TestCompletePreAuthPhoneLoginRenewsContinuationForPendingCustomer(t *testing.T) {
+	store:=&provisionalPhoneStore{memoryStore:newMemoryStore()}
+	verified:=time.Date(2026,12,16,0,0,0,0,time.UTC)
+	user:=User{ID:"pending-customer",PhoneE164:"+967777454765",PhoneVerifiedAt:&verified,Role:"customer",Status:"pending_verification"}
+	store.usersByPhone[user.PhoneE164]=user
+	service:=NewService(store,nil)
+	result,err:=service.CompletePreAuthPhoneLogin(context.Background(),user.PhoneE164)
+	if err!=nil {t.Fatal(err)}
+	if !result.OnboardingRequired || result.OnboardingToken=="" || result.Token!="" || result.RefreshToken!="" {
+		t.Fatalf("pending customer must receive only a fresh continuation: %+v",result)
+	}
+	if store.refreshCalls!=1 || store.refreshedContinuationID=="" || len(store.refreshedTokenHash)!=64 {
+		t.Fatalf("continuation was not rotated: %+v",store)
+	}
+	if store.refreshedTokenHash==result.OnboardingToken || !store.refreshExpiresAt.After(store.refreshCreatedAt) ||
+		store.refreshExpiresAt.Sub(store.refreshCreatedAt)>10*time.Minute {
+		t.Fatalf("continuation hash or expiry is invalid: %+v",store)
+	}
+	if len(store.sessions)!=0 {t.Fatalf("pending customer must never receive a session: %+v",store.sessions)}
 }
