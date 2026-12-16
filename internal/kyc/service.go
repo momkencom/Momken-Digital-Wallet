@@ -24,8 +24,6 @@ func NewService(store Store, encryptionSecret, fingerprintSecret string) *Servic
 }
 
 var countryCodePattern = regexp.MustCompile(`^[A-Z]{2}$`)
-var evidenceReferencePattern = regexp.MustCompile(`^vault-[A-Za-z0-9_-]{12,120}$`)
-var sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func (s *Service) Submit(ctx context.Context, in SubmitRequest) (Case, error) {
 	if s == nil || s.store == nil || len(s.encryptionSecret) < 32 || len(s.fingerprintSecret) < 32 {
@@ -169,18 +167,14 @@ func (s *Service) Review(ctx context.Context, id, reviewerID string, in ReviewRe
 	in.Decision = strings.TrimSpace(in.Decision)
 	in.ReasonCode = strings.TrimSpace(in.ReasonCode)
 	in.RiskTier = strings.TrimSpace(in.RiskTier)
-	in.EvidenceReference = strings.TrimSpace(in.EvidenceReference)
-	in.EvidenceSHA256 = strings.ToLower(strings.TrimSpace(in.EvidenceSHA256))
 	switch in.Decision {
 	case "verify":
-		if in.ReasonCode != "document_verified" || !validRiskTier(in.RiskTier) || !evidenceReferencePattern.MatchString(in.EvidenceReference) || !sha256Pattern.MatchString(in.EvidenceSHA256) {
+		if in.ReasonCode != "document_verified" || !validRiskTier(in.RiskTier) {
 			return Case{}, ErrInvalidRequest
 		}
 	case "reject", "needs_update":
 		if !validReasonCode(in.ReasonCode) || in.ReasonCode == "document_verified" ||
-			(in.RiskTier != "" && !validRiskTier(in.RiskTier)) ||
-			(in.EvidenceReference != "" && !evidenceReferencePattern.MatchString(in.EvidenceReference)) ||
-			(in.EvidenceSHA256 != "" && !sha256Pattern.MatchString(in.EvidenceSHA256)) {
+			(in.RiskTier != "" && !validRiskTier(in.RiskTier)) || {
 			return Case{}, ErrInvalidRequest
 		}
 	default:
