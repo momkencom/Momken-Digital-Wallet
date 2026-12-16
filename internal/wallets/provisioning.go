@@ -24,6 +24,10 @@ type ProvisioningLedger interface {
 	CreateBalance(ledgerID, identityID, currency string) (string, error)
 }
 
+type PhoneProvisioningLedger interface {
+	CreateIdentityForPhone(userID, phoneE164 string) (string, error)
+}
+
 type ProvisioningStore interface {
 	IdentityState(context.Context, string) (identityID, state string, err error)
 	ClaimIdentity(context.Context, string) (bool, error)
@@ -58,7 +62,7 @@ func (s *ProvisioningService) Provision(ctx context.Context, user auth.User) ([]
 	if s == nil || s.store == nil || s.ledger == nil || strings.TrimSpace(s.ledgerID) == "" {
 		return nil, ErrProvisioningUnavailable
 	}
-	if user.ID == "" || user.Email == "" || user.Role != "customer" && user.Role != "merchant" || user.Status != "active" {
+	if user.ID == "" || user.Email == "" && user.PhoneE164 == "" || user.Role != "customer" && user.Role != "merchant" || user.Status != "active" {
 		return nil, ErrProvisioningNotAllowed
 	}
 	identityID, state, err := s.store.IdentityState(ctx, user.ID)
@@ -76,7 +80,13 @@ func (s *ProvisioningService) Provision(ctx context.Context, user auth.User) ([]
 		if !claimed {
 			return nil, ErrProvisioningNeedsReview
 		}
-		identityID, err = s.ledger.CreateIdentity(user.ID, user.Email)
+		if user.Email != "" {
+			identityID, err = s.ledger.CreateIdentity(user.ID, user.Email)
+		} else if phoneLedger, ok := s.ledger.(PhoneProvisioningLedger); ok {
+			identityID, err = phoneLedger.CreateIdentityForPhone(user.ID, user.PhoneE164)
+		} else {
+			return nil, ErrProvisioningNotAllowed
+		}
 		if err != nil {
 			_ = s.store.MarkIdentityUnknown(ctx, user.ID)
 			return nil, ErrProvisioningNeedsReview
