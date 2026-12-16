@@ -35,3 +35,15 @@ The API provisioning credential is separate from payment processing and must be 
 ## Currency and funding
 
 Blnk balances are integer-based. Currency precision is selected for each transaction, not at balance creation. This phase intentionally does not establish YER/SAR/USD precision policy, issue funds, or expose deposit/withdrawal/payment rails. All new balances must be zero. Only synthetic development funding may be added in a later, explicitly controlled phase.
+
+## Phone-only customer activation
+
+A phone-first customer remains in `pending_verification` through OTP and KYC submission.
+The independent KYC checker moves the account to `pending_activation`; this status is
+not eligible for login. The activation orchestrator then creates the Blnk identity using
+the verified E.164 phone number (email omitted), provisions YER, SAR, and USD balances,
+and verifies every balance is ready and has a Blnk ID. Only after all three balances and
+the identity are ready does a guarded database transition set the customer to `active`.
+If any Blnk create result is ambiguous, the account remains `pending_activation` and
+the unknown resource must be reconciled manually. No automatic retry or wallet-session
+issuance occurs while activation is pending.
