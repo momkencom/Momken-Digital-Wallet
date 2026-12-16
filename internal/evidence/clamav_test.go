@@ -22,6 +22,10 @@ func fakeClamAV(t *testing.T, response string) string {
 		defer conn.Close()
 		buf := make([]byte, 9)
 		if _, err := io.ReadFull(conn, buf); err != nil { return }
+		if string(buf) != "zVERSION\\x00" { return }
+		_, _ = fmt.Fprintln(conn, "ClamAV 1.4.0/12345")
+		if _, err := io.ReadFull(conn, buf); err != nil { return }
+		if string(buf) != "zINSTREAM\\x00" { return }
 		for {
 			var size [4]byte
 			if _, err := io.ReadFull(conn, size[:]); err != nil { return }
@@ -39,7 +43,7 @@ func TestClamAVScannerCleanVerdict(t *testing.T) {
 	scanner := ClamAVScanner{Address:address,Timeout:time.Second}
 	got, err := scanner.Scan(context.Background(), strings.NewReader("jpeg"), 4)
 	if err != nil { t.Fatal(err) }
-	if got.Verdict != "clean" || got.Scanner != "clamav" { t.Fatalf("unexpected result: %+v",got) }
+	if got.Verdict != "clean" || got.Scanner != "clamav" || got.Version == "" { t.Fatalf("unexpected result: %+v",got) }
 }
 
 func TestClamAVScannerRejectsInfectedFile(t *testing.T) {
