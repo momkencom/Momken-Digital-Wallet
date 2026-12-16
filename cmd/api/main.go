@@ -34,6 +34,7 @@ import (
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/statements"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/syntheticfunding"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/transfers"
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/testingapi"
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/wallets"
 )
 
@@ -356,6 +357,10 @@ func main() {
 	phoneService := phoneverification.NewService(phoneverification.NewPostgresStore(db), phoneSender, []byte(cfg.PhoneOTPHashSecret), nil)
 	authService.SetPhoneLoginChallengeIssuer(phoneService)
 	registerAuthRoutes(mux, authService, phoneService)
+	if cfg.TestingAPIEnabled {
+		mux.Handle("/v1/testing/", testingapi.NewHandler(true, cfg.TestingAPIToken))
+		log.Printf("development testing API enabled")
+	}
 	mux.Handle("/v1/admin/currency-policies", currencypolicies.NewHandlerWithAuthorization(authService, currencypolicies.NewService(currencypolicies.NewPostgresStore(db), nil), walletStore))
 	mux.Handle("/v1/admin/currency-policies/", currencypolicies.NewHandlerWithAuthorization(authService, currencypolicies.NewService(currencypolicies.NewPostgresStore(db), nil), walletStore))
 	var fundingService *syntheticfunding.Service
