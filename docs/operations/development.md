@@ -169,3 +169,24 @@ Apply application migrations in order through `0006_synthetic_funding.sql` befor
 - `GET /v1/admin/merchant-settlements/{id}/reconciliations` and `GET /v1/admin/merchant-settlements/{id}/reconciliations/{runID}` expose run history and item-level evidence. Reruns append new evidence; they never overwrite earlier findings.
 - Results are `matched`, `exception`, or `unknown`; missing transactions, mismatched legs, and provider timeouts remain visible. Reconciliation is read-only and does not create a Blnk transaction, move money, or mark an external payout as paid.
 - Merchant purchase proceeds are already credited to the merchant's internal Blnk wallet. Do not credit the same net amount again during settlement. External payout remains out of scope until a verified beneficiary account and an approved payout rail are implemented separately.
+
+
+## Local demo OTP and demo customer accounts
+
+Demo OTP is an explicit local-development-only mode. It does not call WhatsApp, and it must never be enabled outside an isolated development deployment.
+
+1. Set `APP_ENV=development`, `PHONE_OTP_DEMO_ENABLED=true`, `PHONE_OTP_DEMO_CODE` to a six-digit test code, and retain an independent `PHONE_OTP_HASH_SECRET` of at least 32 characters.
+2. Keep `WA_MOMKEN_API_KEY` out of the demo OTP path. When demo mode is enabled, login, phone enrollment, and password-recovery challenges use the configured demo code and remain subject to the normal challenge expiry, attempt limits, database state, and rate limits.
+3. Rebuild and deploy the API image. The image includes a one-shot `/seed-demo` utility.
+4. Run the seeder once in the API container:
+
+```sh
+C=$(docker ps --format '{{.Names}}' | grep '^api-' | head -1)
+docker exec -e APP_ENV=development -e DEMO_SEED_ENABLED=true -e DEMO_PHONE_PREFIX=77700000 "$C" /seed-demo
+```
+
+The seeder creates three active, phone-verified customer identities for `+967777000001` through `+967777000003`. It refuses to overwrite any existing phone number, generates unique random passwords, stores only Argon2id password hashes, and prints the credentials once. Save the output securely. If the phone prefix is already in use, rerun with a different unused eight-digit prefix beginning with `7`. Do not use real customer phone numbers.
+
+These are customer-only test identities. The seeder does not create admin/staff privileges, wallets, balances, ledger identities, synthetic funds, or transactions. Wallet provisioning and synthetic funding remain separate, governed operations. The demo code is fixed only to make the isolated development login flow testable; do not publish it or enable this mode in production.
+
+To return to real WhatsApp verification, set `PHONE_OTP_DEMO_ENABLED=false`, remove `PHONE_OTP_DEMO_CODE`, configure a tenant business API key with `messages:send`, and redeploy. The application then uses the WhatsApp adapter and fails closed if the provider rejects the key.
