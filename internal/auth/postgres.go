@@ -505,6 +505,49 @@ func (s *PostgresStore) RevokeAllSessionsWithAudit(ctx context.Context, userID s
 
 // ResolvePreAuthPhone distinguishes an unknown phone from database failures;
 // it does not create or mutate any account during the login flow.
+
+func (s *PostgresStore) CreateProvisionalPhoneUser(ctx context.Context, u User, continuationID, tokenHash string, createdAt, expiresAt time.Time) (User, error) {
+	if s == nil || s.pool == nil || u.ID == "" || u.PhoneE164 == "" ||
+		u.Role != "customer" || u.Status != "pending_verification" ||
+		continuationID == "" || len(tokenHash) != 64 || !expiresAt.After(createdAt) {
+		return User{}, ErrInvalidInput
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return User{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	u, err = scanPhoneRegistrationResult(tx.QueryRow(ctx, `
+		INSERT INTO wallet_users(id,email,password_hash,role,status,created_at,display_name,phone_e164,phone_verified_at)
+		VALUES($1,NULL,$2,'customer','pending_verification',$3,'',$4,$3)
+		RETURNING account_number,phone_e164,phone_verified_at,alternate_number
+	`, u.ID, u.PasswordHash, createdAt, u.PhoneE164), u)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "wallet_users_phone_e164_unique" {
+		return User{}, ErrPhoneAlreadyRegistered
+	}
+	if err != nil {
+		return User{}, err
+	}
+	if _, err = tx.Exec(ctx, `
+		INSERT INTO wallet_onboarding_continuations(id,user_id,phone_e164,token_hash,created_at,expires_at)
+		VALUES($1,$2,$3,$4,$5,$6)
+	`, continuationID, u.ID, u.PhoneE164, tokenHash, createdAt, expiresAt); err != nil {
+		return User{}, err
+	}
+	if _, err = tx.Exec(ctx, `
+		INSERT INTO wallet_security_audit(actor_user_id,action,target_type,target_id)
+		VALUES($1,'auth.phone_preauth.onboarding_started','user',$1)
+	`, u.ID); err != nil {
+		return User{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return User{}, err
+	}
+	return u, nil
+}
+
 func (s *PostgresStore) ResolvePreAuthPhone(ctx context.Context, phone string) (User, bool, error) {
 	user, err := scanUser(s.pool.QueryRow(ctx, `SELECT id,email,password_hash,role,status,created_at,account_number,phone_e164,phone_verified_at,display_name,alternate_number,first_name,second_name,third_name,last_name,gender FROM wallet_users WHERE phone_e164=$1`, phone))
 	if errors.Is(err, pgx.ErrNoRows) {
