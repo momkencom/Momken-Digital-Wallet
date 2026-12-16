@@ -174,7 +174,7 @@ func (s *Service) Review(ctx context.Context, id, reviewerID string, in ReviewRe
 		}
 	case "reject", "needs_update":
 		if !validReasonCode(in.ReasonCode) || in.ReasonCode == "document_verified" ||
-			(in.RiskTier != "" && !validRiskTier(in.RiskTier)) || {
+			(in.RiskTier != "" && !validRiskTier(in.RiskTier)) {
 			return Case{}, ErrInvalidRequest
 		}
 	default:
