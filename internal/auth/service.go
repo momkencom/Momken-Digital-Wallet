@@ -88,7 +88,7 @@ type PreAuthPhoneStore interface {
 	ResolvePreAuthPhone(context.Context, string) (User, bool, error)
 }
 type ProvisionalPhoneOnboardingStore interface {
-	CreateProvisionalPhoneUser(context.Context, User, string, string, string, time.Time, time.Time) (User, error)
+	CreateProvisionalPhoneUser(context.Context, User, string, string, time.Time, time.Time) (User, error)
 }
 type ProfileStore interface {
 	UpdateDisplayNameWithAudit(context.Context, string, string) (User, error)
