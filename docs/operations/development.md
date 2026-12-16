@@ -171,6 +171,19 @@ Apply application migrations in order through `0006_synthetic_funding.sql` befor
 - Merchant purchase proceeds are already credited to the merchant's internal Blnk wallet. Do not credit the same net amount again during settlement. External payout remains out of scope until a verified beneficiary account and an approved payout rail are implemented separately.
 
 
+## Protected development testing API
+
+The API can expose non-secret request fixtures to help exercise registration and phone-verification flows. Enable it only in an isolated development environment:
+
+- Set `APP_ENV=development`.
+- Set `PHONE_OTP_DEMO_ENABLED=true` and configure the normal demo OTP settings described below.
+- Set `TESTING_API_ENABLED=true`.
+- Set `TESTING_API_TOKEN` to an independent random secret of at least 32 characters. Do not reuse the OTP hash secret, provider key, or any production credential.
+
+Request `GET /v1/testing/demo` with header `X-Testing-Token: <TESTING_API_TOKEN>`. The response contains example registration, login, and phone-verification request shapes. Example phone numbers are fixtures only; they are not pre-created accounts. The endpoint never returns OTP values, passwords, access tokens, or refresh tokens. It is not registered unless all development-mode configuration checks pass, and responses use `Cache-Control: no-store`.
+
+Do not enable this API in production. To disable it, set `TESTING_API_ENABLED=false` and remove `TESTING_API_TOKEN`, then rebuild and redeploy.
+
 ## Local demo OTP and demo customer accounts
 
 Demo OTP is an explicit local-development-only mode. It does not call WhatsApp, and it must never be enabled outside an isolated development deployment.
