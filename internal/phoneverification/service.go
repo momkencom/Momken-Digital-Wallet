@@ -33,7 +33,8 @@ const (
 	StatusUnknown            = "unknown"
 	PurposePhoneVerification = "phone_verification"
 	PurposeLogin             = "login"
-	PurposePasswordRecovery  = "password_recovery"\n\tPurposePreAuthLogin      = "pre_auth_login"
+	PurposePasswordRecovery  = "password_recovery"
+	PurposePreAuthLogin      = "pre_auth_login"
 	CodeTTL                  = 5 * time.Minute
 )
 
