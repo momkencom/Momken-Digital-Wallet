@@ -8,7 +8,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"\n\t"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/evidence"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/evidence"
 )
 
 type PostgresStore struct{ pool *pgxpool.Pool }
