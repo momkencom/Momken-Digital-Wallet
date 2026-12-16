@@ -501,3 +501,17 @@ func (s *PostgresStore) RevokeAllSessionsWithAudit(ctx context.Context, userID s
 	}
 	return tx.Commit(ctx)
 }
+
+
+// ResolvePreAuthPhone distinguishes an unknown phone from database failures;
+// it does not create or mutate any account during the login flow.
+func (s *PostgresStore) ResolvePreAuthPhone(ctx context.Context, phone string) (User, bool, error) {
+	user, err := scanUser(s.pool.QueryRow(ctx, `SELECT id,email,password_hash,role,status,created_at,account_number,phone_e164,phone_verified_at,display_name,alternate_number,first_name,second_name,third_name,last_name,gender FROM wallet_users WHERE phone_e164=$1`, phone))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return User{}, false, nil
+	}
+	if err != nil {
+		return User{}, false, err
+	}
+	return user, true, nil
+}
