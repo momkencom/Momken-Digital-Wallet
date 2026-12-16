@@ -237,6 +237,8 @@ func kycError(w http.ResponseWriter, e error) {
 		writeKYC(w, 409, map[string]string{"error": "KYC case conflicts with an existing case"})
 	case errors.Is(e, ErrSelfApproval):
 		writeKYC(w, 403, map[string]string{"error": "independent checker required"})
+	case errors.Is(e, ErrEvidenceRequired):
+		writeKYC(w, 409, map[string]string{"error": "verified evidence is required before KYC approval"})
 	case errors.Is(e, ErrInvalidState):
 		writeKYC(w, 409, map[string]string{"error": "invalid KYC case state"})
 	default:
