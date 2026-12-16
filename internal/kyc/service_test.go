@@ -133,8 +133,8 @@ func TestSubmitRejectsInvalidOrExpiredIdentityEvidence(t *testing.T) {
 func TestReviewVerificationRequiresVaultEvidenceAndCheckerIsDistinct(t *testing.T) {
 	store := &fakeStore{reviewed: Case{ID: "case-1", ReviewedBy: "admin-1"}}
 	service := NewService(store, strings.Repeat("e", 32), strings.Repeat("h", 32))
-	if _, err := service.Review(context.Background(), "case-1", "admin-1", ReviewRequest{Decision: "verify", ReasonCode: "document_verified", RiskTier: "low"}); !errors.Is(err, ErrInvalidRequest) {
-		t.Fatalf("verification without evidence must fail: %v", err)
+	if _, err := service.Review(context.Background(), "case-1", "admin-1", ReviewRequest{Decision: "verify", ReasonCode: "document_verified", RiskTier: "low"}); !errors.Is(err, ErrEvidenceRequired) {
+		t.Fatalf("verification without stored clean evidence must fail: %v", err)
 	}
 	store.availableEvidence = true
 	request := ReviewRequest{Decision: "verify", ReasonCode: "document_verified", RiskTier: "low"}
