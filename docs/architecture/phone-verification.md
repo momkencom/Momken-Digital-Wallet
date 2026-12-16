@@ -91,7 +91,25 @@ Additional controls:
 - Challenge codes are stored only as HMAC digests; the API never returns or logs OTPs.
 - Automated tests use a fake sender; no real WhatsApp OTP is sent by CI.
 
-The current implementation intentionally returns only the restricted onboarding
-indicator for unknown numbers. It does not create a wallet account or issue a session.
-The KYC account-creation continuation must be implemented as a separate, token-bound
-onboarding workflow before the unknown-number path can be considered end-to-end complete.
+For an unknown number, successful OTP proof creates only a provisional `customer`
+record with `pending_verification` status and a verified phone. It does not create a
+wallet, Blnk identity, or session. A cryptographically random continuation token is
+returned once; only its SHA-256 hash is persisted in
+`wallet_onboarding_continuations`, bound to the provisional user and canonical phone,
+and expires after ten minutes.
+
+The customer submits identity details through
+`POST /v1/kyc/onboarding/cases` with that continuation token. The service resolves
+the token to the provisional user, encrypts legal name/date of birth, stores only the
+document suffix and keyed fingerprint, and submits the KYC case. In PostgreSQL, the
+continuation row is locked, the KYC case is inserted under a transaction-local
+continuation guard, and the continuation is consumed in the same transaction.
+The KYC trigger permits a `pending_verification` customer only when that exact live
+continuation is present; ordinary KYC submissions still require an active account.
+
+The KYC review process remains manual and dual-control: a reviewer proposes verification
+with evidence, and a different checker approves it. Submission or phone verification
+does not activate the account or create wallets. Account activation and Blnk identity /
+wallet provisioning remain a separate required phase and must not use a fabricated
+email address. The frontend keeps the continuation in memory only and does not set
+wallet session cookies for the onboarding path.
