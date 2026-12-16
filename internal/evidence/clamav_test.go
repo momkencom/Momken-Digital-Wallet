@@ -22,10 +22,10 @@ func fakeClamAV(t *testing.T, response string) string {
 		defer conn.Close()
 		buf := make([]byte, 9)
 		if _, err := io.ReadFull(conn, buf); err != nil { return }
-		if string(buf) != "zVERSION\\x00" { return }
+		if string(buf) != "zVERSION\x00" { return }
 		_, _ = fmt.Fprintln(conn, "ClamAV 1.4.0/12345")
 		if _, err := io.ReadFull(conn, buf); err != nil { return }
-		if string(buf) != "zINSTREAM\\x00" { return }
+		if string(buf) != "zINSTREAM\x00" { return }
 		for {
 			var size [4]byte
 			if _, err := io.ReadFull(conn, size[:]); err != nil { return }
