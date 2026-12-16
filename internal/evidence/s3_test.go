@@ -52,7 +52,16 @@ func TestPresignPutIsScopedToExpectedObjectAndHeaders(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	if !strings.Contains(u.Path, "/private-kyc/"+key) { t.Fatalf("presigned URL is not scoped to the expected object: %s", u.Path) }
 	if u.Query().Get("X-Amz-Expires") != "300" { t.Fatalf("unexpected presign lifetime: %s", u.Query().Get("X-Amz-Expires")) }
-	for _, name := range []string{"Content-Type", "X-Amz-Checksum-Sha256", "X-Amz-Meta-Sha256"} {
+	for _, name := range []string{"Content-Type", "X-Amz-Meta-Sha256"} {
 		if _, ok := headers[name]; !ok { t.Errorf("presigned request is missing required signed header %q: %#v", name, headers) }
+	}
+	if _, signed := headers["X-Amz-Checksum-Sha256"]; !signed {
+		checksumBound := false
+		for name, values := range u.Query() {
+			if strings.EqualFold(name, "x-amz-checksum-sha256") && len(values) == 1 && values[0] == checksum {
+				checksumBound = true
+			}
+		}
+		if !checksumBound { t.Errorf("presigned URL does not bind the expected SHA-256 checksum: headers=%#v query=%#v", headers, u.Query()) }
 	}
 }
