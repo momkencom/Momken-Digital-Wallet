@@ -101,7 +101,12 @@ func (s *Service) Submit(ctx context.Context, in SubmitRequest) (Case, error) {
 	var stored Case
 	if onboardingToken != "" {
 		tokenHash := sha256.Sum256([]byte(onboardingToken))
-		stored, err = s.store.(OnboardingContinuationStore).SubmitOnboardingCase(ctx, c, hex.EncodeToString(tokenHash[:]))
+		grant, grantErr := evidence.NewUploadGrant(c.ID, c.UserID, now, evidence.DefaultGrantTTL, evidence.DefaultGrantMaxUploads)
+		if grantErr != nil { return Case{}, grantErr }
+		grantStore, ok := s.store.(OnboardingEvidenceGrantStore)
+		if !ok { return Case{}, ErrKYCUnavailable }
+		stored, err = grantStore.SubmitOnboardingCaseWithEvidenceGrant(ctx, c, hex.EncodeToString(tokenHash[:]), grant)
+		if err == nil { stored.EvidenceUploadToken = grant.Token }
 	} else {
 		stored, err = s.store.SubmitCase(ctx, c)
 	}
