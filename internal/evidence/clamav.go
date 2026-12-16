@@ -51,6 +51,13 @@ func (s ClamAVScanner) Scan(ctx context.Context, src io.Reader, size int64) (Sca
 	if err != nil { return ScanResult{}, fmt.Errorf("%w: %v", ErrScannerUnavailable, err) }
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(timeout))
+	if _, err = io.WriteString(conn, "zVERSION\x00"); err != nil {
+		return ScanResult{}, fmt.Errorf("%w: %v", ErrScannerUnavailable, err)
+	}
+	versionLine, err := bufio.NewReader(conn).ReadString('\n')
+	if err != nil || !strings.Contains(strings.ToLower(versionLine), "clamav") {
+		return ScanResult{}, fmt.Errorf("%w: invalid scanner version response", ErrScannerUnavailable)
+	}
 	if _, err = io.WriteString(conn, "zINSTREAM\x00"); err != nil {
 		return ScanResult{}, fmt.Errorf("%w: %v", ErrScannerUnavailable, err)
 	}
@@ -80,10 +87,10 @@ func (s ClamAVScanner) Scan(ctx context.Context, src io.Reader, size int64) (Sca
 	if err != nil { return ScanResult{}, fmt.Errorf("%w: invalid scanner response", ErrScannerUnavailable) }
 	line = strings.TrimSpace(line)
 	if strings.HasSuffix(line, "OK") {
-		return ScanResult{Scanner:"clamav", Verdict:"clean", ScannedAt:time.Now().UTC()}, nil
+		return ScanResult{Scanner:"clamav", Version:strings.TrimSpace(versionLine), Verdict:"clean", ScannedAt:time.Now().UTC()}, nil
 	}
 	if strings.Contains(line, "FOUND") {
-		return ScanResult{Scanner:"clamav", Verdict:"infected", ScannedAt:time.Now().UTC()}, ErrMalwareDetected
+		return ScanResult{Scanner:"clamav", Version:strings.TrimSpace(versionLine), Verdict:"infected", ScannedAt:time.Now().UTC()}, ErrMalwareDetected
 	}
 	return ScanResult{}, fmt.Errorf("%w: unexpected scanner response", ErrScannerUnavailable)
 }
