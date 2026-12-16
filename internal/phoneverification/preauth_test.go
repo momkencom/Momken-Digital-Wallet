@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-type fakePreAuthStore struct {
+type fakePreAuthStore struct {\n\t*fakeStore
 	challenge PreAuthChallenge
 	createErr error
 	verifyErr error
