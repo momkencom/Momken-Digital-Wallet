@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dawoodalbarakani/Momken-Digital-Wallet/internal/auth"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -75,7 +77,7 @@ func main() {
 		if err == nil {
 			log.Fatalf("refusing to overwrite existing account for phone +967%s", account.phone)
 		}
-		if err.Error() != "no rows in result set" {
+		if !errors.Is(err, pgx.ErrNoRows) {
 			log.Fatalf("check demo phone +967%s: %v", account.phone, err)
 		}
 
