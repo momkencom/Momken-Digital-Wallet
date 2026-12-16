@@ -59,6 +59,9 @@ type Store interface {
 type Sender interface {
 	SendOTP(context.Context, string, string) (string, error)
 }
+type developmentDemoCodeProvider interface {
+	DevelopmentOTPCode() string
+}
 type Clock interface{ Now() time.Time }
 type systemClock struct{}
 
@@ -144,9 +147,17 @@ func (s *Service) request(ctx context.Context, userID, rawPhone, purpose string)
 	if err != nil || identifier.Type != recipients.IdentifierMobile {
 		return RequestResult{}, ErrInvalidPhone
 	}
-	code, err := generateCode()
-	if err != nil {
-		return RequestResult{}, fmt.Errorf("generate verification code: %w", err)
+	var code string
+	if demo, ok := s.sender.(developmentDemoCodeProvider); ok {
+		code = demo.DevelopmentOTPCode()
+		if !isSixDigitCode(code) {
+			return RequestResult{}, ErrDeliveryUnavailable
+		}
+	} else {
+		code, err = generateCode()
+		if err != nil {
+			return RequestResult{}, fmt.Errorf("generate verification code: %w", err)
+		}
 	}
 	id, err := randomID()
 	if err != nil {
@@ -229,4 +240,10 @@ func randomID() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(b), nil
+}
+
+func isSixDigitCode(value string) bool {
+	if len(value) != 6 { return false }
+	for _, r := range value { if r < '0' || r > '9' { return false } }
+	return true
 }
