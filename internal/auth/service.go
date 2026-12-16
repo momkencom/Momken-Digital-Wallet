@@ -84,6 +84,9 @@ type Store interface {
 type PhoneLoginStore interface {
 	UserByPhone(context.Context, string) (User, error)
 }
+type PreAuthPhoneStore interface {
+	ResolvePreAuthPhone(context.Context, string) (User, bool, error)
+}
 type ProfileStore interface {
 	UpdateDisplayNameWithAudit(context.Context, string, string) (User, error)
 }
