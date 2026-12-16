@@ -177,6 +177,13 @@ func (s *onboardingFakeStore) SubmitOnboardingCase(_ context.Context, c Case, to
 	if s.submitErr!=nil { return Case{},s.submitErr }
 	return c,nil
 }
+func (s *onboardingFakeStore) SubmitOnboardingCaseWithEvidenceGrant(_ context.Context, c Case, tokenHash string, grant evidence.UploadGrant) (Case,error) {
+	s.onboardingCase=c
+	s.onboardingHash=tokenHash
+	if grant.CaseID!=c.ID || grant.UserID!=c.UserID || grant.TokenHash=="" { return Case{}, evidence.ErrInvalidUploadGrant }
+	if s.submitErr!=nil { return Case{},s.submitErr }
+	return c,nil
+}
 func TestSubmitOnboardingUsesResolvedIdentityAndOnlyTokenHash(t *testing.T) {
 	store:=&onboardingFakeStore{fakeStore:&fakeStore{},resolvedUserID:"pending-customer-1"}
 	service:=NewService(store,strings.Repeat("e",32),strings.Repeat("h",32))
