@@ -14,6 +14,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
 )
 
 var (
@@ -114,8 +115,8 @@ func (s *S3Store) Head(ctx context.Context, key string) (ObjectInfo, error) {
 		ChecksumMode: types.ChecksumModeEnabled,
 	})
 	if err != nil {
-		var missing *types.NotFound
-		if errors.As(err, &missing) {
+		var apiErr smithy.APIError
+		if errors.As(err, &apiErr) && (apiErr.ErrorCode() == "NotFound" || apiErr.ErrorCode() == "NoSuchKey" || apiErr.ErrorCode() == "404") {
 			return ObjectInfo{}, ErrObjectNotFound
 		}
 		return ObjectInfo{}, fmt.Errorf("head evidence object: %w", err)
