@@ -25,6 +25,8 @@ type Config struct {
 	PhoneOTPHashSecret                string
 	PhoneOTPDemoEnabled               bool
 	PhoneOTPDemoCode                  string
+	TestingAPIEnabled                 bool
+	TestingAPIToken                   string
 	AppEnvironment                    string
 	SyntheticFundingEnabled           bool
 	ReconciliationSchedulerEnabled    bool
@@ -58,6 +60,10 @@ func Load() (Config, error) {
 	phoneDemoEnabled, err := strconv.ParseBool(env("PHONE_OTP_DEMO_ENABLED", "false"))
 	if err != nil {
 		return Config{}, fmt.Errorf("PHONE_OTP_DEMO_ENABLED must be a boolean")
+	}
+	testingAPIEnabled, err := strconv.ParseBool(env("TESTING_API_ENABLED", "false"))
+	if err != nil {
+		return Config{}, fmt.Errorf("TESTING_API_ENABLED must be a boolean")
 	}
 	deliveryEnabled, err := strconv.ParseBool(env("RECONCILIATION_DELIVERY_ENABLED", "false"))
 	if err != nil {
@@ -100,6 +106,8 @@ func Load() (Config, error) {
 		PhoneOTPHashSecret:             os.Getenv("PHONE_OTP_HASH_SECRET"),
 		PhoneOTPDemoEnabled:            phoneDemoEnabled,
 		PhoneOTPDemoCode:               strings.TrimSpace(os.Getenv("PHONE_OTP_DEMO_CODE")),
+		TestingAPIEnabled:              testingAPIEnabled,
+		TestingAPIToken:                strings.TrimSpace(os.Getenv("TESTING_API_TOKEN")),
 		AppEnvironment:                 env("APP_ENV", "production"),
 		SyntheticFundingEnabled:        syntheticEnabled,
 		ReconciliationSchedulerEnabled: schedulerEnabled,
@@ -167,6 +175,13 @@ func Load() (Config, error) {
 		}
 	} else if cfg.PhoneOTPDemoCode != "" {
 		return Config{}, fmt.Errorf("PHONE_OTP_DEMO_CODE requires PHONE_OTP_DEMO_ENABLED=true")
+	}
+	if cfg.TestingAPIEnabled {
+		if cfg.AppEnvironment != "development" || !cfg.PhoneOTPDemoEnabled || len(cfg.TestingAPIToken) < 32 {
+			return Config{}, fmt.Errorf("TESTING_API_ENABLED requires APP_ENV=development, PHONE_OTP_DEMO_ENABLED=true, and TESTING_API_TOKEN (32+ chars)")
+		}
+	} else if cfg.TestingAPIToken != "" {
+		return Config{}, fmt.Errorf("TESTING_API_TOKEN requires TESTING_API_ENABLED=true")
 	}
 	if !cfg.PhoneOTPDemoEnabled && (cfg.WAMomkenAPIKey == "") != (cfg.PhoneOTPHashSecret == "") {
 		return Config{}, fmt.Errorf("WA_MOMKEN_API_KEY and PHONE_OTP_HASH_SECRET must be configured together unless development demo OTP is enabled")
