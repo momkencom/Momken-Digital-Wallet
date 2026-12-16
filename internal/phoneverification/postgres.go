@@ -162,7 +162,7 @@ func (s *PostgresStore) VerifyChallenge(ctx context.Context, challengeID, userID
 		if err = tx.QueryRow(ctx, `SELECT role,status FROM wallet_users WHERE id=$1 FOR UPDATE`, userID).Scan(&role, &previousStatus); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE wallet_users SET phone_e164=$2,phone_verified_at=$3,status=CASE WHEN status='pending_verification' THEN 'active' ELSE status END WHERE id=$1`, userID, phone, now)
+		_, err = tx.Exec(ctx, `UPDATE wallet_users SET phone_e164=$2,phone_verified_at=$3,status=CASE WHEN status='pending_verification' AND role<>'customer' THEN 'active' ELSE status END WHERE id=$1`, userID, phone, now)
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 			return ErrPhoneAlreadyInUse
