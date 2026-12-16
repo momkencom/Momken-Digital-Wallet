@@ -54,3 +54,11 @@ func TestCustomerActivationRequiresVerifiedCustomer(t *testing.T){
 	service:=NewCustomerActivationService(store,fakeActivationUserReader{user:auth.User{ID:"user",Role:"customer",Status:"pending_activation"}},provisioner)
 	if err:=service.Activate(context.Background(),"user");!errors.Is(err,ErrProvisioningNotAllowed){t.Fatalf("unverified customer must not activate: %v",err)}
 }
+
+func TestCustomerActivationDoesNotReprovisionAlreadyActiveMerchant(t *testing.T){
+	store:=&fakeCustomerActivationStore{}
+	provisioner:=NewProvisioningService(newFakeProvisioningStore(),&fakeProvisioningLedger{},"ldg_customer_wallets")
+	service:=NewCustomerActivationService(store,fakeActivationUserReader{user:auth.User{ID:"merchant-1",Role:"merchant",Status:"active"}},provisioner)
+	if err:=service.Activate(context.Background(),"merchant-1");err!=nil{t.Fatalf("active merchant KYC approval must not invoke customer activation: %v",err)}
+	if store.begun||store.completed{t.Fatalf("existing merchant account must not be transitioned: %+v",store)}
+}
