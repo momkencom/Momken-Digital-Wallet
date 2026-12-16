@@ -89,6 +89,7 @@ type PreAuthPhoneStore interface {
 }
 type ProvisionalPhoneOnboardingStore interface {
 	CreateProvisionalPhoneUser(context.Context, User, string, string, time.Time, time.Time) (User, error)
+	RefreshProvisionalPhoneContinuation(context.Context, string, string, string, string, time.Time, time.Time) error
 }
 type ProfileStore interface {
 	UpdateDisplayNameWithAudit(context.Context, string, string) (User, error)
@@ -1070,7 +1071,26 @@ func (s *Service) CompletePreAuthPhoneLogin(ctx context.Context, verifiedPhone s
 			OnboardingExpiresAt: expiresAt,
 		}, nil
 	}
-	if user.PhoneE164 != verifiedPhone || user.PhoneVerifiedAt == nil || user.Status != "active" {
+	if user.PhoneE164 != verifiedPhone || user.PhoneVerifiedAt == nil {
+		return Result{}, ErrInvalidCredentials
+	}
+	if user.Status == "pending_verification" && user.Role == "customer" {
+		onboardingStore, supported := s.store.(ProvisionalPhoneOnboardingStore)
+		if !supported {
+			return Result{}, errors.New("phone onboarding continuation refresh is not configured")
+		}
+		continuationID, err := randomToken(18)
+		if err != nil { return Result{}, fmt.Errorf("generate onboarding continuation id: %w",err) }
+		continuationToken, err := randomToken(32)
+		if err != nil { return Result{}, fmt.Errorf("generate onboarding continuation token: %w",err) }
+		now := s.clock.Now().UTC().Truncate(time.Microsecond)
+		expiresAt := now.Add(10*time.Minute)
+		if err:=onboardingStore.RefreshProvisionalPhoneContinuation(ctx,user.ID,verifiedPhone,continuationID,hashToken(continuationToken),now,expiresAt);err!=nil {
+			return Result{},fmt.Errorf("refresh onboarding continuation: %w",err)
+		}
+		return Result{OnboardingRequired:true,OnboardingToken:continuationToken,OnboardingExpiresAt:expiresAt},nil
+	}
+	if user.Status != "active" {
 		return Result{}, ErrInvalidCredentials
 	}
 	switch user.Role {
