@@ -86,7 +86,7 @@ func TestKYCMigrationEnforcesPrivacyMakerCheckerAndImmutableReviews(t *testing.T
 	if err != nil {
 		t.Fatalf("apply KYC migration: %v", err)
 	}
-	for _, migrationPath := range []string{"../../migrations/0050_kyc_evidence_objects.sql", "../../migrations/0051_require_clean_kyc_evidence.sql"} {
+	for _, migrationPath := range []string{"../../migrations/0050_kyc_evidence_objects.sql", "../../migrations/0051_require_clean_kyc_evidence.sql", "../../migrations/0052_kyc_evidence_upload_grants.sql"} {
 		migrationBytes, readErr := os.ReadFile(migrationPath)
 		if readErr != nil { t.Fatal(readErr) }
 		conn, acquireErr := pool.Acquire(ctx)
@@ -114,6 +114,21 @@ func TestKYCMigrationEnforcesPrivacyMakerCheckerAndImmutableReviews(t *testing.T
 		VALUES($1,$2,'passport','YE','2030-12-31','1234',$3,$4,1,'kyc-cdd-v1',now(),'submitted',now())`
 	if _, err := pool.Exec(ctx, insert, "case-1", "customer-1", strings.Repeat("a", 64), []byte(strings.Repeat("x", 32))); err != nil {
 		t.Fatal(err)
+	}
+	grantHash := strings.Repeat("c", 64)
+	grantID := "kyc-upload-grant-" + strings.Repeat("d", 32)
+	if _, err := pool.Exec(ctx, `INSERT INTO wallet_kyc_evidence_upload_grants(id,token_hash,case_id,user_id,max_uploads,expires_at) VALUES($1,$2,'case-1','customer-1',4,now()+interval '30 minutes')`, grantID, grantHash); err != nil {
+		t.Fatalf("insert case-bound upload grant: %v", err)
+	}
+	var storedGrantHash string
+	if err := pool.QueryRow(ctx, `SELECT token_hash FROM wallet_kyc_evidence_upload_grants WHERE id=$1 AND case_id='case-1' AND user_id='customer-1'`, grantID).Scan(&storedGrantHash); err != nil || storedGrantHash != grantHash {
+		t.Fatalf("upload grant must store only its token hash and correct binding: hash=%q err=%v", storedGrantHash, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE wallet_kyc_evidence_upload_grants SET uploads_created=2 WHERE id=$1`, grantID); err == nil {
+		t.Fatal("upload grant must not consume more than one upload slot per mutation")
+	}
+	if _, err := pool.Exec(ctx, `UPDATE wallet_kyc_evidence_upload_grants SET uploads_created=1 WHERE id=$1`, grantID); err != nil {
+		t.Fatalf("single upload grant consumption rejected: %v", err)
 	}
 	if _, err := pool.Exec(ctx, insert, "case-2", "customer-1", strings.Repeat("b", 64), []byte("ciphertext")); err == nil {
 		t.Fatal("one user must not have two pending KYC cases")
