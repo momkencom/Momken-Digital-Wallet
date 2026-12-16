@@ -845,6 +845,18 @@ func (s *Service) AuthenticateForPhoneVerification(ctx context.Context, token st
 	return user, nil
 }
 
+func (s *Service) GetUserByID(ctx context.Context, userID string) (User, error) {
+	if s == nil || s.store == nil || strings.TrimSpace(userID) == "" || userID != strings.TrimSpace(userID) {
+		return User{}, ErrUnauthenticated
+	}
+	user, err := s.store.UserByID(ctx, userID)
+	if err != nil {
+		return User{}, err
+	}
+	user.PasswordHash = ""
+	return user, nil
+}
+
 func (s *Service) Authenticate(ctx context.Context, token string) (User, error) {
 	if s == nil || s.store == nil || token == "" || len(token) > 256 {
 		return User{}, ErrUnauthenticated
