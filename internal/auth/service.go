@@ -186,7 +186,8 @@ type Result struct {
 	DeliveryStatus        string    `json:"delivery_status,omitempty"`
 	OTPExpiresAt          time.Time `json:"otp_expires_at,omitempty"`
 	ResendAfter           time.Time `json:"resend_after,omitempty"`
-	NewDevice             bool      `json:"new_device_login,omitempty"`\n\tOnboardingRequired    bool      `json:"onboarding_required,omitempty"`
+	NewDevice             bool      `json:"new_device_login,omitempty"`
+	OnboardingRequired    bool      `json:"onboarding_required,omitempty"`
 }
 type Service struct {
 	store                  Store
