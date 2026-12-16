@@ -123,7 +123,7 @@ func TestListOnlyReturnsOwnersLinks(t *testing.T) {
 }
 
 func TestSandboxPaymentAndCancellationAreOneWayTransitions(t *testing.T) {
-	now := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+	now := time.Now().UTC()
 	store := &memoryStore{}
 	service := NewService(store)
 	service.now = func() time.Time { return now }

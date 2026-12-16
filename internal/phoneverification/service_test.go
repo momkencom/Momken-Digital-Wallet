@@ -275,22 +275,3 @@ func TestRequestPreservesSafeProviderHTTPRejectionDetails(t *testing.T) {
 	}
 }
 
-func TestDevelopmentDemoCodeIsUsedOnlyByDevelopmentDemoSender(t *testing.T) {
-	store := &fakeStore{}
-	secret := []byte("0123456789abcdef0123456789abcdef")
-	svc := NewService(store, NewDevelopmentDemoSender("246810"), secret, nil)
-	result, err := svc.RequestLogin(context.Background(), "demo-user", "777000001")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.DeliveryStatus != StatusAccepted || store.challenge.Status != StatusAccepted {
-		t.Fatalf("demo challenge was not accepted: result=%+v challenge=%+v", result, store.challenge)
-	}
-	wantHash := svc.codeHash("demo-user", "+967777000001", PurposeLogin, "246810")
-	if store.challenge.CodeHash != wantHash {
-		t.Fatal("demo challenge did not persist the keyed hash of the configured code")
-	}
-	if err := svc.VerifyLogin(context.Background(), result.ChallengeID, "demo-user", "777000001", "246810"); err != nil {
-		t.Fatalf("configured development OTP did not verify: %v", err)
-	}
-}

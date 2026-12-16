@@ -23,8 +23,6 @@ type Config struct {
 	WAMomkenBaseURL                   string
 	WAMomkenAPIKey                    string
 	PhoneOTPHashSecret                string
-	PhoneOTPDemoEnabled               bool
-	PhoneOTPDemoCode                  string
 	AppEnvironment                    string
 	SyntheticFundingEnabled           bool
 	ReconciliationSchedulerEnabled    bool
@@ -54,10 +52,6 @@ func Load() (Config, error) {
 	syntheticEnabled, err := strconv.ParseBool(env("SYNTHETIC_FUNDING_ENABLED", "false"))
 	if err != nil {
 		return Config{}, fmt.Errorf("SYNTHETIC_FUNDING_ENABLED must be a boolean")
-	}
-	phoneDemoEnabled, err := strconv.ParseBool(env("PHONE_OTP_DEMO_ENABLED", "false"))
-	if err != nil {
-		return Config{}, fmt.Errorf("PHONE_OTP_DEMO_ENABLED must be a boolean")
 	}
 	deliveryEnabled, err := strconv.ParseBool(env("RECONCILIATION_DELIVERY_ENABLED", "false"))
 	if err != nil {
@@ -98,8 +92,6 @@ func Load() (Config, error) {
 		WAMomkenBaseURL:                env("WA_MOMKEN_BASE_URL", "https://wa.momken.com"),
 		WAMomkenAPIKey:                 strings.TrimSpace(os.Getenv("WA_MOMKEN_API_KEY")),
 		PhoneOTPHashSecret:             os.Getenv("PHONE_OTP_HASH_SECRET"),
-		PhoneOTPDemoEnabled:            phoneDemoEnabled,
-		PhoneOTPDemoCode:               strings.TrimSpace(os.Getenv("PHONE_OTP_DEMO_CODE")),
 		AppEnvironment:                 env("APP_ENV", "production"),
 		SyntheticFundingEnabled:        syntheticEnabled,
 		ReconciliationSchedulerEnabled: schedulerEnabled,
@@ -158,18 +150,8 @@ func Load() (Config, error) {
 	if cfg.BlnkStatementReadAPIKey != "" && (cfg.BlnkStatementReadAPIKey == cfg.BlnkProvisioningAPIKey || cfg.BlnkStatementReadAPIKey == cfg.BlnkSyntheticFundingAPIKey || cfg.BlnkStatementReadAPIKey == cfg.BlnkTransferAPIKey || cfg.BlnkStatementReadAPIKey == cfg.BlnkBalanceReadAPIKey) {
 		return Config{}, fmt.Errorf("wallet statement transaction reads require a dedicated read-only Blnk API key")
 	}
-	if cfg.PhoneOTPDemoEnabled {
-		if cfg.AppEnvironment != "development" {
-			return Config{}, fmt.Errorf("PHONE_OTP_DEMO_ENABLED is permitted only when APP_ENV=development")
-		}
-		if len(cfg.PhoneOTPHashSecret) < 32 || !isSixDigitCode(cfg.PhoneOTPDemoCode) {
-			return Config{}, fmt.Errorf("PHONE_OTP_DEMO_ENABLED requires PHONE_OTP_HASH_SECRET (32+ chars) and a six-digit PHONE_OTP_DEMO_CODE")
-		}
-	} else if cfg.PhoneOTPDemoCode != "" {
-		return Config{}, fmt.Errorf("PHONE_OTP_DEMO_CODE requires PHONE_OTP_DEMO_ENABLED=true")
-	}
-	if !cfg.PhoneOTPDemoEnabled && (cfg.WAMomkenAPIKey == "") != (cfg.PhoneOTPHashSecret == "") {
-		return Config{}, fmt.Errorf("WA_MOMKEN_API_KEY and PHONE_OTP_HASH_SECRET must be configured together unless development demo OTP is enabled")
+	if (cfg.WAMomkenAPIKey == "") != (cfg.PhoneOTPHashSecret == "") {
+		return Config{}, fmt.Errorf("WA_MOMKEN_API_KEY and PHONE_OTP_HASH_SECRET must be configured together")
 	}
 	if cfg.WAMomkenAPIKey != "" && len(cfg.PhoneOTPHashSecret) < 32 {
 		return Config{}, fmt.Errorf("PHONE_OTP_HASH_SECRET must contain at least 32 characters")
@@ -205,8 +187,3 @@ func env(key, fallback string) string {
 	return fallback
 }
 
-func isSixDigitCode(value string) bool {
-	if len(value) != 6 { return false }
-	for _, r := range value { if r < '0' || r > '9' { return false } }
-	return true
-}

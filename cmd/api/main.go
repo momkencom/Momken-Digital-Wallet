@@ -335,24 +335,17 @@ func main() {
 	mux.Handle("GET /v1/wallets/{id}/statement", statementHandler)
 	mux.Handle("GET /v1/wallets/balances", statementHandler)
 	mux.Handle("GET /v1/admin/wallets/{id}/statement", statements.NewAdminHandlerWithAuthorization(authService, statementService, walletStore))
-	var phoneSender phoneverification.Sender
-	if cfg.PhoneOTPDemoEnabled {
-		phoneSender = phoneverification.NewDevelopmentDemoSender(cfg.PhoneOTPDemoCode)
-		log.Printf("phone OTP delivery mode=development-demo")
-		log.Printf("new-device WhatsApp security alerts configured=false (development demo mode)")
-	} else if cfg.WAMomkenAPIKey != "" {
-		waClient, clientErr := phoneverification.NewWAClient(cfg.WAMomkenBaseURL, cfg.WAMomkenAPIKey)
-		if clientErr != nil {
-			log.Fatalf("configure Momken WhatsApp provider: %v", clientErr)
-		}
-		phoneSender = waClient
-		authService.SetNewDeviceNotifier(walletNewDeviceNotifier{sender: waClient})
-		log.Printf("phone OTP delivery mode=whatsapp")
-		log.Printf("new-device WhatsApp security alerts configured=true")
-	} else {
-		log.Printf("phone OTP delivery mode=unavailable")
-		log.Printf("new-device WhatsApp security alerts configured=false")
+	if cfg.WAMomkenAPIKey == "" || len(cfg.PhoneOTPHashSecret) < 32 {
+		log.Fatal("Momken WhatsApp OTP requires WA_MOMKEN_API_KEY and PHONE_OTP_HASH_SECRET (32+ characters)")
 	}
+	waClient, clientErr := phoneverification.NewWAClient(cfg.WAMomkenBaseURL, cfg.WAMomkenAPIKey)
+	if clientErr != nil {
+		log.Fatalf("configure Momken WhatsApp provider: %v", clientErr)
+	}
+	var phoneSender phoneverification.Sender = waClient
+	authService.SetNewDeviceNotifier(walletNewDeviceNotifier{sender: waClient})
+	log.Printf("phone OTP delivery mode=whatsapp")
+	log.Printf("new-device WhatsApp security alerts configured=true")
 	phoneService := phoneverification.NewService(phoneverification.NewPostgresStore(db), phoneSender, []byte(cfg.PhoneOTPHashSecret), nil)
 	authService.SetPhoneLoginChallengeIssuer(phoneService)
 	registerAuthRoutes(mux, authService, phoneService)
